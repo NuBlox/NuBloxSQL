@@ -340,6 +340,16 @@ test('default connection negotiates only advertised replacement EOF and retains 
   try{
    session=await connectMysql(target(peer.port),undefined,replace);
    assert.equal(session.negotiatedFlags&(F.SESSION_TRACK|F.DEPRECATE_EOF),expected);
+   const capabilities=session.info.capabilities;
+   const baseline=['sql.server-prepared','sql.transaction','sql.metadata.basic','sql.prepared-multi-results'];
+   assert.deepEqual(capabilities,[
+    ...baseline,
+    ...(expected&F.SESSION_TRACK?['mysql.protocol.session-track']:[]),
+    ...(expected&F.DEPRECATE_EOF?['mysql.protocol.replacement-eof']:[])
+   ]);
+   assert.ok(Object.isFrozen(session.info));
+   assert.ok(Object.isFrozen(capabilities));
+   assert.throws(()=>capabilities.push('mysql.protocol.unverified'),TypeError);
    assert.equal(peer.receivedFrames,1);
   }finally{await session?.close();await peer.close();}
  }

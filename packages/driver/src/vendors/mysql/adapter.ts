@@ -16,7 +16,7 @@ import {binaryValues,columnKeys,objectRow} from './types.js';
 import {textValues} from './text-results.js';
 import {serverPacket,eof,isOk} from './errors.js';
 import {validate} from './configuration.js';
-import {mysqlCapabilities} from './capabilities.js';
+import {negotiatedMysqlCapabilities} from './capabilities.js';
 import {readMetadata,readMetadataWithStatus,readColumnDefinitions,readReplacementCursorMetadata} from './metadata.js';
 import {DriverError,fail} from '../../core/errors.js';
 import {MAX_RESULT_ROWS,MAX_RESULT_CELLS,MAX_RESULT_SETS,MAX_PARAMETERS,MAX_COLUMNS,MAX_PREPARED_STATEMENTS,operationOptions,OperationGuard,type OperationOptions} from '../../core/resources.js';
@@ -61,7 +61,7 @@ export class MysqlSession implements RelationalSession {
     this.statementCache=new MysqlStatementCache(target.statementCacheSize??0);
     this.info=Object.freeze({
       engine:'mysql',model:'relational',version:hello.version,
-      transport:target.security,authPlugin:hello.plugin,capabilities:mysqlCapabilities
+      transport:target.security,authPlugin:hello.plugin,capabilities:negotiatedMysqlCapabilities(negotiatedFlags)
     });
     // Remote closes can happen between operations when no read is pending.
     // Immediately revoke prepared handles and remove the stale pool session.

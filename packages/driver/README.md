@@ -744,3 +744,14 @@ sequence, empty trailers, logical 32 MiB cap and socket backpressure
 behaviour are unchanged. CI checks both exact wire bytes and live MySQL
 operations; benchmark results are workload-specific and should not be
 described as product-wide speedups.
+
+### Negotiated MySQL protocol discovery
+
+After authentication, `session.info.capabilities` is a frozen array containing the original four driver feature identifiers plus optional, connection-specific identifiers:
+
+| Identifier | Meaning |
+|---|---|
+| `mysql.protocol.session-track` | CLIENT_SESSION_TRACK was selected in the successful handshake; tracker envelopes are validated, not maintained as authoritative session state. |
+| `mysql.protocol.replacement-eof` | CLIENT_DEPRECATE_EOF was selected; replacement OK result terminators are used instead of legacy EOF. |
+
+Use membership checks, not array length or a version-string heuristic. For example, `session.info.capabilities.includes('mysql.protocol.replacement-eof')`. The identifiers are independent; absence means the feature was not negotiated by this connection, not necessarily that the server cannot support it. Direct, verified TLS and pooled sessions expose the same contract. Pool reset does not renegotiate transport capabilities. These are not privilege, topology, configuration, or commercial support assertions; no SQL probe or additional round trip is introduced. Existing identifiers and root exports are unchanged.

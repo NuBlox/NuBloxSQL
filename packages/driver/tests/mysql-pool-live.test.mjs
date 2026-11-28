@@ -291,6 +291,9 @@ live('default pooled replacement EOF preserves row status and resets tracked ses
   let initialTracker;
   const first=await pool.withConnection(async session=>{
    const id=await idOf(session);
+   assert.ok(session.info.capabilities.includes('mysql.protocol.session-track'));
+   assert.ok(session.info.capabilities.includes('mysql.protocol.replacement-eof'));
+   assert.ok(Object.isFrozen(session.info.capabilities));
    initialTracker=(await session.queryText('SELECT @@session.session_track_state_change AS enabled')).rows[0].enabled;
    await session.queryText('SET SESSION session_track_state_change=ON');
    assert.ok((await session.queryText('SET @nublox_pool_tracker = 41')).status&0x4000);
@@ -306,6 +309,8 @@ live('default pooled replacement EOF preserves row status and resets tracked ses
    const id=await idOf(session);
    assert.equal((await session.query('SELECT @nublox_pool_tracker AS value')).rows[0].value,null);
    assert.equal((await session.queryText('SELECT @@session.session_track_state_change AS enabled')).rows[0].enabled,initialTracker);
+   assert.ok(session.info.capabilities.includes('mysql.protocol.session-track'));
+   assert.ok(session.info.capabilities.includes('mysql.protocol.replacement-eof'));
    assert.deepEqual((await session.queryText('SELECT 7 AS intact')).rowValues,[[7n]]);
    return id;
   });
