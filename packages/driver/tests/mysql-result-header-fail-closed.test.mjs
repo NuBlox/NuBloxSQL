@@ -478,3 +478,60 @@ test('negotiated command OK validates tracked state before query, probe or reset
   assert.equal(f.socket.destroyed,true);
  }
 });
+
+const replacementEnd=status=>Buffer.concat([Buffer.from([0xfe,0,0]),u16(status),u16(0)]);
+const replacementFlags=F.SESSION_TRACK|F.DEPRECATE_EOF;
+test('replacement EOF materialized rows have no intermediate metadata terminator',async()=>{
+ for(const [command,work,row] of [
+  [0x17,f=>f.session.query('SELECT 42'),binaryTinyRow(42)],
+  [0x03,f=>f.session.queryText('SELECT 42'),sized(Buffer.from('42'))]
+ ]){
+  const f=fixture([Buffer.from([1]),validColumn,row,replacementEnd(2)],replacementFlags);
+  const result=await work(f);
+  assert.deepEqual(result.rowValues,[[42]]);
+  assert.equal(result.status,2);
+  assert.equal(f.remainingReplies,0);
+  assert.equal(f.session.closed,false);
+  assert.deepEqual(f.sent.map(p=>p[0]),command===0x17?[0x17,0x19]:[0x03]);
+  await f.session.close();
+ }
+});
+test('replacement EOF OUT marker on final row terminator preserves trailing CALL acknowledgement',async()=>{
+ const f=fixture([Buffer.from([1]),validColumn,binaryTinyRow(42),replacementEnd(0x1002),
+  Buffer.from([0,0,0,2,0,0,0])],replacementFlags);
+ const results=await f.session.queryResults('CALL fixture()');
+ assert.equal(results.length,2);
+ assert.equal(results[0].outParameters,true);
+ assert.deepEqual(results[0].rowValues,[[42]]);
+ assert.equal(f.remainingReplies,0);
+ assert.equal(f.session.closed,false);
+ assert.deepEqual(f.sent.map(p=>p[0]),[0x17,0x19]);
+ await f.session.close();
+});
+test('replacement cursor opening and FETCH use OK terminators; fallback and malformed opening fail closed',async()=>{
+ const f=fixture([Buffer.from([1]),validColumn,replacementEnd(0x42),
+  binaryTinyRow(42),replacementEnd(0x82)],replacementFlags);
+ const rows=await f.session.withCursor('SELECT 42',[],async cursor=>{
+  const rows=[];for await(const {values} of cursor)rows.push(values);return rows;
+ },{fetchSize:2});
+ assert.deepEqual(rows,[[42]]);
+ assert.equal(f.remainingReplies,0);
+ assert.deepEqual(f.sent.map(p=>p[0]),[0x17,0x1c,0x19]);
+ assert.equal(f.session.closed,false);
+ await f.session.close();
+ for(const [opening,code] of [[binaryTinyRow(42),'UNSUPPORTED_FEATURE'],
+  [replacementEnd(0xc2),'PROTOCOL_ERROR'],[lastResultEof,'PROTOCOL_ERROR']]){
+  const failed=fixture([Buffer.from([1]),validColumn,opening,replacementEnd(2)],replacementFlags);
+  await assert.rejects(failed.session.withCursor('SELECT 42',[],async()=>assert.fail('callback must not run')),e=>e.code===code);
+  assert.equal(failed.socket.destroyed,true);
+  assert.equal(failed.remainingReplies,1);
+  assert.deepEqual(failed.sent.map(p=>p[0]),[0x17]);
+ }
+});
+test('malformed replacement terminator revokes before prepared cleanup',async()=>{
+ const bad=Buffer.from([0xfe,0,0,2,0x40,0,0,0]);
+ const f=fixture([Buffer.from([1]),validColumn,binaryTinyRow(42),bad],replacementFlags);
+ await assert.rejects(f.session.query('SELECT 42'),e=>e.code==='PROTOCOL_ERROR');
+ assert.equal(f.session.closed,true);
+ assert.deepEqual(f.sent.map(p=>p[0]),[0x17]);
+});

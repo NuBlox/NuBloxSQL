@@ -48,15 +48,15 @@ export function greeting(buf:Buffer):MysqlGreeting{
     throw fail('PROTOCOL_ERROR','Malformed MySQL server greeting');
   }
 }
-export function flags(server:number,secure:boolean,database?:string,trackSession=false):number{
+export function flags(server:number,secure:boolean,database?:string,trackSession=false,replaceEof=false):number{
   let f=F.LONG_PASSWORD|F.LONG_FLAG|F.PROTOCOL_41|F.TRANSACTIONS|
     F.SECURE_CONNECTION|F.PLUGIN_AUTH|F.MULTI_RESULTS|F.PS_MULTI_RESULTS;
   if(secure)f|=F.SSL;
   if(database)f|=F.CONNECT_WITH_DB;
   if((f&server)!==f)throw fail('UNSUPPORTED_FEATURE','MySQL server lacks required capabilities');
-  // Session tracking is optional. Legacy EOF is still negotiated by
-  // deliberately omitting CLIENT_DEPRECATE_EOF.
+  // Each optional extension is negotiated independently.
   if(trackSession&&(server&F.SESSION_TRACK))f|=F.SESSION_TRACK;
+  if(replaceEof&&(server&F.DEPRECATE_EOF))f|=F.DEPRECATE_EOF;
   return f;
 }
 export const sslRequest=(f:number):Buffer=>Buffer.concat([u32(f),u32(LIMIT),Buffer.from([45]),Buffer.alloc(23)]);

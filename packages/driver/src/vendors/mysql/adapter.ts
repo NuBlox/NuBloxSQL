@@ -11,13 +11,13 @@ import {cursorRowStream} from '../../core/row-stream.js';
 import {MysqlMaterializationBudget} from './materialization.js';
 import {MysqlPreparedStatement} from './prepared.js';
 import {MysqlStatementCache,cacheableMysqlSql,type CachedMysqlStatement} from './statement-cache.js';
-import {ok,parseTrackedOk,prepareOk,eofStatus,assertSingleResult,binaryResultColumnCount} from './protocol/results.js';
+import {ok,parseTrackedOk,prepareOk,eofStatus,assertSingleResult,binaryResultColumnCount,isReplacementEof,parseReplacementEof} from './protocol/results.js';
 import {binaryValues,columnKeys,objectRow} from './types.js';
 import {textValues} from './text-results.js';
 import {serverPacket,eof,isOk} from './errors.js';
 import {validate} from './configuration.js';
 import {mysqlCapabilities} from './capabilities.js';
-import {readMetadata,readMetadataWithStatus} from './metadata.js';
+import {readMetadata,readMetadataWithStatus,readColumnDefinitions,readReplacementCursorMetadata} from './metadata.js';
 import {DriverError,fail} from '../../core/errors.js';
 import {MAX_RESULT_ROWS,MAX_RESULT_CELLS,MAX_RESULT_SETS,MAX_PARAMETERS,MAX_COLUMNS,MAX_PREPARED_STATEMENTS,operationOptions,OperationGuard,type OperationOptions} from '../../core/resources.js';
 import type {BindValue,MysqlTarget,QueryResult,SessionInfo} from '../../core/contracts.js';
@@ -210,7 +210,35 @@ export class MysqlSession implements RelationalSession {
 
   private async send(body:Buffer):Promise<void>{this.assertOpen();await this.stream.send(body);}
   private async get():Promise<Buffer>{return serverPacket(await this.stream.read());}
-  private async metadata(count:number){return readMetadata(()=>this.get(),count);}
+  private get replacementEof():boolean{return !!(this.negotiatedFlags&F.DEPRECATE_EOF);}
+  private get tracksSession():boolean{return !!(this.negotiatedFlags&F.SESSION_TRACK);}
+  private async metadata(count:number){
+    return this.replacementEof
+      ?readColumnDefinitions(()=>this.get(),count)
+      :readMetadata(()=>this.get(),count);
+  }
+
+  private async resultMetadata(getPacket:()=>Promise<Buffer>,count:number){
+    return this.replacementEof
+      ?{columns:await readColumnDefinitions(getPacket,count),status:0,warnings:0}
+      :readMetadataWithStatus(getPacket,count,true);
+  }
+
+  private isResultEnd(packet:Buffer):boolean{
+    return this.replacementEof?isReplacementEof(packet):eof(packet);
+  }
+
+  private resultEnd(packet:Buffer):{status:number;warnings:number}{
+    if(!this.replacementEof)return eofStatus(packet);
+    const {result}=parseReplacementEof(packet,this.tracksSession,true);
+    return {status:result.status!,warnings:result.warnings!};
+  }
+
+  private outParameterStatus(metadataStatus:number,endStatus:number):boolean{
+    // With replacement EOF, OUT identity moves to the row terminator.
+    // The legacy profile carries it on the intermediate metadata EOF.
+    return !!((this.replacementEof?endStatus:metadataStatus)&0x1000);
+  }
 
   /** Validate before changing server-side cache ownership. A failed local
    * SQL check must not evict a previously usable prepared statement. */
@@ -309,8 +337,8 @@ export class MysqlSession implements RelationalSession {
         continue;
       }
       const count=binaryResultColumnCount(next);
-      const {columns,status:metadataStatus}=await readMetadataWithStatus(
-        ()=>readResultPacket(),count,true
+      const {columns,status:metadataStatus}=await this.resultMetadata(
+        ()=>readResultPacket(),count
       );
       const keys=columnKeys(columns);
       materialization.columns(columns,keys);
@@ -318,15 +346,16 @@ export class MysqlSession implements RelationalSession {
       const rowValues:unknown[][]=[];
       for(;;){
         const packet=await readResultPacket();
-        if(eof(packet)){
-          const last=eofStatus(packet);
+        if(this.isResultEnd(packet)){
+          const last=this.resultEnd(packet);
           const result:QueryResult={
             rows,columns,columnKeys:keys,rowValues,affectedRows:0,insertId:0,
             status:last.status,warnings:last.warnings
           };
-          if(metadataStatus&0x1000)result.outParameters=true;
+          const out=this.outParameterStatus(metadataStatus,last.status);
+          if(out)result.outParameters=true;
           results.push(result);
-          if(!(last.status&0x0008)&&!(metadataStatus&0x1000))return results;
+          if(!(last.status&0x0008)&&!out)return results;
           // MySQL's prepared OUT-parameter EOF can omit MORE_RESULTS even
           // though the trailing CALL status packet is still on the wire.
           next=await readResultPacket();
@@ -595,8 +624,8 @@ export class MysqlSession implements RelationalSession {
         // Classic Text and Binary result headers have the same length-
         // encoded count when optional result metadata was not negotiated.
         const count=binaryResultColumnCount(next);
-        const {columns,status:metadataStatus}=await readMetadataWithStatus(
-          ()=>readPacket(),count,true
+        const {columns,status:metadataStatus}=await this.resultMetadata(
+          ()=>readPacket(),count
         );
         const keys=columnKeys(columns);
         materialization.columns(columns,keys);
@@ -604,15 +633,16 @@ export class MysqlSession implements RelationalSession {
         const rowValues:unknown[][]=[];
         for(;;){
           const packet=await readPacket();
-          if(eof(packet)){
-            const end=eofStatus(packet);
+          if(this.isResultEnd(packet)){
+            const end=this.resultEnd(packet);
             const result:QueryResult={
               rows,columns,columnKeys:keys,rowValues,affectedRows:0,insertId:0,
               status:end.status,warnings:end.warnings
             };
-            if(metadataStatus&0x1000)result.outParameters=true;
+            const out=this.outParameterStatus(metadataStatus,end.status);
+            if(out)result.outParameters=true;
             results.push(result);
-            if(!(end.status&0x0008)&&!(metadataStatus&0x1000))return results;
+            if(!(end.status&0x0008)&&!out)return results;
             next=await readPacket();
             break;
           }
@@ -723,7 +753,9 @@ export class MysqlSession implements RelationalSession {
         };
         let metadata:Awaited<ReturnType<typeof readMetadataWithStatus>>;
         try{
-          metadata=await readMetadataWithStatus(cursorMetadata,count);
+          metadata=this.replacementEof
+            ?await readReplacementCursorMetadata(cursorMetadata,count,this.tracksSession)
+            :await readMetadataWithStatus(cursorMetadata,count);
         }catch(error){
           // A malformed column definition, EOF boundary or cumulative
           // metadata limit can leave later packets in flight. The cursor
@@ -785,9 +817,9 @@ export class MysqlSession implements RelationalSession {
               this.destroy(failure);
               throw failure;
             }
-            if(eof(packet)){
+            if(this.isResultEnd(packet)){
               try{
-                const end=eofStatus(packet);
+                const end=this.resultEnd(packet);
                 assertSingleResult(end.status);
                 const opened=!!(end.status&0x40);
                 const done=!!(end.status&0x80);
@@ -1239,7 +1271,9 @@ export class MysqlSession implements RelationalSession {
 /** Real MySQL 8.4 Classic protocol transport; no external database-client driver. */
 /** AbortSignal is used internally by the pool to terminate an in-flight dial.
  * It does not cancel commands after authentication has completed. */
-export async function connectMysql(input:MysqlTarget,signal?:AbortSignal):Promise<MysqlSession>{
+// Internal qualification selector only; root connectDatabase and pool
+// routing retain the qualified legacy EOF profile until full activation.
+export async function connectMysql(input:MysqlTarget,signal?:AbortSignal,replaceEof=false):Promise<MysqlSession>{
   const target=validate(input);
   if(signal?.aborted)throw fail('CANCELLED','MySQL connection attempt cancelled');
   const socket=net.createConnection({host:target.host,port:target.port});
@@ -1292,7 +1326,7 @@ export async function connectMysql(input:MysqlTarget,signal?:AbortSignal):Promis
     // when an account's password is empty and would yield an empty token.
     assertSupportedAuthPlugin(hello.plugin);
     const secure=target.security==='verified-tls';
-    const selectedFlags=flags(hello.flags,secure,target.database,true);
+    const selectedFlags=flags(hello.flags,secure,target.database,true,replaceEof);
     if(secure){
       // The server expects an unencrypted SSLRequest before TLS negotiation.
       await stream.send(sslRequest(selectedFlags));

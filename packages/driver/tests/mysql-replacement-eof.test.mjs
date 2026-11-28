@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {isReplacementEof,parseReplacementEof,parseTrackedOk,ok,eofStatus} from '../dist/vendors/mysql/protocol/results.js';
 import {readColumnDefinitions,readMetadataWithStatus} from '../dist/vendors/mysql/metadata.js';
-import {T,sized,u16,u32} from '../dist/vendors/mysql/protocol/primitives.js';
+import {F,T,sized,u16,u32} from '../dist/vendors/mysql/protocol/primitives.js';
 import {MAX_FRAME_PAYLOAD} from '../dist/vendors/mysql/protocol/framing.js';
 import {MAX_PACKET_BYTES,MAX_COLUMNS} from '../dist/core/resources.js';
 import {textValues} from '../dist/vendors/mysql/text-results.js';
@@ -110,4 +110,43 @@ test('definition-only metadata retains count, byte and malformed-field bounds',a
  let reads=0;
  await assert.rejects(readColumnDefinitions(async()=>{reads++;return big;},2),e=>e.code==='RESOURCE_LIMIT');
  assert.equal(reads,2);
+});
+
+const live=process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
+live('replacement EOF live profile handles prepare groups, text/binary results, cursor batches and CALL OUT',async()=>{
+ const {connectMysql}=await import('../dist/vendors/mysql/adapter.js');
+ const db=await connectMysql({
+  engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
+  user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
+  database:'nublox_test',security:'isolated-local',timeoutMs:15000
+ },undefined,true);
+ try{
+  assert.ok(db.negotiatedFlags&F.DEPRECATE_EOF);
+  assert.ok(db.negotiatedFlags&F.SESSION_TRACK);
+  await db.queryText('CREATE TEMPORARY TABLE nublox_replacement_eof (id INT PRIMARY KEY)');
+  const stmt=await db.prepare('SELECT ? AS value');
+  try{assert.deepEqual((await stmt.execute([42])).rowValues,[[42n]]);}
+  finally{await stmt.close();}
+  for(let i=1;i<=5;i++)await db.query('INSERT INTO nublox_replacement_eof VALUES (?)',[i]);
+  const sql='SELECT id FROM nublox_replacement_eof ORDER BY id';
+  for(const result of [await db.query(sql),await db.queryText(sql)])
+   assert.deepEqual(result.rowValues,[[1],[2],[3],[4],[5]]);
+  for(const n of [0,1,2,5]){
+   const rows=await db.withCursor('SELECT id FROM nublox_replacement_eof WHERE id<=? ORDER BY id',[n],async cursor=>{
+    const rows=[];for await(const {values} of cursor)rows.push(values[0]);return rows;
+   },{fetchSize:2});
+   assert.deepEqual(rows,Array.from({length:n},(_,i)=>i+1));
+  }
+  const calls=await db.queryResults('CALL nublox_multi_result(?)',[41]);
+  assert.equal(calls.length,3);
+  assert.equal(calls[0].rows[0].initial_value,41n);
+  assert.equal(calls[1].rows[0].second_value,42n);
+  const out=await db.queryResults('CALL nublox_out_result(?,?)',[5,null]);
+  assert.ok(out.some(r=>r.outParameters));
+  assert.deepEqual(out.at(-1).columns,[]);
+  await db.healthCheckForPool(2000);
+  await db.resetForPool();
+  assert.deepEqual((await db.query('SELECT 1 AS intact')).rowValues,[[1n]]);
+  assert.equal(db.closed,false);
+ }finally{await db.close();}
 });
