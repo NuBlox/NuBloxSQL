@@ -765,3 +765,7 @@ import {listMysqlSchemas} from '@nublox/driver';
 const page = await listMysqlSchemas(session, {limit:32});
 for (const schema of page.schemas) console.log(schema.name);
 ```
+
+### Native MySQL table and view discovery
+
+`listMysqlTables(session, schema, {limit:64, offset:0})` returns immutable pages of server-visible persistent tables and views from INFORMATION_SCHEMA.TABLES. Use the exact schema name returned by schema discovery (binary comparison, not a case-insensitive guess). Each object retains schema, name, server-reported type, nullable storage engine and nullable collation. No SQL interpolation or default schema change. The same page bounds and operation options apply as for schema discovery. Empty results do not distinguish a nonexistent schema from one hidden by privileges. Temporary tables, row-count estimates, DDL definitions and consistent multi-page snapshots are outside this contract. Current result-decoding constraints apply.

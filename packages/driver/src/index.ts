@@ -9,5 +9,5 @@ export type {OperationOptions} from './core/resources.js';
 export {createDatabasePool} from './core/connection.js';
 export type {DatabasePool,PoolOptions,PoolStats,PooledRelationalSession} from './core/pooling.js';
 
-export {listMysqlSchemas} from './vendors/mysql/catalogue.js';
-export type {MysqlSchema,MysqlSchemaPageOptions,MysqlSchemaPage} from './vendors/mysql/catalogue.js';
+export {listMysqlSchemas,listMysqlTables} from './vendors/mysql/catalogue.js';
+export type {MysqlSchema,MysqlSchemaPageOptions,MysqlSchemaPage,MysqlTable,MysqlTablePage} from './vendors/mysql/catalogue.js';

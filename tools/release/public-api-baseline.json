@@ -53,6 +53,12 @@
       "imported": "listMysqlSchemas"
     },
     {
+      "name": "listMysqlTables",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlTables"
+    },
+    {
       "name": "MysqlColumn",
       "kind": "type",
       "from": "./core/contracts.js",
@@ -81,6 +87,18 @@
       "kind": "value",
       "from": "./vendors/mysql/adapter.js",
       "imported": "MysqlSession"
+    },
+    {
+      "name": "MysqlTable",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlTable"
+    },
+    {
+      "name": "MysqlTablePage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlTablePage"
     },
     {
       "name": "MysqlTarget",

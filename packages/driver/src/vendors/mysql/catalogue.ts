@@ -63,3 +63,64 @@ export async function listMysqlSchemas(
     nextOffset:hasMore?offset+limit:null
   });
 }
+
+/** Server-reported table/view kind is preserved, including future kinds. */
+export interface MysqlTable {
+  readonly schema:string;
+  readonly name:string;
+  readonly type:string;
+  readonly engine:string|null;
+  readonly collation:string|null;
+}
+export interface MysqlTablePage {
+  readonly tables:readonly MysqlTable[];
+  readonly nextOffset:number|null;
+}
+const TABLE_SQL='SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_COLLATION '+
+  'FROM INFORMATION_SCHEMA.TABLES WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
+  'ORDER BY CAST(TABLE_NAME AS BINARY) LIMIT ? OFFSET ?';
+
+/** Use the exact schema name returned by listMysqlSchemas. No identifier
+ * interpolation, implicit USE, permission inference or temporary-table listing. */
+export async function listMysqlTables(
+  session:RelationalSession|PooledRelationalSession,
+  schema:string,
+  options:MysqlSchemaPageOptions={}
+):Promise<MysqlTablePage>{
+  if(typeof schema!=='string'||schema.length===0||schema.length>128||
+     [...schema].length>64||schema.includes('\0'))
+    throw fail('INVALID_INPUT','Invalid MySQL catalogue schema name');
+  if(!options||typeof options!=='object'||Array.isArray(options))
+    throw fail('INVALID_INPUT','Invalid MySQL table page options');
+  const limit=options.limit===undefined?64:options.limit;
+  const offset=options.offset===undefined?0:options.offset;
+  if(!Number.isSafeInteger(limit)||limit<1||limit>256||
+     !Number.isSafeInteger(offset)||offset<0||offset>1_000_000)
+    throw fail('INVALID_INPUT','MySQL table page bounds exceeded');
+  if(session?.info?.engine!=='mysql')
+    throw fail('UNSUPPORTED_ENGINE','MySQL table discovery requires a MySQL session');
+  const result=await session.query(TABLE_SQL,[schema,limit+1,offset],
+    {signal:options.signal,timeoutMs:options.timeoutMs});
+  const rows=result.rowValues;
+  if(!Array.isArray(rows)||rows.length>limit+1)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL table catalogue result');
+  const tables:MysqlTable[]=[];
+  const names=new Set<string>();
+  const nonempty=(v:unknown):v is string=>typeof v==='string'&&v.length>0;
+  const nullable=(v:unknown):v is string|null=>v===null||nonempty(v);
+  for(const row of rows){
+    if(!Array.isArray(row)||row.length!==5)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL table catalogue row');
+    const [owner,name,type,engine,collation]=row;
+    if(owner!==schema||!nonempty(name)||!nonempty(type)||!nullable(engine)||!nullable(collation))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL table catalogue row');
+    if(names.has(name))throw fail('PROTOCOL_ERROR','Duplicate MySQL table catalogue name');
+    names.add(name);
+    tables.push(Object.freeze({schema:owner,name,type,engine,collation}));
+  }
+  const hasMore=tables.length>limit;
+  if(hasMore&&offset+limit>1_000_000)
+    throw fail('RESOURCE_LIMIT','MySQL table pagination offset exceeds supported limit');
+  return Object.freeze({tables:Object.freeze(tables.slice(0,limit)),
+    nextOffset:hasMore?offset+limit:null});
+}

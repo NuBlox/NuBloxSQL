@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {listMysqlSchemas,connectDatabase,createDatabasePool} from '../dist/index.js';
+import {listMysqlSchemas,listMysqlTables,connectDatabase,createDatabasePool} from '../dist/index.js';
 
 const tuple=name=>[name,'utf8mb4','utf8mb4_bin'];
 const fake=rows=>{
@@ -74,4 +74,69 @@ live('native schema pages agree with server catalogue and preserve pooled lease 
   });
   await assert.rejects(listMysqlSchemas(escaped),e=>e.code==='CONNECTION_CLOSED');
  }finally{await db.close();await pool.close();}
+});
+
+const table=(name,type='BASE TABLE',engine='InnoDB',collation='utf8mb4_bin')=>['app',name,type,engine,collation];
+test('table discovery binds exact schema and pagination, preserves nullable view metadata',async()=>{
+ const {session,calls}=fake([table('a'),table('b','VIEW',null,null),table('c')]);
+ const page=await listMysqlTables(session,'app',{limit:2,offset:4});
+ assert.deepEqual(calls[0][1],['app',3,4]);
+ assert.match(calls[0][0],/WHERE CAST\(TABLE_SCHEMA AS BINARY\)=CAST\(\? AS BINARY\)/);
+ assert.deepEqual(page,{tables:[
+  {schema:'app',name:'a',type:'BASE TABLE',engine:'InnoDB',collation:'utf8mb4_bin'},
+  {schema:'app',name:'b',type:'VIEW',engine:null,collation:null}
+ ],nextOffset:6});
+ assert.ok(Object.isFrozen(page)&&Object.isFrozen(page.tables)&&Object.isFrozen(page.tables[1]));
+ const hostile="app' OR 1=1 --";
+ const empty=fake([]);
+ assert.deepEqual(await listMysqlTables(empty.session,hostile),{tables:[],nextOffset:null});
+ assert.equal(empty.calls[0][0],calls[0][0]);
+ assert.deepEqual(empty.calls[0][1],[hostile,65,0]);
+});
+test('table discovery rejects invalid bounds, unexpected schema and malformed results',async()=>{
+ const {session,calls}=fake([]);
+ for(const schema of ['',null,42,'a'.repeat(65),'a\0b'])
+  await assert.rejects(listMysqlTables(session,schema),e=>e.code==='INVALID_INPUT');
+ for(const options of [null,[],{limit:0},{limit:257},{offset:-1},{offset:1000001}])
+  await assert.rejects(listMysqlTables(session,'app',options),e=>e.code==='INVALID_INPUT');
+ assert.equal(calls.length,0);
+ for(const rows of [undefined,[['other','x','BASE TABLE','InnoDB',null]],
+  [table('a'),table('a')],[table('a','')],[table('a','VIEW',42,null)],[['app','a']]]){
+  await assert.rejects(listMysqlTables(fake(rows).session,'app'),e=>e.code==='PROTOCOL_ERROR');
+ }
+ assert.equal((await listMysqlTables(fake([table('a','FUTURE KIND',null,null)]).session,'app')).tables[0].type,'FUTURE KIND');
+ await assert.rejects(listMysqlTables(fake([table('a'),table('b')]).session,'app',{limit:1,offset:1000000}),e=>e.code==='RESOURCE_LIMIT');
+});
+live('native table pages preserve table and view identity, engine and collation',async()=>{
+ const db=await connectDatabase(target);
+ const pool=createDatabasePool(target,{maxConnections:1});
+ const schema='nbx_catalogue_tables';
+ let created=false;
+ try{
+  await db.queryText('CREATE DATABASE nbx_catalogue_tables CHARACTER SET utf8mb4 COLLATE utf8mb4_bin');
+  created=true;
+  await db.queryText('CREATE TABLE nbx_catalogue_tables.a (id INT PRIMARY KEY) ENGINE=InnoDB');
+  await db.queryText('CREATE TABLE nbx_catalogue_tables.`b space` (id INT) ENGINE=InnoDB');
+  await db.queryText('CREATE VIEW nbx_catalogue_tables.v AS SELECT id FROM nbx_catalogue_tables.a');
+  await db.queryText('CREATE TEMPORARY TABLE nbx_catalogue_tables.temp_only (id INT)');
+  const first=await listMysqlTables(db,schema,{limit:2});
+  const last=await listMysqlTables(db,schema,{limit:2,offset:first.nextOffset});
+  assert.equal(first.nextOffset,2);
+  assert.equal(last.nextOffset,null);
+  assert.deepEqual([...first.tables,...last.tables].map(x=>[x.name,x.type]),
+   (await db.queryText('SHOW FULL TABLES FROM nbx_catalogue_tables')).rowValues);
+  assert.deepEqual(first.tables.map(x=>[x.name,x.engine,x.collation]),
+   [['a','InnoDB','utf8mb4_bin'],['b space','InnoDB','utf8mb4_bin']]);
+  assert.deepEqual(last.tables,[{schema,name:'v',type:'VIEW',engine:null,collation:null}]);
+  assert.deepEqual(await listMysqlTables(db,"nbx_catalogue_tables' OR 1=1 --"),{tables:[],nextOffset:null});
+  let escaped;
+  await pool.withConnection(async lease=>{
+   escaped=lease;
+   assert.deepEqual(await listMysqlTables(lease,schema,{limit:2}),first);
+  });
+  await assert.rejects(listMysqlTables(escaped,schema),e=>e.code==='CONNECTION_CLOSED');
+ }finally{
+  try{if(created)await db.queryText('DROP DATABASE nbx_catalogue_tables');}
+  finally{await db.close();await pool.close();}
+ }
 });
