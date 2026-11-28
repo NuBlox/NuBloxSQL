@@ -10,7 +10,24 @@
  */
 // A database cell is not a file: leading U+FEFF is stored data, not a BOM to strip.
 const utf8=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
-const western=new TextDecoder('windows-1252',{fatal:true});
+// MySQL latin1 is CP1252 with five otherwise undefined bytes mapped
+// to their own C1 control codepoints (MySQL reference manual, West
+// European Character Sets). Do not use runtime TextDecoder here:
+// Node.js #56219 can decode Windows-1252 as ISO-8859-1.
+const latin1C1=[
+  0x20ac,0x0081,0x201a,0x0192,0x201e,0x2026,0x2020,0x2021,
+  0x02c6,0x2030,0x0160,0x2039,0x0152,0x008d,0x017d,0x008f,
+  0x0090,0x2018,0x2019,0x201c,0x201d,0x2022,0x2013,0x2014,
+  0x02dc,0x2122,0x0161,0x203a,0x0153,0x009d,0x017e,0x0178
+] as const;
+
+function decodeLatin1(bytes:Buffer):string{
+  // Buffer's latin1 is a byte-to-code-unit identity conversion, unlike
+  // TextDecoder's label aliases. Remap only the CP1252 exception range.
+  // No large argument spread, intermediate byte copy or lossy fallback.
+  return bytes.toString('latin1').replace(/[\x80-\x9f]/g,
+    ch=>String.fromCharCode(latin1C1[ch.charCodeAt(0)-0x80]));
+}
 
 // Selected documented MySQL Unicode collation IDs. Keep the reserved
 // gaps in the 0900 series explicit; never infer charset from proximity.
@@ -132,7 +149,7 @@ export function decodeMysqlText(bytes:Buffer,collation:number):string{
   // MySQL's latin1 is Windows codepage 1252, not ISO-8859-1.
   if(collation===5||collation===8||collation===15||collation===31||
      collation===47||collation===48||collation===49||collation===94)
-    return western.decode(bytes);
+    return decodeLatin1(bytes);
   if(collation===11||collation===65)return ascii(bytes);
 
   const name=additional.get(collation);

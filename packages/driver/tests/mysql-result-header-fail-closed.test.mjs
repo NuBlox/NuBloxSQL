@@ -535,3 +535,22 @@ test('malformed replacement terminator revokes before prepared cleanup',async()=
  assert.equal(f.session.closed,true);
  assert.deepEqual(f.sent.map(p=>p[0]),[0x17]);
 });
+
+test('positive tracked row terminators preserve all flags and warnings in both native query paths',async()=>{
+ const tracked=Buffer.from('fe0000024007000003020131','hex');
+ for(const [work,row,commands] of [
+  [f=>f.session.query('SELECT 42'),binaryTinyRow(42),[0x17,0x19]],
+  [f=>f.session.queryText('SELECT 42'),sized(Buffer.from('42')),[0x03]]
+ ]){
+  const f=fixture([Buffer.from([1]),validColumn,row,tracked],replacementFlags);
+  try{
+   const result=await work(f);
+   assert.deepEqual(result.rowValues,[[42]]);
+   assert.equal(result.status,0x4002);
+   assert.equal(result.warnings,7);
+   assert.equal(f.remainingReplies,0);
+   assert.equal(f.session.closed,false);
+   assert.deepEqual(f.sent.map(p=>p[0]),commands);
+  }finally{await f.session.close();}
+ }
+});

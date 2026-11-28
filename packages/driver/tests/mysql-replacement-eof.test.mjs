@@ -6,6 +6,7 @@ import {F,T,sized,u16,u32} from '../dist/vendors/mysql/protocol/primitives.js';
 import {MAX_FRAME_PAYLOAD} from '../dist/vendors/mysql/protocol/framing.js';
 import {MAX_PACKET_BYTES,MAX_COLUMNS} from '../dist/core/resources.js';
 import {textValues} from '../dist/vendors/mysql/text-results.js';
+import {assertWireRowStatus} from './fixtures/replacement-eof-wire.mjs';
 
 const definition=name=>Buffer.concat([
  ...['def','schema','alias','physical',name,'original'].map(x=>sized(Buffer.from(x))),
@@ -151,7 +152,7 @@ live('default public profile handles replacement EOF prepare groups, text/binary
  }finally{await db.close();}
 });
 
-live('default result terminators deliver state-change notifications across text and binary queries',async()=>{
+live('default text and binary row terminators preserve actual wire status and tracked SET notifications',async()=>{
  const {connectDatabase}=await import('../dist/index.js');
  const db=await connectDatabase({
   engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
@@ -161,13 +162,16 @@ live('default result terminators deliver state-change notifications across text 
  try{
   assert.ok(db.negotiatedFlags&F.DEPRECATE_EOF);
   await db.queryText('SET SESSION session_track_state_change=ON');
-  for(const [query,sql] of [
-   [db.queryText.bind(db),'SELECT @nublox_track_text := 41 AS value'],
-   [db.query.bind(db),'SELECT @nublox_track_binary := 42 AS value']
+  assert.ok((await db.queryText('SET @nublox_explicit_text = 1')).status&0x4000);
+  assert.ok((await db.query('SET @nublox_explicit_binary = 2')).status&0x4000);
+  for(const [query,name,value] of [
+   [db.queryText.bind(db),'nublox_track_text',41],
+   [db.query.bind(db),'nublox_track_binary',42]
   ]){
-   const result=await query(sql);
+   const result=await assertWireRowStatus(db,()=>query('SELECT @'+name+' := '+value+' AS value'));
    assert.equal(result.rows.length,1);
-   assert.ok(result.status&0x4000,'result terminator must report state change');
+   assert.equal(String(result.rows[0].value),String(value));
+   assert.equal(String((await db.queryText('SELECT @'+name+' AS value')).rows[0].value),String(value));
   }
   assert.equal((await db.query('SELECT 7 AS intact')).rows[0].intact,7n);
   assert.equal(db.closed,false);

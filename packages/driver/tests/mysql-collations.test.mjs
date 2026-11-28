@@ -167,3 +167,24 @@ test('UTF8MB4 collation registry rejects unassigned IDs in the documented 0900 r
   }
  }
 });
+
+test('every MySQL latin1 byte has its exact scalar across all eight collations and both row protocols',()=>{
+ // Independent literal reference, including the five preserved C1 codes.
+ const middle='€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ';
+ assert.equal(middle.length,32);
+ const expected=Array.from({length:128},(_,i)=>String.fromCharCode(i)).join('')+
+  middle+Array.from({length:96},(_,i)=>String.fromCharCode(160+i)).join('');
+ const bytes=Buffer.from(Array.from({length:256},(_,i)=>i));
+ for(const id of [5,8,15,31,47,48,49,94]){
+  for(let i=0;i<256;i++)
+   assert.equal(decodeMysqlText(bytes.subarray(i,i+1),id),expected[i],
+    'collation '+id+' byte '+i.toString(16));
+  assert.equal(decodeMysqlText(bytes,id),expected);
+  assert.deepEqual(binaryValues(binaryRow(bytes),[column(id)]),[expected]);
+  assert.deepEqual(textValues(textRow(bytes),[column(id)]),[expected]);
+  assert.equal(decodeMysqlText(Buffer.alloc(0),id),'');
+ }
+ const repeated=Buffer.alloc(1024*1024,0x80);
+ assert.equal(decodeMysqlText(repeated,8),'€'.repeat(repeated.length));
+ assert.deepEqual(binaryValues(binaryRow(bytes),[column(63,T.BLOB)]),[bytes]);
+});

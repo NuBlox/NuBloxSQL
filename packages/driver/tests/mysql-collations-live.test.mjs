@@ -101,3 +101,29 @@ live('live server Unicode collation domains match the explicit supported ID wind
   }
  }finally{await db.close();}
 });
+
+live('MySQL latin1 complete byte repertoire agrees with server Unicode conversion in both result protocols',async()=>{
+ const db=await connectDatabase(target);
+ try{
+  const raw=Buffer.from(Array.from({length:256},(_,i)=>i));
+  const literal="_latin1 X'"+raw.toString('hex')+"'";
+  await db.queryText("SET SESSION character_set_results='utf8mb4'");
+  const reference=await db.queryText('SELECT CONVERT('+literal+' USING utf8mb4) AS value');
+  const expected=reference.rows[0].value;
+  assert.equal(expected.length,256);
+  assert.equal(expected[0x80],'€');
+  for(const code of [0x81,0x8d,0x8f,0x90,0x9d])
+   assert.equal(expected.charCodeAt(code),code);
+  await db.queryText("SET SESSION character_set_results='latin1'");
+  for(const result of [await db.queryText('SELECT '+literal+' AS value'),
+    await db.query('SELECT '+literal+' AS value')]){
+   assert.ok([5,8,15,31,47,48,49,94].includes(result.columns[0].charset));
+   assert.equal(result.rows[0].value,expected);
+   assert.deepEqual(result.rowValues,[[expected]]);
+  }
+  const catalogue=await db.queryText("SELECT ID FROM INFORMATION_SCHEMA.COLLATIONS WHERE CHARACTER_SET_NAME='latin1'");
+  assert.deepEqual(catalogue.rows.map(r=>Number(r.ID)).sort((a,b)=>a-b),[5,8,15,31,47,48,49,94]);
+  for(const id of [5,8,15,31,47,48,49,94])
+   assert.equal(decodeMysqlText(raw,id),expected);
+ }finally{await db.close();}
+});
