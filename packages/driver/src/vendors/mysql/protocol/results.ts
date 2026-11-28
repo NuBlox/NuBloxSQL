@@ -1,5 +1,5 @@
 import {Cursor} from './primitives.js';
-import {MAX_COLUMNS} from '../../../core/resources.js';
+import {MAX_COLUMNS,MAX_PACKET_BYTES} from '../../../core/resources.js';
 import {DriverError,fail} from '../../../core/errors.js';
 import type {MysqlColumn,QueryResult} from '../../../core/contracts.js';
 /** A negotiated CLIENT_PROTOCOL_41 error is FF + LE16 code + '#' +
@@ -86,18 +86,91 @@ export function ok(buf:Buffer,allowMultiple=false):QueryResult{
  * of SQL success, even with a valid physical frame and packet sequence. */
 function parseOkPacket(buf:Buffer,allowMultiple:boolean):QueryResult{
   try{
-    const c=new Cursor(buf);
-    if(c.byte()!==0)
-      throw fail('PROTOCOL_ERROR','Unexpected MySQL OK packet');
-    const affectedRows=c.lenInteger(),insertId=c.lenInteger();
-    if(affectedRows===null||insertId===null||c.remaining()<4)
-      throw fail('PROTOCOL_ERROR','Incomplete MySQL OK packet');
-    const status=c.two(),warnings=c.two();
-    if(!allowMultiple)assertSingleResult(status);
-    return {rows:[],columns:[],affectedRows,insertId,status,warnings};
+    return readOkHeader(new Cursor(buf),allowMultiple);
   }catch(error){
     if(error instanceof DriverError)throw error;
     throw fail('PROTOCOL_ERROR','Malformed MySQL OK packet');
+  }
+}
+
+/** Shared header: negotiated extension handling must not reinterpret
+ * acknowledgement counts or weaken the existing result boundary policy. */
+function readOkHeader(c:Cursor,allowMultiple:boolean){
+  if(c.byte()!==0)
+    throw fail('PROTOCOL_ERROR','Unexpected MySQL OK packet');
+  const affectedRows=c.lenInteger(),insertId=c.lenInteger();
+  if(affectedRows===null||insertId===null||c.remaining()<4)
+    throw fail('PROTOCOL_ERROR','Incomplete MySQL OK packet');
+  const status=c.two(),warnings=c.two();
+  if(!allowMultiple)assertSingleResult(status);
+  return {rows:[],columns:[],affectedRows,insertId,status,warnings};
+}
+
+export type SessionTrackRecord=
+  | {kind:'system-variable';name:Buffer;value:Buffer}
+  | {kind:'schema';name:Buffer}
+  | {kind:'state-change'}
+  | {kind:'opaque';type:number;data:Buffer};
+const SESSION_STATE_CHANGED=0x4000;
+// Local resource policy, independent of the maximum logical packet size.
+// A malicious packet must not expand into millions of tiny record objects.
+const MAX_SESSION_TRACK_RECORDS=1024;
+
+function requiredBytes(c:Cursor):Buffer{
+  const bytes=c.lbytes();
+  if(bytes===null)throw fail('PROTOCOL_ERROR','NULL in MySQL session tracking data');
+  return bytes;
+}
+
+/** Parse a command OK only when CLIENT_SESSION_TRACK was negotiated.
+ * This internal foundation is not yet selected by the live handshake.
+ * Keep names/values as original bytes until session encoding is known.
+ * Other tracker kinds remain explicitly opaque, never replayed as SQL.
+ * EOF-replacement OK (0xfe) is a separate negotiation/lifecycle change.
+ */
+export function parseTrackedOk(buf:Buffer,allowMultiple=false):{
+  result:QueryResult;info:Buffer;records:SessionTrackRecord[]
+}{
+  try{
+    if(buf.length>MAX_PACKET_BYTES)
+      throw fail('RESOURCE_LIMIT','MySQL session tracking packet exceeds byte limit');
+    const c=new Cursor(buf);
+    const result=readOkHeader(c,allowMultiple);
+    const changed=!!(result.status&SESSION_STATE_CHANGED);
+    // A server may omit an empty info field when there is no state change.
+    const info=c.remaining()||changed?requiredBytes(c):Buffer.alloc(0);
+    const records:SessionTrackRecord[]=[];
+    if(changed){
+      const state=new Cursor(requiredBytes(c));
+      while(state.remaining()){
+        if(records.length>=MAX_SESSION_TRACK_RECORDS)
+          throw fail('RESOURCE_LIMIT','MySQL session tracking record limit exceeded');
+        const type=state.byte(),data=requiredBytes(state);
+        const item=new Cursor(data);
+        if(type===0){
+          const name=requiredBytes(item),value=requiredBytes(item);
+          if(!name.length||item.remaining())
+            throw fail('PROTOCOL_ERROR','Malformed MySQL system variable tracker');
+          records.push({kind:'system-variable',name,value});
+        }else if(type===1){
+          const name=requiredBytes(item);
+          if(item.remaining())throw fail('PROTOCOL_ERROR','Malformed MySQL schema tracker');
+          records.push({kind:'schema',name});
+        }else if(type===2){
+          const flag=requiredBytes(item);
+          if(flag.length!==1||flag[0]!==0x31||item.remaining())
+            throw fail('PROTOCOL_ERROR','Malformed MySQL state-change tracker');
+          records.push({kind:'state-change'});
+        }else{
+          records.push({kind:'opaque',type,data});
+        }
+      }
+    }
+    if(c.remaining())throw fail('PROTOCOL_ERROR','Trailing MySQL session tracking bytes');
+    return {result,info,records};
+  }catch(error){
+    if(error instanceof DriverError)throw error;
+    throw fail('PROTOCOL_ERROR','Malformed MySQL session tracking OK packet');
   }
 }
 
