@@ -5,7 +5,7 @@ import {once} from 'node:events';
 import {authSwitchRequest,cachingSha2AuthMore,authenticationOk,flags} from '../dist/vendors/mysql/protocol/handshake.js';
 import {assertSupportedAuthPlugin,token} from '../dist/vendors/mysql/auth/plugins.js';
 import {connectMysql} from '../dist/vendors/mysql/adapter.js';
-import {F} from '../dist/vendors/mysql/protocol/primitives.js';
+import {F,sized,u16} from '../dist/vendors/mysql/protocol/primitives.js';
 
 const bytes=(...items)=>Buffer.concat(items);
 const frame=(body,sequence)=>bytes(
@@ -15,10 +15,10 @@ const frame=(body,sequence)=>bytes(
 const pluginBytes=name=>bytes(Buffer.from(name,'ascii'),Buffer.from([0]));
 const switchPacket=(name,seed)=>bytes(Buffer.from([0xfe]),pluginBytes(name),seed);
 
-function greetingPacket(plugin='caching_sha2_password'){
+function greetingPacket(plugin='caching_sha2_password',extraCaps=0){
   const caps=F.LONG_PASSWORD|F.LONG_FLAG|F.PROTOCOL_41|
     F.TRANSACTIONS|F.SECURE_CONNECTION|F.PLUGIN_AUTH|F.MULTI_RESULTS|
-    F.PS_MULTI_RESULTS;
+    F.PS_MULTI_RESULTS|extraCaps;
   const low=Buffer.alloc(2),high=Buffer.alloc(2);
   low.writeUInt16LE(caps&0xffff);
   high.writeUInt16LE((caps>>>16)&0xffff);
@@ -31,7 +31,7 @@ function greetingPacket(plugin='caching_sha2_password'){
   return frame(message,0);
 }
 
-async function startPeer(plugin,respond){
+async function startPeer(plugin,respond,extraCaps=0){
   const server=net.createServer();
   const sockets=new Set();
   let receivedFrames=0;
@@ -54,7 +54,7 @@ async function startPeer(plugin,respond){
         respond?.(socket,packet,seq,receivedFrames);
       }
     });
-    socket.write(greetingPacket(plugin));
+    socket.write(greetingPacket(plugin,extraCaps));
     accepted(socket);
   });
   server.listen(0,'127.0.0.1');
@@ -291,4 +291,33 @@ test('SHA-2 fast-auth accepts a complete final OK exactly once',{timeout:4000},a
     await session?.close();
     await peer.close();
   }
+});
+
+test('session tracking is optional and never implicitly requests replacement EOF',()=>{
+ const required=F.LONG_PASSWORD|F.LONG_FLAG|F.PROTOCOL_41|F.TRANSACTIONS|
+  F.SECURE_CONNECTION|F.PLUGIN_AUTH|F.MULTI_RESULTS|F.PS_MULTI_RESULTS;
+ const advertised=required|F.SESSION_TRACK|0x01000000;
+ assert.equal(flags(advertised,false,undefined,true),required|F.SESSION_TRACK);
+ assert.equal(flags(required,false,undefined,true),required);
+ assert.equal(flags(advertised,false),required);
+});
+test('tracked authentication validates the extension before exposing the session',{timeout:4000},async()=>{
+ const good=bytes(Buffer.from([0,0,0]),u16(0x4002),u16(0),sized(Buffer.alloc(0)),
+  sized(bytes(Buffer.from([1]),sized(sized(Buffer.from('test'))))));
+ const bad=good.subarray(0,good.length-1);
+ for(const packet of [good,bad]){
+  const peer=await startPeer('caching_sha2_password',(socket,login,seq,count)=>{
+   if(count===1){
+    assert.equal(login.readUInt32LE(0)&F.SESSION_TRACK,F.SESSION_TRACK);
+    assert.equal(login.readUInt32LE(0)&0x01000000,0);
+    socket.write(frame(packet,2));
+   }
+  },F.SESSION_TRACK);
+  let session;
+  try{
+   if(packet===bad)await assert.rejects(connectMysql(target(peer.port)),e=>e.code==='PROTOCOL_ERROR');
+   else{session=await connectMysql(target(peer.port));assert.equal(session.closed,false);}
+   assert.equal(peer.receivedFrames,1);
+  }finally{await session?.close();await peer.close();}
+ }
 });

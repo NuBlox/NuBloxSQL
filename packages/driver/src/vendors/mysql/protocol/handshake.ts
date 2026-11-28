@@ -1,6 +1,7 @@
 import {F,Cursor,u32,utf,cstr,LIMIT} from './primitives.js';
 import {assertSupportedAuthPlugin,token} from '../auth/plugins.js';
 import {DriverError,fail} from '../../../core/errors.js';
+import {parseTrackedOk} from './results.js';
 export interface MysqlGreeting {version:string;id:number;flags:number;seed:Buffer;plugin:string}
 /** Decode an authenticated Classic protocol v10 greeting before transmitting
  * any client credentials. Our supported SHA-1/SHA-2 plugins require a 20-byte
@@ -47,7 +48,17 @@ export function greeting(buf:Buffer):MysqlGreeting{
     throw fail('PROTOCOL_ERROR','Malformed MySQL server greeting');
   }
 }
-export function flags(server:number,secure:boolean,database?:string):number{let f=F.LONG_PASSWORD|F.LONG_FLAG|F.PROTOCOL_41|F.TRANSACTIONS|F.SECURE_CONNECTION|F.PLUGIN_AUTH|F.MULTI_RESULTS|F.PS_MULTI_RESULTS;if(secure)f|=F.SSL;if(database)f|=F.CONNECT_WITH_DB;if((f&server)!==f)throw fail('UNSUPPORTED_FEATURE','MySQL server lacks required capabilities');return f;}
+export function flags(server:number,secure:boolean,database?:string,trackSession=false):number{
+  let f=F.LONG_PASSWORD|F.LONG_FLAG|F.PROTOCOL_41|F.TRANSACTIONS|
+    F.SECURE_CONNECTION|F.PLUGIN_AUTH|F.MULTI_RESULTS|F.PS_MULTI_RESULTS;
+  if(secure)f|=F.SSL;
+  if(database)f|=F.CONNECT_WITH_DB;
+  if((f&server)!==f)throw fail('UNSUPPORTED_FEATURE','MySQL server lacks required capabilities');
+  // Session tracking is optional. Legacy EOF is still negotiated by
+  // deliberately omitting CLIENT_DEPRECATE_EOF.
+  if(trackSession&&(server&F.SESSION_TRACK))f|=F.SESSION_TRACK;
+  return f;
+}
 export const sslRequest=(f:number):Buffer=>Buffer.concat([u32(f),u32(LIMIT),Buffer.from([45]),Buffer.alloc(23)]);
 export interface MysqlLogin {f:number;user:string;password:string;database?:string;seed:Buffer;plugin:string}
 export function login({f,user,password,database,seed,plugin}:MysqlLogin):Buffer{const t=token(password,seed,plugin);return Buffer.concat([sslRequest(f),cstr(user),Buffer.from([t.length]),t,...(database?[cstr(database)]:[]),cstr(plugin)]);}
@@ -86,7 +97,8 @@ export function cachingSha2AuthMore(packet:Buffer):3|4{
 /** The final authentication response must be a complete Classic Protocol 4.1
  * OK packet, not just an arbitrary buffer beginning with 0x00. The negotiated
  * client flags require the two length-encoded counts, status and warnings. */
-export function authenticationOk(packet:Buffer):void{
+export function authenticationOk(packet:Buffer,trackSession=false):void{
+  if(trackSession){parseTrackedOk(packet);return;}
   try{
     const c=new Cursor(packet);
     if(c.byte()!==0)throw fail('PROTOCOL_ERROR','Invalid MySQL authentication OK header');

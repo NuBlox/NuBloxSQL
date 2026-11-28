@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {PacketStream} from '../dist/vendors/mysql/protocol/framing.js';
 import {MysqlSession} from '../dist/vendors/mysql/adapter.js';
-import {T,sized,u16,u32} from '../dist/vendors/mysql/protocol/primitives.js';
+import {F,T,sized,u16,u32} from '../dist/vendors/mysql/protocol/primitives.js';
 import {MAX_PACKET_BYTES,MAX_RESULT_CELLS} from '../dist/core/resources.js';
 
 class FixtureSocket extends EventEmitter{
@@ -17,7 +17,7 @@ class FixtureSocket extends EventEmitter{
   }
 }
 
-function fixture(header){
+function fixture(header,negotiatedFlags=0){
   const replies=Array.isArray(header)?[...header]:[header];
   const socket=new FixtureSocket();
   const stream=new PacketStream(socket);
@@ -27,7 +27,7 @@ function fixture(header){
   },{
     version:'8.4-fixture',id:1,flags:0,
     seed:Buffer.alloc(20),plugin:'caching_sha2_password'
-  });
+  },negotiatedFlags);
   const sent=[];
   let preparedClosed=false;
   session.prepareNative=async()=>({id:17,parameterCount:0});
@@ -458,5 +458,23 @@ test('invalid metadata identity revokes prepared query and cursor before row or 
   assert.equal(f.session.closed,true);
   assert.equal(f.socket.destroyed,true);
   assert.equal(f.remainingReplies,3);
+ }
+});
+
+test('negotiated command OK validates tracked state before query, probe or reset can succeed',async()=>{
+ const malformed=Buffer.from([0,0,0,2,0x40,0,0,0]); // state-changed, empty info, missing state block
+ // Last byte is info length; no length-encoded state field follows.
+ const methods=[
+  [0x17,f=>f.session.query('SET @x=1')],
+  [0x03,f=>f.session.queryText('SET @x=1')],
+  [0x0e,f=>f.session.healthCheckForPool(1000)],
+  [0x1f,f=>f.session.resetForPool()]
+ ];
+ for(const [command,work] of methods){
+  const f=fixture([malformed],F.SESSION_TRACK);
+  await assert.rejects(work(f),e=>e.code==='PROTOCOL_ERROR');
+  assert.deepEqual(f.sent.map(p=>p[0]),[command]);
+  assert.equal(f.session.closed,true);
+  assert.equal(f.socket.destroyed,true);
  }
 });
