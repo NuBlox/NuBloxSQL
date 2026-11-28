@@ -11,3 +11,6 @@ export type {DatabasePool,PoolOptions,PoolStats,PooledRelationalSession} from '.
 
 export {listMysqlSchemas,listMysqlTables} from './vendors/mysql/catalogue.js';
 export type {MysqlSchema,MysqlSchemaPageOptions,MysqlSchemaPage,MysqlTable,MysqlTablePage} from './vendors/mysql/catalogue.js';
+
+export {listMysqlColumns} from './vendors/mysql/catalogue.js';
+export type {MysqlDeclaredColumn,MysqlColumnPage} from './vendors/mysql/catalogue.js';

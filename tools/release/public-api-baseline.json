@@ -47,6 +47,12 @@
       "imported": "DriverError"
     },
     {
+      "name": "listMysqlColumns",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlColumns"
+    },
+    {
       "name": "listMysqlSchemas",
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
@@ -63,6 +69,18 @@
       "kind": "type",
       "from": "./core/contracts.js",
       "imported": "MysqlColumn"
+    },
+    {
+      "name": "MysqlColumnPage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlColumnPage"
+    },
+    {
+      "name": "MysqlDeclaredColumn",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlDeclaredColumn"
     },
     {
       "name": "MysqlSchema",

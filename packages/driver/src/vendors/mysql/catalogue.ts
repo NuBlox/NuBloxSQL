@@ -124,3 +124,75 @@ export async function listMysqlTables(
   return Object.freeze({tables:Object.freeze(tables.slice(0,limit)),
     nextOffset:hasMore?offset+limit:null});
 }
+
+/** Declared catalogue metadata, distinct from result-set MysqlColumn. */
+export interface MysqlDeclaredColumn {
+  readonly schema:string;
+  readonly table:string;
+  readonly name:string;
+  readonly ordinalPosition:number;
+  readonly dataType:string;
+  readonly columnType:string;
+  readonly nullable:boolean;
+  readonly characterSet:string|null;
+  readonly collation:string|null;
+}
+export interface MysqlColumnPage {
+  readonly columns:readonly MysqlDeclaredColumn[];
+  readonly nextOffset:number|null;
+}
+const COLUMN_SQL='SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE, CHARACTER_SET_NAME, COLLATION_NAME '+
+  'FROM INFORMATION_SCHEMA.COLUMNS WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
+  'AND CAST(TABLE_NAME AS BINARY)=CAST(? AS BINARY) ORDER BY ORDINAL_POSITION LIMIT ? OFFSET ?';
+
+/** Exact catalogue names, privilege-scoped, no snapshot or temporary-table claim. */
+export async function listMysqlColumns(
+  session:RelationalSession|PooledRelationalSession,
+  schema:string,table:string,options:MysqlSchemaPageOptions={}
+):Promise<MysqlColumnPage>{
+  for(const name of [schema,table]){
+    if(typeof name!=='string'||name.length===0||name.length>128||
+       [...name].length>64||name.includes('\0'))
+      throw fail('INVALID_INPUT','Invalid MySQL catalogue object name');
+  }
+  if(!options||typeof options!=='object'||Array.isArray(options))
+    throw fail('INVALID_INPUT','Invalid MySQL column page options');
+  const limit=options.limit===undefined?64:options.limit;
+  const offset=options.offset===undefined?0:options.offset;
+  if(!Number.isSafeInteger(limit)||limit<1||limit>256||
+     !Number.isSafeInteger(offset)||offset<0||offset>1_000_000)
+    throw fail('INVALID_INPUT','MySQL column page bounds exceeded');
+  if(session?.info?.engine!=='mysql')
+    throw fail('UNSUPPORTED_ENGINE','MySQL column discovery requires a MySQL session');
+  const result=await session.query(COLUMN_SQL,[schema,table,limit+1,offset],
+    {signal:options.signal,timeoutMs:options.timeoutMs});
+  const rows=result.rowValues;
+  if(!Array.isArray(rows)||rows.length>limit+1)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL column catalogue result');
+  const columns:MysqlDeclaredColumn[]=[];
+  const names=new Set<string>();
+  let previous=0;
+  const nonempty=(v:unknown):v is string=>typeof v==='string'&&v.length>0;
+  const nullableText=(v:unknown):v is string|null=>v===null||nonempty(v);
+  for(const row of rows){
+    if(!Array.isArray(row)||row.length!==9)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL column catalogue row');
+    const [owner,object,name,position,dataType,columnType,nullable,characterSet,collation]=row;
+    const ordinal=typeof position==='bigint'&&position<=BigInt(Number.MAX_SAFE_INTEGER)
+      ?Number(position):position;
+    if(owner!==schema||object!==table||!nonempty(name)||typeof ordinal!=='number'||
+       !Number.isSafeInteger(ordinal)||ordinal<=previous||!nonempty(dataType)||
+       !nonempty(columnType)||(nullable!=='YES'&&nullable!=='NO')||
+       !nullableText(characterSet)||!nullableText(collation)||names.has(name))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL column catalogue row');
+    previous=ordinal;
+    names.add(name);
+    columns.push(Object.freeze({schema:owner,table:object,name,ordinalPosition:ordinal,
+      dataType,columnType,nullable:nullable==='YES',characterSet,collation}));
+  }
+  const hasMore=columns.length>limit;
+  if(hasMore&&offset+limit>1_000_000)
+    throw fail('RESOURCE_LIMIT','MySQL column pagination offset exceeds supported limit');
+  return Object.freeze({columns:Object.freeze(columns.slice(0,limit)),
+    nextOffset:hasMore?offset+limit:null});
+}

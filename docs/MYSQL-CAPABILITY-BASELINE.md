@@ -110,3 +110,7 @@ The first #515 qualification exposed an invalid test assumption: the restricted 
 ### WP20 / C25 table and view discovery candidate
 
 #515 passed 57 executed PR checks (two scheduled skips), merged at 5d3d26b. The next increment adds exact schema-bound INFORMATION_SCHEMA.TABLES pages, preserving TABLE_TYPE and nullable ENGINE/TABLE_COLLATION per the [MySQL TABLES specification](https://dev.mysql.com/doc/refman/8.4/en/information-schema-tables-table.html). Tests compare native prepared discovery with SHOW FULL TABLES, verify table/view and temporary-table boundaries, bound hostile names as data, check expired leases and restricted visibility, and compile/package the three additive root exports. No additional credentials or dependency, no change to release gates. Fresh qualification pending.
+
+### WP20 / C25 declared column discovery candidate
+
+#516 merged at f9b0139; post-merge 56 successful checks and two skips. Add bounded exact schema/table discovery using [INFORMATION_SCHEMA.COLUMNS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-columns-table.html). Preserve server-declared type, nullability, charset, collation and ordinal position (including privilege-filtered gaps). Three additive preview exports; no dependencies or release gate changes. Defaults, generation expressions, indexes and constraints remain excluded. No snapshot or permission inference. Tests cover native SHOW FULL COLUMNS agreement, views, bound names, restricted visibility, immutable results and packaged TypeScript contract. Qualification pending.
