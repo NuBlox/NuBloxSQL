@@ -23,4 +23,4 @@ export interface QueryResult {
   /** True if this result set is the stored-procedure OUT parameter result. */
   outParameters?:boolean;
 }
-export interface SessionInfo {engine:'mysql';model:'relational';version:string;transport:MysqlSecurity;authPlugin:string;capabilities:readonly string[];}
+export interface SessionInfo {engine:'mysql';model:'relational';version:string;transport:MysqlSecurity;authPlugin:string;/** Immutable driver features and negotiated protocol identifiers, not grants or a support guarantee. */capabilities:readonly string[];}

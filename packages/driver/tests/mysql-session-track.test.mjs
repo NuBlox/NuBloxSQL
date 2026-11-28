@@ -92,6 +92,8 @@ live('negotiated session tracking handles real command acknowledgements, legacy 
  try{
   assert.equal(db.negotiatedFlags&F.SESSION_TRACK,F.SESSION_TRACK);
   assert.equal(db.negotiatedFlags&F.DEPRECATE_EOF,0);
+  assert.ok(db.info.capabilities.includes('mysql.protocol.session-track'));
+  assert.ok(!db.info.capabilities.includes('mysql.protocol.replacement-eof'));
   await db.queryText("SET SESSION session_track_system_variables='time_zone'");
   await db.queryText("SET SESSION session_track_state_change=ON");
   const prepared=await db.query("SET SESSION time_zone = '+01:00'");

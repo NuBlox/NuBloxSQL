@@ -34,6 +34,9 @@ live('verified MySQL TLS: trusted CA, hostname, authenticated session and prepar
     assert.equal(session.info.transport,'verified-tls');
     assert.equal(session.negotiatedFlags&F.DEPRECATE_EOF,F.DEPRECATE_EOF);
     assert.equal(session.negotiatedFlags&F.SESSION_TRACK,F.SESSION_TRACK);
+    assert.ok(session.info.capabilities.includes('mysql.protocol.session-track'));
+    assert.ok(session.info.capabilities.includes('mysql.protocol.replacement-eof'));
+    assert.ok(Object.isFrozen(session.info.capabilities));
     assert.ok(session.info.version===expectedVersion||
       session.info.version.startsWith(expectedVersion+'-'),
       'Authenticated MySQL server does not match pinned TLS image');
