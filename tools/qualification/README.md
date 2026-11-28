@@ -727,3 +727,7 @@ growth threshold** that could fail a correct PR on noisy shared runners.
 Repeated dedicated-hardware measurements and production-shaped workloads
 remain necessary before asserting durable memory stability or adjusting
 the runtime's 64 MiB estimated result budget.
+
+### Failed mixed-workload evidence
+
+A failed timed mixed-workload report retains the controlled stage name, observed server version (if known), elapsed time, issued and verified-completed operation counts, current phase counts, expected rollbacks and completed phase counts in `failure`. Failed reports do not satisfy any successful-run qualification gate. Harness invariant failures use stable `MIXED_*` codes; unexpected driver errors retain their existing safe code or `UNCLASSIFIED_ERROR`. SQL, values, messages and stacks are never included. The operation ceiling, timing criteria and memory guardrails are unchanged. A previous scheduled run on 2026-11-28 (`46127980365`, job `140926712568`, revision `2c3a02cb750343913aba847fe93dc8cc579ce261`) failed with only `UNCLASSIFIED_ERROR` after approximately 181 seconds; the original report could not establish the cause. A rerun of that revision is diagnostic, not evidence that the original failure did not occur.

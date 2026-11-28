@@ -29,7 +29,7 @@ const report={
     platform:platform(),arch:arch(),serverVersion:null,
     transport:'isolated-local'
   },
-  options,workloads:null,errors:{unexpected:0,codes:[]},
+  options,workloads:null,failure:null,errors:{unexpected:0,codes:[]},
   limitations:[
     'Read-only qualification, including deliberately rolled-back read transactions',
     'Process-level memory trend is not allocation attribution or proof of leak freedom',
@@ -39,7 +39,8 @@ const report={
 try{
   const result=await runMixedWorkloads({
     createPool:createDatabasePool,target,options,
-    expectedServerVersion:process.env.NUBLOX_QUALIFICATION_MYSQL_VERSION??null
+    expectedServerVersion:process.env.NUBLOX_QUALIFICATION_MYSQL_VERSION??null,
+    onFailure:diagnostic=>{report.failure=diagnostic;}
   });
   report.environment.serverVersion=result.serverVersion;
   report.workloads=result;
@@ -60,6 +61,6 @@ try{
     environment:report.environment,
     completed:report.workloads?.completedOperations??0,
     phases:report.workloads?.phases?.map(x=>({kind:x.kind,completed:x.count}))??[],
-    errors:report.errors
+    errors:report.errors,failure:report.failure
   }));
 }
