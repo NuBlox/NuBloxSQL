@@ -11,3 +11,9 @@ ON DUPLICATE KEY UPDATE value=VALUES(value);
 CREATE USER 'nubloxsql_readonly'@'%' IDENTIFIED WITH caching_sha2_password
   BY 'nublox-test-readonly-credential';
 GRANT SELECT ON nublox_test.* TO 'nubloxsql_readonly'@'%';
+
+-- Separate database outside the application grant; no grants for the test
+-- principal. Do not use system-schema visibility as a proxy for access.
+CREATE DATABASE nbx_catalogue_private;
+CREATE TABLE nbx_catalogue_private.protected_fixture (id INT PRIMARY KEY);
+INSERT INTO nbx_catalogue_private.protected_fixture VALUES (1);
