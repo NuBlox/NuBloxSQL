@@ -284,3 +284,25 @@ live('pool shutdown during an awaiting callback revokes its lease and rejects la
     await pool.close();
   }
 });
+
+live('default pooled replacement EOF preserves row status and resets tracked session state',async()=>{
+ const pool=createDatabasePool(target,{maxConnections:1});
+ try{
+  const first=await pool.withConnection(async session=>{
+   const id=await idOf(session);
+   await session.queryText('SET SESSION session_track_state_change=ON');
+   const result=await session.queryText('SELECT @nublox_pool_tracker := 42 AS value');
+   assert.equal(result.rows.length,1);
+   assert.ok(result.status&0x4000,'replacement EOF delivers the tracked row terminator');
+   return id;
+  });
+  const second=await pool.withConnection(async session=>{
+   const id=await idOf(session);
+   assert.equal((await session.query('SELECT @nublox_pool_tracker AS value')).rows[0].value,null);
+   assert.deepEqual((await session.queryText('SELECT 7 AS intact')).rowValues,[[7n]]);
+   return id;
+  });
+  assert.equal(second,first);
+  assert.equal(pool.stats.healthFailures,0);
+ }finally{await pool.close();}
+});

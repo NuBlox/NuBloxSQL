@@ -321,3 +321,26 @@ test('tracked authentication validates the extension before exposing the session
   }finally{await session?.close();await peer.close();}
  }
 });
+
+test('default connection negotiates only advertised replacement EOF and retains explicit legacy fallback',{timeout:4000},async()=>{
+ for(const [extra,replace,expected] of [
+  [F.SESSION_TRACK|F.DEPRECATE_EOF,undefined,F.SESSION_TRACK|F.DEPRECATE_EOF],
+  [F.SESSION_TRACK|F.DEPRECATE_EOF,false,F.SESSION_TRACK],
+  [F.SESSION_TRACK,undefined,F.SESSION_TRACK],
+  [F.DEPRECATE_EOF,undefined,F.DEPRECATE_EOF],
+  [0,undefined,0]
+ ]){
+  const peer=await startPeer('caching_sha2_password',(socket,login,seq,count)=>{
+   if(count===1){
+    assert.equal(login.readUInt32LE(0)&(F.SESSION_TRACK|F.DEPRECATE_EOF),expected);
+    socket.write(frame(Buffer.from([0,0,0,2,0,0,0]),2));
+   }
+  },extra);
+  let session;
+  try{
+   session=await connectMysql(target(peer.port),undefined,replace);
+   assert.equal(session.negotiatedFlags&(F.SESSION_TRACK|F.DEPRECATE_EOF),expected);
+   assert.equal(peer.receivedFrames,1);
+  }finally{await session?.close();await peer.close();}
+ }
+});

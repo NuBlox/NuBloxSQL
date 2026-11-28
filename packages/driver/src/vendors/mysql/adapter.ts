@@ -1271,9 +1271,10 @@ export class MysqlSession implements RelationalSession {
 /** Real MySQL 8.4 Classic protocol transport; no external database-client driver. */
 /** AbortSignal is used internally by the pool to terminate an in-flight dial.
  * It does not cancel commands after authentication has completed. */
-// Internal qualification selector only; root connectDatabase and pool
-// routing retain the qualified legacy EOF profile until full activation.
-export async function connectMysql(input:MysqlTarget,signal?:AbortSignal,replaceEof=false):Promise<MysqlSession>{
+// Prefer replacement EOF when advertised, including the public connection
+// and pool routes. Keep an internal explicit legacy profile for conformance
+// tests; servers without the capability always use legacy EOF.
+export async function connectMysql(input:MysqlTarget,signal?:AbortSignal,replaceEof=true):Promise<MysqlSession>{
   const target=validate(input);
   if(signal?.aborted)throw fail('CANCELLED','MySQL connection attempt cancelled');
   const socket=net.createConnection({host:target.host,port:target.port});
