@@ -88,9 +88,10 @@ live('negotiated session tracking handles real command acknowledgements, legacy 
   engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
   user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
   database:'nublox_test',security:'isolated-local',timeoutMs:15000
- });
+ },undefined,false);
  try{
   assert.equal(db.negotiatedFlags&F.SESSION_TRACK,F.SESSION_TRACK);
+  assert.equal(db.negotiatedFlags&F.DEPRECATE_EOF,0);
   await db.queryText("SET SESSION session_track_system_variables='time_zone'");
   await db.queryText("SET SESSION session_track_state_change=ON");
   const prepared=await db.query("SET SESSION time_zone = '+01:00'");

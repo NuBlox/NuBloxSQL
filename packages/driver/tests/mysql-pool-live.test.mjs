@@ -284,3 +284,32 @@ live('pool shutdown during an awaiting callback revokes its lease and rejects la
     await pool.close();
   }
 });
+
+live('default pooled replacement EOF preserves row status and resets tracked session state',async()=>{
+ const pool=createDatabasePool(target,{maxConnections:1});
+ try{
+  let initialTracker;
+  const first=await pool.withConnection(async session=>{
+   const id=await idOf(session);
+   initialTracker=(await session.queryText('SELECT @@session.session_track_state_change AS enabled')).rows[0].enabled;
+   await session.queryText('SET SESSION session_track_state_change=ON');
+   assert.ok((await session.queryText('SET @nublox_pool_tracker = 41')).status&0x4000);
+   const result=await session.queryText('SELECT @nublox_pool_tracker := 42 AS value');
+   assert.equal(result.rows.length,1);
+   assert.equal(String(result.rows[0].value),'42');
+   const readback=await session.queryText('SELECT @nublox_pool_tracker AS value, @@autocommit AS autocommit');
+   assert.equal(String(readback.rows[0].value),'42');
+   assert.equal(!!(readback.status&2),String(readback.rows[0].autocommit)==='1');
+   return id;
+  });
+  const second=await pool.withConnection(async session=>{
+   const id=await idOf(session);
+   assert.equal((await session.query('SELECT @nublox_pool_tracker AS value')).rows[0].value,null);
+   assert.equal((await session.queryText('SELECT @@session.session_track_state_change AS enabled')).rows[0].enabled,initialTracker);
+   assert.deepEqual((await session.queryText('SELECT 7 AS intact')).rowValues,[[7n]]);
+   return id;
+  });
+  assert.equal(second,first);
+  assert.equal(pool.stats.healthFailures,0);
+ }finally{await pool.close();}
+});

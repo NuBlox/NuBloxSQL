@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {connectDatabase} from '../dist/index.js';
+import {F} from '../dist/vendors/mysql/protocol/primitives.js';
+import {assertWireRowStatus} from './fixtures/replacement-eof-wire.mjs';
 
 const live=process.env.NUBLOX_LIVE_MYSQL_TLS==='1'?test:test.skip;
 const tlsPort=Number(process.env.MYSQL_TLS_PORT||3307);
@@ -30,6 +32,8 @@ live('verified MySQL TLS: trusted CA, hostname, authenticated session and prepar
   const session=await connectDatabase(target);
   try{
     assert.equal(session.info.transport,'verified-tls');
+    assert.equal(session.negotiatedFlags&F.DEPRECATE_EOF,F.DEPRECATE_EOF);
+    assert.equal(session.negotiatedFlags&F.SESSION_TRACK,F.SESSION_TRACK);
     assert.ok(session.info.version===expectedVersion||
       session.info.version.startsWith(expectedVersion+'-'),
       'Authenticated MySQL server does not match pinned TLS image');
@@ -407,4 +411,20 @@ live('concurrent failed TLS logins cannot affect authenticated sessions',{timeou
   try{
     assert.equal((await fresh.query('SELECT ? AS recovered',[29])).rows[0].recovered,29n);
   }finally{await fresh.close();}
+});
+
+live('verified TLS replacement EOF preserves actual row status and tracked SET notifications',async()=>{
+ const session=await connectDatabase(trustedTarget());
+ try{
+  assert.equal(session.negotiatedFlags&F.DEPRECATE_EOF,F.DEPRECATE_EOF);
+  await session.queryText('SET SESSION session_track_state_change=ON');
+  assert.ok((await session.queryText('SET @nublox_tls_explicit = 1')).status&0x4000);
+  const result=await assertWireRowStatus(session,()=>session.queryText('SELECT @nublox_tls_tracker := 42 AS value'));
+  assert.equal(result.rows.length,1);
+  assert.equal(String(result.rows[0].value),'42');
+  assert.equal(String((await session.queryText('SELECT @nublox_tls_tracker AS value')).rows[0].value),'42');
+  const binary=await assertWireRowStatus(session,()=>session.query('SELECT 9 AS value'));
+  assert.deepEqual(binary.rowValues,[[9n]]);
+  assert.deepEqual((await session.query('SELECT 7 AS intact')).rowValues,[[7n]]);
+ }finally{await session.close();}
 });

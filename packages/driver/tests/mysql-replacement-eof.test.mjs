@@ -6,6 +6,7 @@ import {F,T,sized,u16,u32} from '../dist/vendors/mysql/protocol/primitives.js';
 import {MAX_FRAME_PAYLOAD} from '../dist/vendors/mysql/protocol/framing.js';
 import {MAX_PACKET_BYTES,MAX_COLUMNS} from '../dist/core/resources.js';
 import {textValues} from '../dist/vendors/mysql/text-results.js';
+import {assertWireRowStatus} from './fixtures/replacement-eof-wire.mjs';
 
 const definition=name=>Buffer.concat([
  ...['def','schema','alias','physical',name,'original'].map(x=>sized(Buffer.from(x))),
@@ -113,13 +114,13 @@ test('definition-only metadata retains count, byte and malformed-field bounds',a
 });
 
 const live=process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
-live('replacement EOF live profile handles prepare groups, text/binary results, cursor batches and CALL OUT',async()=>{
- const {connectMysql}=await import('../dist/vendors/mysql/adapter.js');
- const db=await connectMysql({
+live('default public profile handles replacement EOF prepare groups, text/binary results, cursor batches and CALL OUT',async()=>{
+ const {connectDatabase}=await import('../dist/index.js');
+ const db=await connectDatabase({
   engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
   user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
   database:'nublox_test',security:'isolated-local',timeoutMs:15000
- },undefined,true);
+ });
  try{
   assert.ok(db.negotiatedFlags&F.DEPRECATE_EOF);
   assert.ok(db.negotiatedFlags&F.SESSION_TRACK);
@@ -147,6 +148,32 @@ live('replacement EOF live profile handles prepare groups, text/binary results, 
   await db.healthCheckForPool(2000);
   await db.resetForPool();
   assert.deepEqual((await db.query('SELECT 1 AS intact')).rowValues,[[1n]]);
+  assert.equal(db.closed,false);
+ }finally{await db.close();}
+});
+
+live('default text and binary row terminators preserve actual wire status and tracked SET notifications',async()=>{
+ const {connectDatabase}=await import('../dist/index.js');
+ const db=await connectDatabase({
+  engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
+  user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
+  database:'nublox_test',security:'isolated-local',timeoutMs:15000
+ });
+ try{
+  assert.ok(db.negotiatedFlags&F.DEPRECATE_EOF);
+  await db.queryText('SET SESSION session_track_state_change=ON');
+  assert.ok((await db.queryText('SET @nublox_explicit_text = 1')).status&0x4000);
+  assert.ok((await db.query('SET @nublox_explicit_binary = 2')).status&0x4000);
+  for(const [query,name,value] of [
+   [db.queryText.bind(db),'nublox_track_text',41],
+   [db.query.bind(db),'nublox_track_binary',42]
+  ]){
+   const result=await assertWireRowStatus(db,()=>query('SELECT @'+name+' := '+value+' AS value'));
+   assert.equal(result.rows.length,1);
+   assert.equal(String(result.rows[0].value),String(value));
+   assert.equal(String((await db.queryText('SELECT @'+name+' AS value')).rows[0].value),String(value));
+  }
+  assert.equal((await db.query('SELECT 7 AS intact')).rows[0].intact,7n);
   assert.equal(db.closed,false);
  }finally{await db.close();}
 });
