@@ -2,7 +2,7 @@ import net, {type Socket} from 'node:net';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import tls from 'node:tls';
 import {PacketStream} from './protocol/framing.js';
-import {cstr,LIMIT,u32,wellFormedUtf16} from './protocol/primitives.js';
+import {F,cstr,LIMIT,u32,wellFormedUtf16} from './protocol/primitives.js';
 import {greeting,flags,login,sslRequest,authSwitchRequest,cachingSha2AuthMore,authenticationOk,type MysqlGreeting} from './protocol/handshake.js';
 import {assertSupportedAuthPlugin,token} from './auth/plugins.js';
 import {execute,fetchRows,validateExecuteParameters} from './protocol/commands.js';
@@ -11,7 +11,7 @@ import {cursorRowStream} from '../../core/row-stream.js';
 import {MysqlMaterializationBudget} from './materialization.js';
 import {MysqlPreparedStatement} from './prepared.js';
 import {MysqlStatementCache,cacheableMysqlSql,type CachedMysqlStatement} from './statement-cache.js';
-import {ok,acknowledgedOk,prepareOk,eofStatus,assertSingleResult,binaryResultColumnCount} from './protocol/results.js';
+import {ok,parseTrackedOk,prepareOk,eofStatus,assertSingleResult,binaryResultColumnCount} from './protocol/results.js';
 import {binaryValues,columnKeys,objectRow} from './types.js';
 import {textValues} from './text-results.js';
 import {serverPacket,eof,isOk} from './errors.js';
@@ -55,7 +55,8 @@ export class MysqlSession implements RelationalSession {
     private readonly stream:PacketStream,
     private readonly socket:Socket,
     private readonly target:ValidMysqlTarget,
-    hello:MysqlGreeting
+    hello:MysqlGreeting,
+    private readonly negotiatedFlags=0
   ){
     this.statementCache=new MysqlStatementCache(target.statementCacheSize??0);
     this.info=Object.freeze({
@@ -89,6 +90,16 @@ export class MysqlSession implements RelationalSession {
       job.reject(fail('CONNECTION_CLOSED','Database connection is closed'));
     this.stream.destroy();
     this.socket.destroy();
+  }
+
+  /** Validate the actual negotiated command acknowledgement layout.
+   * Notifications are consumed, not retained or treated as complete state.
+   * Legacy EOF has no state payload; tracker configuration is mutable.
+   */
+  private commandOk(packet:Buffer,allowMultiple=false):QueryResult{
+    if(this.negotiatedFlags&F.SESSION_TRACK)
+      return parseTrackedOk(packet,allowMultiple).result;
+    return ok(packet,allowMultiple);
   }
 
   private assertOpen():void {
@@ -291,7 +302,7 @@ export class MysqlSession implements RelationalSession {
       if(results.length>=MAX_RESULT_SETS)
         throw fail('RESOURCE_LIMIT','Stored procedure exceeded the result-set limit');
       if(isOk(next)){
-        const result=ok(next,true);
+        const result=this.commandOk(next,true);
         results.push(result);
         if(!((result.status??0)&0x0008))return results;
         next=await readResultPacket();
@@ -571,7 +582,7 @@ export class MysqlSession implements RelationalSession {
         if(results.length>=MAX_RESULT_SETS)
           throw fail('RESOURCE_LIMIT','MySQL text query exceeded result-set limit');
         if(isOk(next)){
-          const result=ok(next,true);
+          const result=this.commandOk(next,true);
           results.push(result);
           if(!((result.status??0)&0x0008))return results;
           next=await readPacket();
@@ -684,7 +695,7 @@ export class MysqlSession implements RelationalSession {
           // A single complete OK is a known command boundary. An invalid OK
           // or one advertising further results is not: do not send CLOSE
           // into a potentially unfinished response in the finally block.
-          try{ok(first);}
+          try{this.commandOk(first);}
           catch(error){
             this.destroy(error instanceof DriverError?error:undefined);
             throw error;
@@ -986,7 +997,7 @@ export class MysqlSession implements RelationalSession {
     await this.send(Buffer.concat([Buffer.from([3]),Buffer.from(sql,'ascii')]));
     // Only a complete Protocol 4.1 OK with the expected server-side
     // transaction state confirms a managed transaction boundary.
-    const result=acknowledgedOk(await this.get());
+    const result=this.commandOk(await this.get());
     const active=!!((result.status??0)&SERVER_STATUS_IN_TRANS);
     const expectedActive=command==='START TRANSACTION';
     if(active!==expectedActive){
@@ -1083,7 +1094,7 @@ export class MysqlSession implements RelationalSession {
             try{
               this.stream.reset();
               await this.send(Buffer.from([0x0e])); // Native COM_PING
-              assertStillInTransaction([acknowledgedOk(await this.get())]);
+              assertStillInTransaction([this.commandOk(await this.get())]);
             }catch(probeError){
               if(probeError instanceof DriverError&&
                  probeError.code==='TRANSACTION_OUTCOME_UNKNOWN')
@@ -1197,7 +1208,7 @@ export class MysqlSession implements RelationalSession {
     await this.serial(async()=>{
       this.stream.reset();
       await this.send(Buffer.from([0x0e])); // COM_PING
-      this.confirmPoolTransactionClosed(acknowledgedOk(await this.get()),'health check');
+      this.confirmPoolTransactionClosed(this.commandOk(await this.get()),'health check');
     },{timeoutMs});
   }
 
@@ -1207,7 +1218,7 @@ export class MysqlSession implements RelationalSession {
     return this.serial(async()=>{
       this.stream.reset();
       await this.send(Buffer.from([0x1f])); // COM_RESET_CONNECTION
-      this.confirmPoolTransactionClosed(acknowledgedOk(await this.get()),'reset');
+      this.confirmPoolTransactionClosed(this.commandOk(await this.get()),'reset');
       for(const statement of this.statements)statement.invalidate();
       this.statements.clear();
       // COM_RESET_CONNECTION revoked every session-owned server statement
@@ -1281,7 +1292,7 @@ export async function connectMysql(input:MysqlTarget,signal?:AbortSignal):Promis
     // when an account's password is empty and would yield an empty token.
     assertSupportedAuthPlugin(hello.plugin);
     const secure=target.security==='verified-tls';
-    const selectedFlags=flags(hello.flags,secure,target.database);
+    const selectedFlags=flags(hello.flags,secure,target.database,true);
     if(secure){
       // The server expects an unencrypted SSLRequest before TLS negotiation.
       await stream.send(sslRequest(selectedFlags));
@@ -1329,9 +1340,9 @@ export async function connectMysql(input:MysqlTarget,signal?:AbortSignal):Promis
     for(let i=0;i<6;i++){
       const packet=serverPacket(await stream.read());
       if(packet[0]===0){
-        authenticationOk(packet);
+        authenticationOk(packet,!!(selectedFlags&F.SESSION_TRACK));
         if(cancelled)throw fail('CANCELLED','MySQL connection attempt cancelled');
-        return new MysqlSession(stream,active,target,{...hello,plugin});
+        return new MysqlSession(stream,active,target,{...hello,plugin},selectedFlags);
       }
       if(packet[0]===254){
         if(switched||authStage!=='challenge')

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {ok,acknowledgedOk,parseTrackedOk} from '../dist/vendors/mysql/protocol/results.js';
-import {sized,u16} from '../dist/vendors/mysql/protocol/primitives.js';
+import {F,sized,u16} from '../dist/vendors/mysql/protocol/primitives.js';
 
 const str=value=>sized(Buffer.isBuffer(value)?value:Buffer.from(value));
 const block=(type,...fields)=>Buffer.concat([Buffer.from([type]),sized(Buffer.concat(fields))]);
@@ -11,7 +11,7 @@ const tracked=(...blocks)=>Buffer.concat([header(0x4002),str(''),sized(Buffer.co
 test('negotiated OK keeps ordered system-variable changes, schema and state notification',()=>{
  const packet=tracked(block(0,str('character_set_results'),str('latin1')),
   block(0,str('autocommit'),str('OFF')),block(1,str('café')),
-  block(2,str('1')),block(0,str('character_set_results'),str('utf8mb4')));
+  block(2,Buffer.from('1')),block(0,str('character_set_results'),str('utf8mb4')));
  const result=parseTrackedOk(packet);
  assert.equal(result.result.status,0x4002);
  assert.equal(result.result.affectedRows,0);
@@ -19,7 +19,7 @@ test('negotiated OK keeps ordered system-variable changes, schema and state noti
  assert.deepEqual(result.records,[
   {kind:'system-variable',name:Buffer.from('character_set_results'),value:Buffer.from('latin1')},
   {kind:'system-variable',name:Buffer.from('autocommit'),value:Buffer.from('OFF')},
-  {kind:'schema',name:Buffer.from('café')},{kind:'state-change'},
+  {kind:'schema',name:Buffer.from('café')},{kind:'state-change',changed:true},
   {kind:'system-variable',name:Buffer.from('character_set_results'),value:Buffer.from('utf8mb4')}
  ]);
  // Non-negotiated command path retains its legacy opaque info handling.
@@ -64,8 +64,11 @@ test('all truncated changed-state packets and malformed nested lengths fail clos
   tracked(block(0,str('name'))),
   tracked(block(0,str('name'),str('value'),str('extra'))),
   tracked(block(1,str('name'),str('extra'))),
-  tracked(block(2,str('0'))),
-  tracked(block(2,str('1'),str('extra'))),
+  tracked(block(2,Buffer.alloc(0))),
+  tracked(block(2,Buffer.from([0x01]))),
+  tracked(block(2,Buffer.from('2'))),
+  tracked(block(2,str('1'))),
+  tracked(block(2,Buffer.from('10'))),
   Buffer.concat([valid,Buffer.from([0])])
  ])assert.throws(()=>parseTrackedOk(packet),e=>e.code==='PROTOCOL_ERROR');
 });
@@ -73,7 +76,50 @@ test('empty schema and value remain distinct from NULL and record cardinality is
  const parsed=parseTrackedOk(tracked(block(1,str('')),block(0,str('name'),str(''))));
  assert.deepEqual(parsed.records,[{kind:'schema',name:Buffer.alloc(0)},
   {kind:'system-variable',name:Buffer.from('name'),value:Buffer.alloc(0)}]);
- const entry=block(2,str('1'));
+ const entry=block(2,Buffer.from('1'));
  assert.equal(parseTrackedOk(tracked(...Array(1024).fill(entry))).records.length,1024);
  assert.throws(()=>parseTrackedOk(tracked(...Array(1025).fill(entry))),e=>e.code==='RESOURCE_LIMIT');
+});
+
+const live=process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
+live('negotiated session tracking handles real command acknowledgements, legacy EOF and reset',async()=>{
+ const {connectMysql}=await import('../dist/vendors/mysql/adapter.js');
+ const db=await connectMysql({
+  engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
+  user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
+  database:'nublox_test',security:'isolated-local',timeoutMs:15000
+ });
+ try{
+  assert.equal(db.negotiatedFlags&F.SESSION_TRACK,F.SESSION_TRACK);
+  await db.queryText("SET SESSION session_track_system_variables='time_zone'");
+  await db.queryText("SET SESSION session_track_state_change=ON");
+  const prepared=await db.query("SET SESSION time_zone = '+01:00'");
+  assert.ok(prepared.status&0x4000,'prepared SET must carry changed-state status');
+  const text=await db.queryText("SET SESSION time_zone = '+00:00'");
+  assert.ok(text.status&0x4000,'text SET must carry changed-state status');
+  await db.queryText('USE nublox_test');
+  const rows=await db.query('SELECT 42 AS value');
+  assert.equal(rows.rows[0].value,42n);
+  await db.transaction(async tx=>{assert.equal((await tx.query('SELECT 1 AS value')).rows[0].value,1n);});
+  await db.healthCheckForPool(2000);
+  await db.resetForPool();
+  assert.equal((await db.queryText('SELECT 7 AS value')).rows[0].value,7n);
+  assert.equal(db.closed,false);
+ }finally{await db.close();}
+});
+
+// Independent literal wire fixtures: OK header, empty info, three bytes
+// of tracker data (type 02, payload length 01, ASCII boolean).
+test('generic session tracker has a single flag byte, not a nested string',()=>{
+ for(const [hex,changed] of [
+  ['000000024000000003020131',true],
+  ['000000024000000003020130',false]
+ ]){
+  const packet=Buffer.from(hex,'hex');
+  assert.deepEqual(parseTrackedOk(packet).records,[{kind:'state-change',changed}]);
+  for(let n=0;n<packet.length;n++)
+   assert.throws(()=>parseTrackedOk(packet.subarray(0,n)),e=>e.code==='PROTOCOL_ERROR');
+ }
+ assert.throws(()=>parseTrackedOk(Buffer.from('00000002400000000402020131','hex')),
+  e=>e.code==='PROTOCOL_ERROR');
 });
