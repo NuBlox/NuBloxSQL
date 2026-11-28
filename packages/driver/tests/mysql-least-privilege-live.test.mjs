@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables} from '../dist/index.js';
+import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns} from '../dist/index.js';
 
 // This test must never use a production database or privileged account.
 // The dedicated disposable fixture is installed explicitly by CI.
@@ -181,6 +181,16 @@ secured('table catalogue exposes only objects visible to restricted principal',a
   assert.deepEqual(await listMysqlTables(db,'nbx_catalogue_private'),{tables:[],nextOffset:null});
   await assert.rejects(db.query('SELECT id FROM nbx_catalogue_private.protected_fixture'),
    e=>e?.code==='DATABASE_ERROR'&&[1044,1142].includes(e.vendorCode));
+  await readValue(db);
+ }finally{await db.close();}
+});
+
+secured('column catalogue respects restricted principal visibility',async()=>{
+ const db=await connectDatabase(target());
+ try{
+  const page=await listMysqlColumns(db,'nublox_test',fixture);
+  assert.deepEqual(page.columns.map(c=>c.name),['id','value']);
+  assert.deepEqual(await listMysqlColumns(db,'nbx_catalogue_private','protected_fixture'),{columns:[],nextOffset:null});
   await readValue(db);
  }finally{await db.close();}
 });

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {listMysqlSchemas,listMysqlTables,connectDatabase,createDatabasePool} from '../dist/index.js';
+import {listMysqlSchemas,listMysqlTables,listMysqlColumns,connectDatabase,createDatabasePool} from '../dist/index.js';
 
 const tuple=name=>[name,'utf8mb4','utf8mb4_bin'];
 const fake=rows=>{
@@ -137,6 +137,55 @@ live('native table pages preserve table and view identity, engine and collation'
   await assert.rejects(listMysqlTables(escaped,schema),e=>e.code==='CONNECTION_CLOSED');
  }finally{
   try{if(created)await db.queryText('DROP DATABASE nbx_catalogue_tables');}
+  finally{await db.close();await pool.close();}
+ }
+});
+
+const col=(name,ordinal)=>['app','items',name,ordinal,'int','int unsigned','NO',null,null];
+test('column discovery binds exact names, preserves type and ordinal gaps',async()=>{
+ const {session,calls}=fake([col('a',1n),col('c',3n),col('d',4n)]);
+ const page=await listMysqlColumns(session,'app','items',{limit:2,offset:1});
+ assert.deepEqual(calls[0][1],['app','items',3,1]);
+ assert.deepEqual(page.columns.map(c=>[c.name,c.ordinalPosition,c.columnType,c.nullable]),[['a',1,'int unsigned',false],['c',3,'int unsigned',false]]);
+ assert.equal(page.nextOffset,3);
+ assert.ok(Object.isFrozen(page)&&Object.isFrozen(page.columns)&&Object.isFrozen(page.columns[0]));
+ const empty=fake([]);
+ await listMysqlColumns(empty.session,'app',"x' OR 1=1 --");
+ assert.equal(empty.calls[0][0],calls[0][0]);
+ assert.deepEqual(empty.calls[0][1],['app',"x' OR 1=1 --",65,0]);
+ for(const rows of [[col('a',0)],[col('a',2),col('b',1)],[col('a',1),col('a',2)],[col('a',9007199254740992n)]])
+  await assert.rejects(listMysqlColumns(fake(rows).session,'app','items'),e=>e.code==='PROTOCOL_ERROR');
+ await assert.rejects(listMysqlColumns(session,'app',''),e=>e.code==='INVALID_INPUT');
+ await assert.rejects(listMysqlColumns(session,'app','items',{limit:0}),e=>e.code==='INVALID_INPUT');
+ assert.equal(calls.length,1);
+});
+live('native declared column pages match SHOW FULL COLUMNS for table and view',async()=>{
+ const db=await connectDatabase(target);
+ const pool=createDatabasePool(target,{maxConnections:1});
+ let created=false;
+ try{
+  await db.queryText('CREATE DATABASE nbx_catalogue_columns CHARACTER SET utf8mb4 COLLATE utf8mb4_bin');
+  created=true;
+  await db.queryText('CREATE TABLE nbx_catalogue_columns.items (id BIGINT UNSIGNED NOT NULL, label VARCHAR(40), amount DECIMAL(18,4) NOT NULL)');
+  await db.queryText('CREATE VIEW nbx_catalogue_columns.v AS SELECT label FROM nbx_catalogue_columns.items');
+  const first=await listMysqlColumns(db,'nbx_catalogue_columns','items',{limit:2});
+  const last=await listMysqlColumns(db,'nbx_catalogue_columns','items',{offset:first.nextOffset,limit:2});
+  assert.equal(first.nextOffset,2);
+  assert.equal(last.nextOffset,null);
+  const all=[...first.columns,...last.columns];
+  const expected=(await db.queryText('SHOW FULL COLUMNS FROM nbx_catalogue_columns.items')).rowValues;
+  assert.deepEqual(all.map(c=>[c.name,c.columnType,c.collation,c.nullable?'YES':'NO']),expected.map(r=>[r[0],r[1],r[2],r[3]]));
+  assert.deepEqual(all.map(c=>c.ordinalPosition),[1,2,3]);
+  assert.equal(all[1].characterSet,'utf8mb4');
+  assert.equal((await listMysqlColumns(db,'nbx_catalogue_columns','v')).columns[0].name,'label');
+  let escaped;
+  await pool.withConnection(async lease=>{
+   escaped=lease;
+   assert.deepEqual(await listMysqlColumns(lease,'nbx_catalogue_columns','items',{limit:2}),first);
+  });
+  await assert.rejects(listMysqlColumns(escaped,'nbx_catalogue_columns','items'),e=>e.code==='CONNECTION_CLOSED');
+ }finally{
+  try{if(created)await db.queryText('DROP DATABASE nbx_catalogue_columns');}
   finally{await db.close();await pool.close();}
  }
 });

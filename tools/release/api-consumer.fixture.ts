@@ -167,3 +167,15 @@ async function tableCatalogueUsage(session:RelationalSession,lease:PooledRelatio
   entries[0].name='other';
 }
 void tableCatalogueUsage;
+
+import {listMysqlColumns,type MysqlDeclaredColumn,type MysqlColumnPage} from '@nublox/driver';
+async function columnCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const page:MysqlColumnPage=await listMysqlColumns(session,'app','items',{limit:32,...timeout});
+  const entries:readonly MysqlDeclaredColumn[]=page.columns;
+  await listMysqlColumns(lease,'app','items',{offset:page.nextOffset??0});
+  // @ts-expect-error table name required
+  await listMysqlColumns(session,'app');
+  // @ts-expect-error immutable metadata
+  entries[0].ordinalPosition=2;
+}
+void columnCatalogueUsage;
