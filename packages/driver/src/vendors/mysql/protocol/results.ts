@@ -109,7 +109,7 @@ function readOkHeader(c:Cursor,allowMultiple:boolean){
 export type SessionTrackRecord=
   | {kind:'system-variable';name:Buffer;value:Buffer}
   | {kind:'schema';name:Buffer}
-  | {kind:'state-change'}
+  | {kind:'state-change';changed:boolean}
   | {kind:'opaque';type:number;data:Buffer};
 const SESSION_STATE_CHANGED=0x4000;
 // Local resource policy, independent of the maximum logical packet size.
@@ -123,7 +123,7 @@ function requiredBytes(c:Cursor):Buffer{
 }
 
 /** Parse a command OK only when CLIENT_SESSION_TRACK was negotiated.
- * This internal foundation is not yet selected by the live handshake.
+ * The live handshake selects this layout only on advertised support.
  * Keep names/values as original bytes until session encoding is known.
  * Other tracker kinds remain explicitly opaque, never replayed as SQL.
  * EOF-replacement OK (0xfe) is a separate negotiation/lifecycle change.
@@ -157,10 +157,12 @@ export function parseTrackedOk(buf:Buffer,allowMultiple=false):{
           if(item.remaining())throw fail('PROTOCOL_ERROR','Malformed MySQL schema tracker');
           records.push({kind:'schema',name});
         }else if(type===2){
-          const flag=requiredBytes(item);
-          if(flag.length!==1||flag[0]!==0x31||item.remaining())
+          // Unlike variable/schema trackers, the generic state-change
+          // record's length envelope directly contains one ASCII boolean.
+          // There is no second nested string length.
+          if(data.length!==1||(data[0]!==0x30&&data[0]!==0x31))
             throw fail('PROTOCOL_ERROR','Malformed MySQL state-change tracker');
-          records.push({kind:'state-change'});
+          records.push({kind:'state-change',changed:data[0]===0x31});
         }else{
           records.push({kind:'opaque',type,data});
         }
