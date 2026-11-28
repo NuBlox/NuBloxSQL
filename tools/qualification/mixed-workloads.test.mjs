@@ -123,3 +123,45 @@ test('a too-small operation ceiling cannot claim a completed timed phase',async(
   }),/operation cap/);
   assert.ok(f.counters.closes>=1);
 });
+
+test('failed mixed runs retain safe progress and first failure rather than claiming completion',async()=>{
+ const f=fixture({failPhase:'prepared'});
+ const diagnostics=[];
+ await assert.rejects(runMixedWorkloads({...f,target:{},options,
+  onFailure:d=>diagnostics.push(d)}),/fixture secret/);
+ assert.equal(diagnostics.length,1);
+ const d=diagnostics[0];
+ assert.equal(d.stage,'prepared');
+ assert.equal(d.serverVersion,'8.4.13');
+ assert.ok(d.completedOperations>0);
+ assert.ok(d.issuedOperations>d.completedOperations);
+ assert.equal(d.phaseCompleted,0);
+ assert.deepEqual(d.completedPhases.map(p=>p.kind),['query']);
+ assert.equal(d.completedPhases[0].count,d.completedOperations);
+ assert.ok(!JSON.stringify(d).includes('fixture secret'));
+ assert.ok(f.counters.closes>=1);
+});
+test('operation ceiling failure has a stable code, partial counts and no successful report',async()=>{
+ const f=fixture();
+ let now=0,diagnostic;
+ const capped=parseMixedOptions(['--durationMs=400','--concurrency=2','--maxOperations=100']);
+ await assert.rejects(runMixedWorkloads({...f,target:{},options:capped,
+  now:()=>now++/10000,onFailure:d=>{diagnostic=d;}}),
+  e=>e.code==='MIXED_OPERATION_CAP');
+ assert.equal(diagnostic.stage,'query');
+ assert.equal(diagnostic.issuedOperations,100);
+ assert.equal(diagnostic.completedOperations,100);
+ assert.deepEqual(diagnostic.completedPhases,[]);
+});
+test('cleanup and diagnostic sink failures cannot replace the primary failure',async()=>{
+ const f=fixture({wrong:true});
+ const createPool=(...args)=>{
+  const pool=f.createPool(...args);
+  const close=pool.close;
+  pool.close=async()=>{await close();throw Error('cleanup secret');};
+  return pool;
+ };
+ await assert.rejects(runMixedWorkloads({...f,createPool,target:{},options,
+  onFailure:()=>{throw Error('sink secret');}}),e=>e.code==='MIXED_RESULT_MISMATCH');
+ assert.ok(f.counters.closes>=1);
+});
