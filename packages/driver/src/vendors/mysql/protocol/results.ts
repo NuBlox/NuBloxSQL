@@ -1,4 +1,5 @@
 import {Cursor} from './primitives.js';
+import {MAX_FRAME_PAYLOAD} from './framing.js';
 import {MAX_COLUMNS,MAX_PACKET_BYTES} from '../../../core/resources.js';
 import {DriverError,fail} from '../../../core/errors.js';
 import type {MysqlColumn,QueryResult} from '../../../core/contracts.js';
@@ -95,8 +96,8 @@ function parseOkPacket(buf:Buffer,allowMultiple:boolean):QueryResult{
 
 /** Shared header: negotiated extension handling must not reinterpret
  * acknowledgement counts or weaken the existing result boundary policy. */
-function readOkHeader(c:Cursor,allowMultiple:boolean){
-  if(c.byte()!==0)
+function readOkHeader(c:Cursor,allowMultiple:boolean,marker:0|0xfe=0){
+  if(c.byte()!==marker)
     throw fail('PROTOCOL_ERROR','Unexpected MySQL OK packet');
   const affectedRows=c.lenInteger(),insertId=c.lenInteger();
   if(affectedRows===null||insertId===null||c.remaining()<4)
@@ -128,14 +129,21 @@ function requiredBytes(c:Cursor):Buffer{
  * Other tracker kinds remain explicitly opaque, never replayed as SQL.
  * EOF-replacement OK (0xfe) is a separate negotiation/lifecycle change.
  */
-export function parseTrackedOk(buf:Buffer,allowMultiple=false):{
+interface OkEnvelope{
   result:QueryResult;info:Buffer;records:SessionTrackRecord[]
-}{
+}
+export function parseTrackedOk(buf:Buffer,allowMultiple=false):OkEnvelope{
+  return parseTrackedEnvelope(buf,allowMultiple,0);
+}
+
+function parseTrackedEnvelope(
+  buf:Buffer,allowMultiple:boolean,marker:0|0xfe
+):OkEnvelope{
   try{
     if(buf.length>MAX_PACKET_BYTES)
       throw fail('RESOURCE_LIMIT','MySQL session tracking packet exceeds byte limit');
     const c=new Cursor(buf);
-    const result=readOkHeader(c,allowMultiple);
+    const result=readOkHeader(c,allowMultiple,marker);
     const changed=!!(result.status&SESSION_STATE_CHANGED);
     // A server may omit an empty info field when there is no state change.
     const info=c.remaining()||changed?requiredBytes(c):Buffer.alloc(0);
@@ -173,6 +181,39 @@ export function parseTrackedOk(buf:Buffer,allowMultiple=false):{
   }catch(error){
     if(error instanceof DriverError)throw error;
     throw fail('PROTOCOL_ERROR','Malformed MySQL session tracking OK packet');
+  }
+}
+
+/** With CLIENT_DEPRECATE_EOF, result-set OK packets use 0xfe, never
+ * command-OK's 0x00. MySQL WL#7766 bounds these packets to one maximum
+ * Classic payload. A canonical 0xfe length prefix in a text row denotes
+ * at least 2^24 data bytes, plus its nine-byte prefix. PacketStream
+ * presents the complete reassembled logical payload to this classifier.
+ * Short malformed candidates still go to the strict terminator parser.
+ * Call only in result-row context after negotiating replacement EOF.
+ */
+export function isReplacementEof(buf:Buffer):boolean{
+  return buf[0]===0xfe&&buf.length<=MAX_FRAME_PAYLOAD;
+}
+
+/** Decode the explicitly negotiated result terminator layout.
+ * Preserve raw session notifications for a future lifecycle owner.
+ * Do not auto-detect layout from length, accept old five-byte EOF,
+ * or fall back to the legacy command acknowledgement parser on error.
+ */
+export function parseReplacementEof(
+  buf:Buffer,trackSession:boolean,allowMultiple=false
+):OkEnvelope{
+  if(!isReplacementEof(buf))
+    throw fail('PROTOCOL_ERROR','Unexpected MySQL replacement EOF packet');
+  if(trackSession)return parseTrackedEnvelope(buf,allowMultiple,0xfe);
+  try{
+    const c=new Cursor(buf);
+    const result=readOkHeader(c,allowMultiple,0xfe);
+    return {result,info:c.take(c.remaining()),records:[]};
+  }catch(error){
+    if(error instanceof DriverError)throw error;
+    throw fail('PROTOCOL_ERROR','Malformed MySQL replacement EOF packet');
   }
 }
 

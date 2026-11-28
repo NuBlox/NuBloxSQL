@@ -7,9 +7,18 @@ import {MAX_COLUMNS,MAX_PACKET_BYTES} from '../../core/resources.js';
 export async function readMetadata(getPacket:()=>Promise<Buffer>,count:number):Promise<MysqlColumn[]>{
   return (await readMetadataWithStatus(getPacket,count)).columns;
 }
-export async function readMetadataWithStatus(
-  getPacket:()=>Promise<Buffer>,count:number,allowMultiple=false
-):Promise<{columns:MysqlColumn[];status:number;warnings:number}>{
+/** Read just the declared definitions, without consuming a row or
+ * assuming a metadata terminator exists. Replacement-EOF prepare and
+ * ordinary result metadata groups use this boundary. */
+export async function readColumnDefinitions(
+  getPacket:()=>Promise<Buffer>,count:number
+):Promise<MysqlColumn[]>{
+  return (await boundedDefinitions(getPacket,count)).columns;
+}
+
+async function boundedDefinitions(
+  getPacket:()=>Promise<Buffer>,count:number
+):Promise<{columns:MysqlColumn[];readBounded:()=>Promise<Buffer>}>{
   if(!Number.isSafeInteger(count)||count<0||count>MAX_COLUMNS)
     throw fail('RESOURCE_LIMIT','Invalid MySQL result column count');
   const columns:MysqlColumn[]=[];
@@ -25,6 +34,14 @@ export async function readMetadataWithStatus(
     return packet;
   };
   for(let i=0;i<count;i++)columns.push(field(await readBounded()));
+  return {columns,readBounded};
+}
+
+export async function readMetadataWithStatus(
+  getPacket:()=>Promise<Buffer>,count:number,allowMultiple=false
+):Promise<{columns:MysqlColumn[];status:number;warnings:number}>{
+  // Retain the shared aggregate byte bound including the legacy EOF.
+  const {columns,readBounded}=await boundedDefinitions(getPacket,count);
   const end=eofStatus(await readBounded());
   if(!allowMultiple)assertSingleResult(end.status);
   return {columns,status:end.status,warnings:end.warnings};
