@@ -47,10 +47,34 @@
       "imported": "DriverError"
     },
     {
+      "name": "listMysqlSchemas",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlSchemas"
+    },
+    {
       "name": "MysqlColumn",
       "kind": "type",
       "from": "./core/contracts.js",
       "imported": "MysqlColumn"
+    },
+    {
+      "name": "MysqlSchema",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlSchema"
+    },
+    {
+      "name": "MysqlSchemaPage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlSchemaPage"
+    },
+    {
+      "name": "MysqlSchemaPageOptions",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlSchemaPageOptions"
     },
     {
       "name": "MysqlSession",

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {connectDatabase,createDatabasePool} from '../dist/index.js';
+import {connectDatabase,createDatabasePool,listMysqlSchemas} from '../dist/index.js';
 
 // This test must never use a production database or privileged account.
 // The dedicated disposable fixture is installed explicitly by CI.
@@ -147,4 +147,25 @@ coldLocal('fresh caching_sha2_password principal fails closed on plaintext loopb
  await assert.rejects(connectDatabase(target()),error=>
   error?.code==='AUTH_UNSUPPORTED'&&
   !String(error.message).includes('nublox-test-readonly-credential'));
+});
+
+secured('schema catalogue respects restricted principal visibility',async()=>{
+ const db=await connectDatabase(target());
+ try{
+  const page=await listMysqlSchemas(db,{limit:256});
+  const names=page.schemas.map(schema=>schema.name);
+  assert.equal(page.nextOffset,null);
+  assert.ok(names.includes('nublox_test'));
+  assert.ok(!names.includes('mysql'),'restricted principal must not discover protected system schema');
+  assert.ok(!names.includes('nbx_catalogue_private'),'ungranted application schema must not be disclosed');
+  // SHOW DATABASES is an independent server-visible catalogue oracle.
+  // Some system schema names can be visible without SELECT on their tables.
+  const visible=await db.queryText('SHOW DATABASES');
+  assert.ok(visible.rowValues.every(row=>row.length===1&&typeof row[0]==='string'));
+  assert.deepEqual([...names].sort(),visible.rowValues.map(row=>row[0]).sort());
+  await assert.rejects(db.query('SELECT id FROM nbx_catalogue_private.protected_fixture'),
+   error=>error?.code==='DATABASE_ERROR'&&[1044,1142].includes(error.vendorCode));
+  await rejectedWrites(db);
+  assert.equal(db.closed,false);
+ }finally{await db.close();}
 });

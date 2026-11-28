@@ -755,3 +755,13 @@ After authentication, `session.info.capabilities` is a frozen array containing t
 | `mysql.protocol.replacement-eof` | CLIENT_DEPRECATE_EOF was selected; replacement OK result terminators are used instead of legacy EOF. |
 
 Use membership checks, not array length or a version-string heuristic. For example, `session.info.capabilities.includes('mysql.protocol.replacement-eof')`. The identifiers are independent; absence means the feature was not negotiated by this connection, not necessarily that the server cannot support it. Direct, verified TLS and pooled sessions expose the same contract. Pool reset does not renegotiate transport capabilities. These are not privilege, topology, configuration, or commercial support assertions; no SQL probe or additional round trip is introduced. Existing identifiers and root exports are unchanged.
+
+### Native MySQL schema discovery
+
+`listMysqlSchemas(session, {limit:64, offset:0, timeoutMs:5000})` returns a frozen page of schema names, default character sets and default collations from INFORMATION_SCHEMA.SCHEMATA. It accepts direct sessions or active pooled leases and uses the existing native prepared query path with bound LIMIT/OFFSET. The nextOffset is null at the end of the currently visible rows; use it to request the next page. Limit 1–256, offset 0–1,000,000. Page ordering is binary schema-name order. Concurrent DDL or privilege changes may shift pages: this is not a consistent catalogue snapshot. Visibility is determined by the current authenticated MySQL principal, including active roles and global grants; an absent schema is not proof of nonexistence. No elevated credentials, inferred grants, metadata cache or implicit retry. Schema/table/column detail beyond these three fields remains future work. Current result-decoding constraints apply. The root API baseline records the four additive exports.
+
+```ts
+import {listMysqlSchemas} from '@nublox/driver';
+const page = await listMysqlSchemas(session, {limit:32});
+for (const schema of page.schemas) console.log(schema.name);
+```
