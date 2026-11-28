@@ -48,3 +48,29 @@ jobs:
           path: artifacts/release/preflight.json
           if-no-files-found: warn
           retention-days: 30
+
+  macos-workspace:
+    name: macos-workspace-node-${{ matrix.node }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Include the exact runtime that exposed the owner-reported defect.
+        node: ['22','24.4.0']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install locked workspace including development dependencies
+        run: npm ci --include=dev --no-audit --no-fund
+      - name: Record toolchain and architecture
+        run: |
+          node -p "JSON.stringify({node:process.version,platform:process.platform,arch:process.arch,icu:process.versions.icu})"
+          npm --version
+          npm ls typescript @types/node --all
+      - name: Compile and execute portable regression suite
+        run: npm test
+      - name: Verify package and TypeScript consumer contract
+        run: npm run release:verify
