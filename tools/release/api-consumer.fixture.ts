@@ -155,3 +155,15 @@ async function catalogueUsage(session:RelationalSession,lease:PooledRelationalSe
   await listMysqlSchemas(session,{limit:'32'});
 }
 void catalogueUsage;
+
+import {listMysqlTables,type MysqlTable,type MysqlTablePage} from '@nublox/driver';
+async function tableCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const page:MysqlTablePage=await listMysqlTables(session,'app',{limit:32,...timeout});
+  const entries:readonly MysqlTable[]=page.tables;
+  await listMysqlTables(lease,'app',{offset:page.nextOffset??0});
+  // @ts-expect-error exact schema name is required
+  await listMysqlTables(session);
+  // @ts-expect-error read-only table metadata
+  entries[0].name='other';
+}
+void tableCatalogueUsage;
