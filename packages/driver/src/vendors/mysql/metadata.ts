@@ -1,4 +1,4 @@
-import {field,eofStatus,assertSingleResult} from './protocol/results.js';
+import {field,eofStatus,assertSingleResult,isReplacementEof,parseReplacementEof} from './protocol/results.js';
 import type {MysqlColumn} from '../../core/contracts.js';
 import {fail} from '../../core/errors.js';
 import {MAX_COLUMNS,MAX_PACKET_BYTES} from '../../core/resources.js';
@@ -45,4 +45,22 @@ export async function readMetadataWithStatus(
   const end=eofStatus(await readBounded());
   if(!allowMultiple)assertSingleResult(end.status);
   return {columns,status:end.status,warnings:end.warnings};
+}
+
+/** A cursor-opening EXECUTE is exceptional: after its definitions a
+ * replacement OK confirms CURSOR_EXISTS, even though ordinary metadata
+ * has no terminator. A first data row instead means cursor fallback.
+ * Never send FETCH or CLOSE into that unconsumed ordinary result.
+ */
+export async function readReplacementCursorMetadata(
+  getPacket:()=>Promise<Buffer>,count:number,trackSession:boolean
+):Promise<{columns:MysqlColumn[];status:number;warnings:number}>{
+  const {columns,readBounded}=await boundedDefinitions(getPacket,count);
+  const packet=await readBounded();
+  if(packet[0]===0)
+    throw fail('UNSUPPORTED_FEATURE','MySQL did not open a native server-side cursor');
+  if(!isReplacementEof(packet))
+    throw fail('PROTOCOL_ERROR','Invalid MySQL replacement cursor metadata terminator');
+  const {result}=parseReplacementEof(packet,trackSession);
+  return {columns,status:result.status!,warnings:result.warnings!};
 }
