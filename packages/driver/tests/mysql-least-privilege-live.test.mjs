@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {connectDatabase,createDatabasePool} from '../dist/index.js';
+import {connectDatabase,createDatabasePool,listMysqlSchemas} from '../dist/index.js';
 
 // This test must never use a production database or privileged account.
 // The dedicated disposable fixture is installed explicitly by CI.
@@ -147,4 +147,17 @@ coldLocal('fresh caching_sha2_password principal fails closed on plaintext loopb
  await assert.rejects(connectDatabase(target()),error=>
   error?.code==='AUTH_UNSUPPORTED'&&
   !String(error.message).includes('nublox-test-readonly-credential'));
+});
+
+secured('schema catalogue respects restricted principal visibility',async()=>{
+ const db=await connectDatabase(target());
+ try{
+  const page=await listMysqlSchemas(db,{limit:256});
+  const names=page.schemas.map(schema=>schema.name);
+  assert.equal(page.nextOffset,null);
+  assert.ok(names.includes('nublox_test'));
+  assert.ok(!names.includes('mysql'),'restricted principal must not discover protected system schema');
+  assert.ok(!names.includes('performance_schema'));
+  await rejectedWrites(db);
+ }finally{await db.close();}
 });

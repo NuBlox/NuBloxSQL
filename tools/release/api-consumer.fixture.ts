@@ -142,3 +142,16 @@ import {connectPostgres} from '@nublox/driver';
 void [unsupported,insecure,badValue,missingPoolSize,invalidCursor,arbitraryError,
   consumerUsage,connectPostgres,options,alsoTarget,invalidStream,invalidTextBind,
   invalidCache];
+
+import {listMysqlSchemas,type MysqlSchema,type MysqlSchemaPage,type MysqlSchemaPageOptions} from '@nublox/driver';
+async function catalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const opts:MysqlSchemaPageOptions={limit:32,offset:0,...timeout};
+  const page:MysqlSchemaPage=await listMysqlSchemas(session,opts);
+  const schemas:readonly MysqlSchema[]=page.schemas;
+  await listMysqlSchemas(lease,{offset:page.nextOffset??0});
+  // @ts-expect-error immutable catalogue result
+  schemas.push({name:'x',defaultCharacterSet:'utf8mb4',defaultCollation:'utf8mb4_bin'});
+  // @ts-expect-error page limit is numeric
+  await listMysqlSchemas(session,{limit:'32'});
+}
+void catalogueUsage;
