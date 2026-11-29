@@ -59,6 +59,12 @@
       "imported": "listMysqlConstraints"
     },
     {
+      "name": "listMysqlDependencies",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlDependencies"
+    },
+    {
       "name": "listMysqlIndexes",
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
@@ -117,6 +123,24 @@
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "MysqlDeclaredColumn"
+    },
+    {
+      "name": "MysqlDependency",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlDependency"
+    },
+    {
+      "name": "MysqlDependencyDirection",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlDependencyDirection"
+    },
+    {
+      "name": "MysqlDependencyPage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlDependencyPage"
     },
     {
       "name": "MysqlIndexComponent",
