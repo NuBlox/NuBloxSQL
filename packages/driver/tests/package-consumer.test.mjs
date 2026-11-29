@@ -86,6 +86,14 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
       }finally {await statement.close();}
 
     });
+    await pool.withConnection(async borrowed=>{
+      await borrowed.queryText('USE information_schema');
+    });
+    await pool.withConnection(async borrowed=>{
+      const result=await borrowed.query('SELECT DATABASE(), CONNECTION_ID()');
+      assert.equal(result.rowValues[0][0],'nublox_test');
+      assert.notEqual(result.rowValues[0][1],first);
+    });
   }finally{await pool.close();}
   assert.equal(pool.closed,true);
   assert.ok(pool.stats.healthChecks>=2);

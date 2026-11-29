@@ -18,6 +18,16 @@ Use `verified-tls` with hostname validation for any networked environment.
 The `isolated-local` mode is strictly for loopback, disposable test
 infrastructure. Set bounded pool size, acquire and health deadlines,
 query/cursor deadlines, explicit workload admission and connection closure.
+
+A pool records the login default schema on first checkout, then verifies it
+after each successful native reset. MySQL 8.4.13 retains a changed default
+schema across `COM_RESET_CONNECTION`. If a borrower changes it, the pool
+discards that physical connection and uses a fresh login for the next
+borrower. This applies to pools with and without a configured default schema
+and does not depend on session tracker settings. The check adds one
+tableless read per reusable release. A discarded connection does not replay
+the borrower's SQL. See [MySQL connection reset](https://dev.mysql.com/doc/c-api/8.4/en/mysql-reset-connection.html).
+
 Exercise a staging restore with a known-good backup under separate
 customer-owned database procedures. Confirm the operator knows the change
 owner and has permission to restart dependent services.

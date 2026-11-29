@@ -45,6 +45,8 @@ export class MysqlSession implements RelationalSession {
   private readonly cursors=new Set<MysqlCursor>();
   private preparing=0;
   /** These commands may have taken effect before their acknowledgement was lost. */
+  /** undefined until the first checkout probe, null when no schema is selected. */
+  private poolSchema:Buffer|null|undefined;
   private commitAwaitingAck=false;
   private rollbackAwaitingAck=false;
   /** Distinguishes a nested call in an exclusive callback from independent
@@ -56,7 +58,8 @@ export class MysqlSession implements RelationalSession {
     private readonly socket:Socket,
     private readonly target:ValidMysqlTarget,
     hello:MysqlGreeting,
-    private readonly negotiatedFlags=0
+    private readonly negotiatedFlags=0,
+    private readonly verifyPoolSchema=false
   ){
     this.statementCache=new MysqlStatementCache(target.statementCacheSize??0);
     this.info=Object.freeze({
@@ -1224,7 +1227,7 @@ export class MysqlSession implements RelationalSession {
   /** A valid OK response does not make a pooled socket safe if the server
    * still reports an active transaction. Never hand it to another borrower. */
   private confirmPoolTransactionClosed(
-    result:QueryResult,operation:'health check'|'reset'
+    result:QueryResult,operation:'health check'|'reset'|'schema probe'
   ):void{
     if(typeof result.status!=='number'||(result.status&SERVER_STATUS_IN_TRANS)!==0){
       const error=fail('PROTOCOL_ERROR',
@@ -1234,6 +1237,19 @@ export class MysqlSession implements RelationalSession {
     }
   }
 
+  private async readPoolSchema():Promise<Buffer|null>{
+    const results=await this.executeTextResults('SELECT CAST(DATABASE() AS BINARY)');
+    const result=results[0];
+    const row=result?.rowValues?.[0];
+    const schema=row?.[0];
+    if(results.length!==1||result.rowValues?.length!==1||row?.length!==1||
+      (schema!==null&&(!Buffer.isBuffer(schema)||schema.length===0||schema.length>192)))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL pool schema probe result');
+    this.confirmPoolTransactionClosed(result,'schema probe');
+    // Retain only the identifier, not the original packet backing memory.
+    return schema===null?null:Buffer.from(schema);
+  }
+
   /** Native COM_PING checks protocol synchronization on the exact borrowed socket.
    * No application statement is replayed if the probe fails. */
   async healthCheckForPool(timeoutMs:number):Promise<void>{
@@ -1241,13 +1257,15 @@ export class MysqlSession implements RelationalSession {
       this.stream.reset();
       await this.send(Buffer.from([0x0e])); // COM_PING
       this.confirmPoolTransactionClosed(this.commandOk(await this.get()),'health check');
+      if(this.verifyPoolSchema&&this.poolSchema===undefined)
+        this.poolSchema=await this.readPoolSchema();
     },{timeoutMs});
   }
 
   /** Native MySQL COM_RESET_CONNECTION: discard transaction, variables and
    * server-side statements before an exclusive lease returns to the pool. */
   async resetForPool():Promise<void>{
-    return this.serial(async()=>{
+    const reusable=await this.serial(async()=>{
       this.stream.reset();
       await this.send(Buffer.from([0x1f])); // COM_RESET_CONNECTION
       this.confirmPoolTransactionClosed(this.commandOk(await this.get()),'reset');
@@ -1256,7 +1274,18 @@ export class MysqlSession implements RelationalSession {
       // COM_RESET_CONNECTION revoked every session-owned server statement
       // ID, including implicit cache entries. Never reuse them across leases.
       this.statementCache.clear();
+      if(!this.verifyPoolSchema)return true;
+      if(this.poolSchema===undefined)
+        throw fail('PROTOCOL_ERROR','MySQL pool did not establish a baseline schema');
+      const schema=await this.readPoolSchema();
+      return this.poolSchema===null
+        ?schema===null
+        :schema!==null&&this.poolSchema.equals(schema);
     });
+    // COM_RESET_CONNECTION retains a changed default schema. Retire the
+    // connection without replaying work or reporting a reset failure for a
+    // completed callback. A fresh login establishes the configured default.
+    if(!reusable)await this.close();
   }
 
   async close():Promise<void>{
@@ -1274,7 +1303,9 @@ export class MysqlSession implements RelationalSession {
 // Prefer replacement EOF when advertised, including the public connection
 // and pool routes. Keep an internal explicit legacy profile for conformance
 // tests; servers without the capability always use legacy EOF.
-export async function connectMysql(input:MysqlTarget,signal?:AbortSignal,replaceEof=true):Promise<MysqlSession>{
+export async function connectMysql(
+  input:MysqlTarget,signal?:AbortSignal,replaceEof=true,verifyPoolSchema=false
+):Promise<MysqlSession>{
   const target=validate(input);
   if(signal?.aborted)throw fail('CANCELLED','MySQL connection attempt cancelled');
   const socket=net.createConnection({host:target.host,port:target.port});
@@ -1377,7 +1408,7 @@ export async function connectMysql(input:MysqlTarget,signal?:AbortSignal,replace
       if(packet[0]===0){
         authenticationOk(packet,!!(selectedFlags&F.SESSION_TRACK));
         if(cancelled)throw fail('CANCELLED','MySQL connection attempt cancelled');
-        return new MysqlSession(stream,active,target,{...hello,plugin},selectedFlags);
+        return new MysqlSession(stream,active,target,{...hello,plugin},selectedFlags,verifyPoolSchema);
       }
       if(packet[0]===254){
         if(switched||authStage!=='challenge')
@@ -1428,4 +1459,9 @@ export async function connectMysql(input:MysqlTarget,signal?:AbortSignal,replace
     clearTimeout(timer);
     signal?.removeEventListener('abort',onAbort);
   }
+}
+
+/** A pooled socket must prove its default schema before reuse. */
+export function connectMysqlForPool(input:MysqlTarget,signal?:AbortSignal):Promise<MysqlSession>{
+  return connectMysql(input,signal,true,true);
 }
