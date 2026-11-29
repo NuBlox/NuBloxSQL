@@ -10,7 +10,7 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 const consumer=`
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes,MysqlDecimal} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
@@ -30,6 +30,9 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
     assert.ok((await listMysqlTables(session,'nublox_test',{limit:1})).tables.length<=1);
     const result=await session.query('SELECT ? AS consumer_value',[41]);
     assert.equal(result.rows[0].consumer_value,41n);
+    const decimal=await session.query('SELECT CAST(? AS DECIMAL(30,3)) AS value',
+      [new MysqlDecimal('12345678901234567890.001')]);
+    assert.equal(decimal.rows[0].value,'12345678901234567890.001');
     const multi=await session.queryResults('CALL nublox_multi_result(?)',[55]);
     assert.equal(multi.length,3);
     assert.equal(multi[0].rows[0].initial_value,55n);

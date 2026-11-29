@@ -17,3 +17,5 @@ export type {MysqlDeclaredColumn,MysqlColumnPage} from './vendors/mysql/catalogu
 
 export {listMysqlIndexes} from './vendors/mysql/catalogue.js';
 export type {MysqlIndexComponent,MysqlIndexPage} from './vendors/mysql/catalogue.js';
+
+export {MysqlDecimal} from './vendors/mysql/decimal.js';

@@ -83,6 +83,12 @@
       "imported": "MysqlColumnPage"
     },
     {
+      "name": "MysqlDecimal",
+      "kind": "value",
+      "from": "./vendors/mysql/decimal.js",
+      "imported": "MysqlDecimal"
+    },
+    {
       "name": "MysqlDeclaredColumn",
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
