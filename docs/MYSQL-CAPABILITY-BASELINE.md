@@ -118,3 +118,7 @@ The first #515 qualification exposed an invalid test assumption: the restricted 
 ### WP20 / C25 index discovery candidate
 
 Add bounded native prepared STATISTICS reads using exact bound schema/table names. Each immutable row represents one index key part; composite indexes may span pages. Preserve functional expressions, uniqueness, visibility, prefix length and direction. No cardinality estimates, snapshot guarantee or permission inference. Official reference: https://dev.mysql.com/doc/refman/8.4/en/information-schema-statistics-table.html. Regression, live SHOW INDEX comparison and packaged consumer contract added; qualification pending.
+
+### WP20 / C25 primary and foreign key discovery
+
+`listMysqlKeys(session, schema, table, options?)` reads visible primary and outbound foreign key components through one prepared query. Use exact catalogue names. Each row carries the local column position and, for a foreign key, the referenced schema, table, column, and position when the engine reports it. Options use the existing page bounds, deadline, and cancellation contract. Composite keys can span pages. Empty results reflect the caller's visible catalogue, and concurrent DDL can change page boundaries. See [MySQL 8.4 KEY_COLUMN_USAGE](https://dev.mysql.com/doc/refman/8.4/en/information-schema-key-column-usage-table.html).
