@@ -10,12 +10,13 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 const consumer=`
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
 assert.equal(typeof listMysqlSchemas,'function');
 assert.equal(typeof listMysqlTables,'function');
+assert.equal(typeof listMysqlIndexes,'function');
 await assert.rejects(connectDatabase({engine:'unknown'}),error=>error.code==='UNSUPPORTED_ENGINE');
 if(process.env.NUBLOX_LIVE_MYSQL==='1'){
   const session=await connectDatabase({

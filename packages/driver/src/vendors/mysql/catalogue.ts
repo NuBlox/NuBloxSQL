@@ -196,3 +196,83 @@ export async function listMysqlColumns(
   return Object.freeze({columns:Object.freeze(columns.slice(0,limit)),
     nextOffset:hasMore?offset+limit:null});
 }
+
+/** One index key part, not an entire index. Composite indexes may span pages. */
+export interface MysqlIndexComponent {
+  readonly schema:string;
+  readonly table:string;
+  readonly name:string;
+  readonly position:number;
+  readonly column:string|null;
+  readonly expression:string|null;
+  readonly unique:boolean;
+  readonly type:string;
+  readonly direction:'ASC'|'DESC'|null;
+  readonly prefixLength:number|null;
+  readonly visible:boolean;
+}
+export interface MysqlIndexPage {
+  readonly components:readonly MysqlIndexComponent[];
+  readonly nextOffset:number|null;
+}
+const INDEX_SQL='SELECT TABLE_SCHEMA, TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, EXPRESSION, NON_UNIQUE, INDEX_TYPE, COLLATION, SUB_PART, IS_VISIBLE '+
+  'FROM INFORMATION_SCHEMA.STATISTICS WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
+  'AND CAST(TABLE_NAME AS BINARY)=CAST(? AS BINARY) ORDER BY CAST(INDEX_NAME AS BINARY), SEQ_IN_INDEX LIMIT ? OFFSET ?';
+
+/** Exact catalogue names, privilege-scoped, no snapshot or temporary-table claim. */
+export async function listMysqlIndexes(
+  session:RelationalSession|PooledRelationalSession,
+  schema:string,table:string,options:MysqlSchemaPageOptions={}
+):Promise<MysqlIndexPage>{
+  for(const name of [schema,table]){
+    if(typeof name!=='string'||name.length===0||name.length>128||
+       [...name].length>64||name.includes('\0'))
+      throw fail('INVALID_INPUT','Invalid MySQL catalogue object name');
+  }
+  if(!options||typeof options!=='object'||Array.isArray(options))
+    throw fail('INVALID_INPUT','Invalid MySQL index page options');
+  const limit=options.limit===undefined?64:options.limit;
+  const offset=options.offset===undefined?0:options.offset;
+  if(!Number.isSafeInteger(limit)||limit<1||limit>256||
+     !Number.isSafeInteger(offset)||offset<0||offset>1_000_000)
+    throw fail('INVALID_INPUT','MySQL index page bounds exceeded');
+  if(session?.info?.engine!=='mysql')
+    throw fail('UNSUPPORTED_ENGINE','MySQL index discovery requires a MySQL session');
+  const result=await session.query(INDEX_SQL,[schema,table,limit+1,offset],
+    {signal:options.signal,timeoutMs:options.timeoutMs});
+  const rows=result.rowValues;
+  if(!Array.isArray(rows)||rows.length>limit+1)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL index catalogue result');
+  const components:MysqlIndexComponent[]=[];
+  const seen=new Set<string>();
+  const nonempty=(v:unknown):v is string=>typeof v==='string'&&v.length>0;
+  const positive=(v:unknown):number|null=>{
+    const n=typeof v==='bigint'?Number(v):v;
+    return typeof n==='number'&&Number.isSafeInteger(n)&&n>0?n:null;
+  };
+  for(const row of rows){
+    if(!Array.isArray(row)||row.length!==11)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL index catalogue row');
+    const [owner,object,name,sequence,column,expression,nonUnique,kind,direction,prefix,visible]=row;
+    const position=positive(sequence);
+    const prefixLength=prefix===null?null:positive(prefix);
+    if(owner!==schema||object!==table||!nonempty(name)||position===null||
+       !((nonempty(column)&&expression===null)||(column===null&&nonempty(expression)))||
+       ![0,1,0n,1n].includes(nonUnique as number|bigint)||!nonempty(kind)||
+       (direction!==null&&direction!=='A'&&direction!=='D')||
+       (prefix!==null&&prefixLength===null)||(visible!=='YES'&&visible!=='NO'))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL index catalogue row');
+    const key=JSON.stringify([name,position]);
+    if(seen.has(key))throw fail('PROTOCOL_ERROR','Duplicate MySQL index component');
+    seen.add(key);
+    components.push(Object.freeze({schema,table,name,position,column:column as string|null,
+      expression:expression as string|null,unique:nonUnique===0||nonUnique===0n,
+      type:kind,direction:direction==='A'?'ASC':direction==='D'?'DESC':null,
+      prefixLength,visible:visible==='YES'}));
+  }
+  const hasMore=components.length>limit;
+  if(hasMore&&offset+limit>1_000_000)
+    throw fail('RESOURCE_LIMIT','MySQL index pagination offset exceeds supported limit');
+  return Object.freeze({components:Object.freeze(components.slice(0,limit)),
+    nextOffset:hasMore?offset+limit:null});
+}

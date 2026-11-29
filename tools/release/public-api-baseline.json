@@ -53,6 +53,12 @@
       "imported": "listMysqlColumns"
     },
     {
+      "name": "listMysqlIndexes",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlIndexes"
+    },
+    {
       "name": "listMysqlSchemas",
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
@@ -81,6 +87,18 @@
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "MysqlDeclaredColumn"
+    },
+    {
+      "name": "MysqlIndexComponent",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlIndexComponent"
+    },
+    {
+      "name": "MysqlIndexPage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlIndexPage"
     },
     {
       "name": "MysqlSchema",

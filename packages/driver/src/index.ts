@@ -14,3 +14,6 @@ export type {MysqlSchema,MysqlSchemaPageOptions,MysqlSchemaPage,MysqlTable,Mysql
 
 export {listMysqlColumns} from './vendors/mysql/catalogue.js';
 export type {MysqlDeclaredColumn,MysqlColumnPage} from './vendors/mysql/catalogue.js';
+
+export {listMysqlIndexes} from './vendors/mysql/catalogue.js';
+export type {MysqlIndexComponent,MysqlIndexPage} from './vendors/mysql/catalogue.js';
