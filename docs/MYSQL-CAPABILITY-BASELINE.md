@@ -114,3 +114,7 @@ The first #515 qualification exposed an invalid test assumption: the restricted 
 ### WP20 / C25 declared column discovery candidate
 
 #516 merged at f9b0139; post-merge 56 successful checks and two skips. Add bounded exact schema/table discovery using [INFORMATION_SCHEMA.COLUMNS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-columns-table.html). Preserve server-declared type, nullability, charset, collation and ordinal position (including privilege-filtered gaps). Three additive preview exports; no dependencies or release gate changes. Defaults, generation expressions, indexes and constraints remain excluded. No snapshot or permission inference. Tests cover native SHOW FULL COLUMNS agreement, views, bound names, restricted visibility, immutable results and packaged TypeScript contract. Qualification pending.
+
+### WP20 / C25 index discovery candidate
+
+Add bounded native prepared STATISTICS reads using exact bound schema/table names. Each immutable row represents one index key part; composite indexes may span pages. Preserve functional expressions, uniqueness, visibility, prefix length and direction. No cardinality estimates, snapshot guarantee or permission inference. Official reference: https://dev.mysql.com/doc/refman/8.4/en/information-schema-statistics-table.html. Regression, live SHOW INDEX comparison and packaged consumer contract added; qualification pending.

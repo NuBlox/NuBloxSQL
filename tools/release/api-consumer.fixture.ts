@@ -179,3 +179,13 @@ async function columnCatalogueUsage(session:RelationalSession,lease:PooledRelati
   entries[0].ordinalPosition=2;
 }
 void columnCatalogueUsage;
+
+import {listMysqlIndexes,type MysqlIndexComponent,type MysqlIndexPage} from '@nublox/driver';
+async function indexCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const page:MysqlIndexPage=await listMysqlIndexes(session,'app','items',{limit:32,...timeout});
+  const entries:readonly MysqlIndexComponent[]=page.components;
+  await listMysqlIndexes(lease,'app','items',{offset:page.nextOffset??0});
+  // @ts-expect-error immutable index metadata
+  entries[0].position=2;
+}
+void indexCatalogueUsage;
