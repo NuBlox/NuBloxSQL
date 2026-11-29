@@ -217,3 +217,8 @@ customer-controlled test procedures.
 
 See [security threat model](MYSQL-SECURITY-THREAT-MODEL.md) and
 [commercial release register](RELEASE.md).
+
+
+### Mixed-workload qualification budget
+
+In [run 46246529871](https://github.com/NuBlox/NuBloxSQL/actions/runs/46246529871/job/141294820533), the four-worker workload completed 1,000,000 operations in 218.3 seconds and hit its hard ceiling during the prepared phase. The scheduled and manual ten-minute fixture now allows at most 5,000,000 operations, leaving headroom above the roughly 2.75 million operations projected at the observed rate. Pull-request smoke retains its one-million-operation limit. Both runs still require the full duration, every workload phase, memory checks and clean pool shutdown. This fixture evidence is part of qualification for the development branch and remains subject to the release gates.
