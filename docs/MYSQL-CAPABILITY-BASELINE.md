@@ -118,3 +118,7 @@ The first #515 qualification exposed an invalid test assumption: the restricted 
 ### WP20 / C25 index discovery candidate
 
 Add bounded native prepared STATISTICS reads using exact bound schema/table names. Each immutable row represents one index key part; composite indexes may span pages. Preserve functional expressions, uniqueness, visibility, prefix length and direction. No cardinality estimates, snapshot guarantee or permission inference. Official reference: https://dev.mysql.com/doc/refman/8.4/en/information-schema-statistics-table.html. Regression, live SHOW INDEX comparison and packaged consumer contract added; qualification pending.
+
+### WP20 native bulk INSERT batch
+
+`insertMysqlRows(executor, {schema, table, columns}, rows, options?)` sends one prepared multi-row INSERT. Every value is bound and each identifier is quoted. The batch shares the existing prepared limit of 64 total values, so divide 64 by the column count to determine the largest batch. The returned acknowledgement preserves the native affected-row count, insert ID and warnings. For multiple batches on InnoDB, call the helper with the transaction callback's executor and pass operation options to the enclosing transaction. MySQL determines statement failure and durability from the storage engine and transaction context. The helper sends each batch once, with no file transfer or automatic subdivision. See [MySQL INSERT syntax](https://dev.mysql.com/doc/refman/8.4/en/insert.html) and [INSERT optimisation](https://dev.mysql.com/doc/refman/8.4/en/insert-optimization.html).

@@ -17,3 +17,6 @@ export type {MysqlDeclaredColumn,MysqlColumnPage} from './vendors/mysql/catalogu
 
 export {listMysqlIndexes} from './vendors/mysql/catalogue.js';
 export type {MysqlIndexComponent,MysqlIndexPage} from './vendors/mysql/catalogue.js';
+
+export {insertMysqlRows} from './vendors/mysql/bulk-insert.js';
+export type {MysqlInsertTarget} from './vendors/mysql/bulk-insert.js';

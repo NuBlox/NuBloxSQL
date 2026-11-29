@@ -189,3 +189,17 @@ async function indexCatalogueUsage(session:RelationalSession,lease:PooledRelatio
   entries[0].position=2;
 }
 void indexCatalogueUsage;
+
+import {insertMysqlRows,type MysqlInsertTarget} from '@nublox/driver';
+async function bulkInsertUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const destination:MysqlInsertTarget={schema:'app',table:'items',columns:['id','label']};
+  const rows:readonly (readonly BindValue[])[]=[[1,'a'],[2,null]];
+  await insertMysqlRows(session,destination,rows,timeout);
+  await insertMysqlRows(lease,destination,rows);
+  await lease.transaction(async tx=>{
+    await insertMysqlRows(tx,destination,rows);
+    // @ts-expect-error transaction operation options belong to the enclosing scope
+    await insertMysqlRows(tx,destination,rows,timeout);
+  });
+}
+void bulkInsertUsage;
