@@ -118,3 +118,16 @@ The first #515 qualification exposed an invalid test assumption: the restricted 
 ### WP20 / C25 index discovery candidate
 
 Add bounded native prepared STATISTICS reads using exact bound schema/table names. Each immutable row represents one index key part; composite indexes may span pages. Preserve functional expressions, uniqueness, visibility, prefix length and direction. No cardinality estimates, snapshot guarantee or permission inference. Official reference: https://dev.mysql.com/doc/refman/8.4/en/information-schema-statistics-table.html. Regression, live SHOW INDEX comparison and packaged consumer contract added; qualification pending.
+
+### WP30 binary result decoding
+
+A CPU profile of eight 2,000-sample internal rounds identified binary row decoding as the largest named driver frame (198 ms self time in the sampled profile). The decoder now reads the NULL bitmap and DECIMAL directly from the packet buffer. It keeps the same reserved-bit, length, decimal grammar and trailing-byte checks. See the [MySQL 8.4 binary resultset specification](https://dev.mysql.com/doc/dev/mysql-server/8.4.11/page_protocol_binary_resultset.html).
+
+Baseline commit `053b1cf`. Paired runs used Node 24.22.3 on the same Linux x64 environment, alternating baseline and candidate across eight rounds, with a warm-up and an explicit GC before each sample. The synthetic sample decoded and materialized 256,000 mixed integer, character and DECIMAL rows per round. The isolated MySQL 8.4.13 sample used 75 cached prepared reads per round, each returning 1,000 rows of the same types.
+
+| Workload | Baseline rows/s by round | Candidate rows/s by round | Median baseline → candidate |
+| --- | --- | --- | --- |
+| Synthetic decoder | 1842729, 1714189, 1708692, 1880860, 1861132, 2020843, 1875124, 1933980 | 2011853, 2027201, 2101310, 2203286, 2028476, 2327053, 1883225, 2169318 | 1,868,128 → 2,064,893 |
+| Isolated live cached mixed rows | 291986, 401455, 244080, 400657, 444264, 425901, 508556, 478058 | 462270, 329550, 546892, 473839, 527057, 579590, 505021, 604906 | 413,678 → 516,039 |
+
+Median client CPU time per live sample was 208 ms baseline and 152 ms candidate. The general isolated live smoke profile passed on both revisions and returned lower throughput in its candidate run. The smoke runs were unpaired. Results describe the measured workloads on this host. The matched competitor, verified-TLS and release hardware programme measurements remain outstanding.

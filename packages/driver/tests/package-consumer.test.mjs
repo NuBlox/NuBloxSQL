@@ -30,6 +30,8 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
     assert.ok((await listMysqlTables(session,'nublox_test',{limit:1})).tables.length<=1);
     const result=await session.query('SELECT ? AS consumer_value',[41]);
     assert.equal(result.rows[0].consumer_value,41n);
+    const decimal=await session.query('SELECT CAST(-1.20 AS DECIMAL(5,2)) AS exact_value');
+    assert.equal(decimal.rowValues[0][0],'-1.20');
     const multi=await session.queryResults('CALL nublox_multi_result(?)',[55]);
     assert.equal(multi.length,3);
     assert.equal(multi[0].rows[0].initial_value,55n);
