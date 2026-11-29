@@ -126,3 +126,14 @@ Add bounded native prepared STATISTICS reads using exact bound schema/table name
 ### WP20 / C25 constraint discovery
 
 `listMysqlConstraints(session, schema, table, options?)` returns visible primary, foreign, unique and check constraints, one immutable row per constraint. CHECK rows include server-reported enforcement and the expression when visible. Foreign key rows include server-reported update and delete actions when visible. Use `listMysqlKeys` for foreign and primary key columns and `listMysqlIndexes` for unique index components. The enforcement field describes the catalogue declaration. Runtime session settings can affect statement enforcement. See [TABLE_CONSTRAINTS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-table-constraints-table.html), [CHECK_CONSTRAINTS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-check-constraints-table.html), and [REFERENTIAL_CONSTRAINTS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-referential-constraints-table.html).
+
+### WP20 / NBX-019–020 stored routine catalogue
+
+`listMysqlRoutines` pages through the stored procedures and functions visible
+to the current session in an exact schema. Definitions stay out of inventory
+pages. `getMysqlRoutineDefinition` accepts the exact schema, name and kind,
+and returns the server's body when visible. A null result means no matching
+visible row. A null body on a returned row means MySQL withheld the body.
+Bodies above 1 MiB are rejected without returning their contents. This is
+routine body retrieval, with parameter discovery and complete DDL retrieval
+still pending. See the [MySQL ROUTINES view](https://dev.mysql.com/doc/refman/8.4/en/information-schema-routines-table.html).

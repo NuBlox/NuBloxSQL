@@ -258,25 +258,34 @@ async function readMysqlTableCatalogue(
   options: MysqlSchemaPageOptions,
   sql: string
 ) {
-  for(const name of [schema,table]){
+  return readMysqlCatalogue(session, [schema, table], options, sql);
+}
+
+async function readMysqlCatalogue(
+  session: RelationalSession | PooledRelationalSession,
+  names: readonly string[],
+  options: MysqlSchemaPageOptions,
+  sql: string
+) {
+  for(const name of names){
     if(typeof name!=='string'||name.length===0||name.length>128||
        [...name].length>64||name.includes('\0'))
       throw fail('INVALID_INPUT','Invalid MySQL catalogue object name');
   }
   if(!options||typeof options!=='object'||Array.isArray(options))
-    throw fail('INVALID_INPUT','Invalid MySQL table page options');
+    throw fail('INVALID_INPUT','Invalid MySQL catalogue page options');
   const limit=options.limit===undefined?64:options.limit;
   const offset=options.offset===undefined?0:options.offset;
   if(!Number.isSafeInteger(limit)||limit<1||limit>256||
      !Number.isSafeInteger(offset)||offset<0||offset>1_000_000)
-    throw fail('INVALID_INPUT','MySQL index page bounds exceeded');
+    throw fail('INVALID_INPUT','MySQL catalogue page bounds exceeded');
   if(session?.info?.engine!=='mysql')
-    throw fail('UNSUPPORTED_ENGINE','MySQL table discovery requires a MySQL session');
-  const result=await session.query(sql,[schema,table,limit+1,offset],
+    throw fail('UNSUPPORTED_ENGINE','MySQL catalogue discovery requires a MySQL session');
+  const result=await session.query(sql,[...names,limit+1,offset],
     {signal:options.signal,timeoutMs:options.timeoutMs});
   const rows=result.rowValues;
   if(!Array.isArray(rows)||rows.length>limit+1)
-    throw fail('PROTOCOL_ERROR','Invalid MySQL table catalogue result');
+    throw fail('PROTOCOL_ERROR','Invalid MySQL catalogue result');
   return {rows, limit, offset};
 }
 
@@ -472,4 +481,103 @@ export async function listMysqlConstraints(
     constraints: Object.freeze(constraints.slice(0, limit)),
     nextOffset: catalogueNextOffset(constraints.length, limit, offset)
   });
+}
+
+export type MysqlRoutineKind = 'PROCEDURE' | 'FUNCTION';
+
+export interface MysqlRoutine {
+  readonly schema: string;
+  readonly name: string;
+  readonly kind: MysqlRoutineKind;
+  readonly returnType: string | null;
+  readonly securityType: 'DEFINER' | 'INVOKER';
+  readonly deterministic: boolean;
+}
+
+export interface MysqlRoutinePage {
+  readonly routines: readonly MysqlRoutine[];
+  readonly nextOffset: number | null;
+}
+
+export interface MysqlRoutineDefinition extends MysqlRoutine {
+  /** The server's routine body, or null when it withholds the body. */
+  readonly body: string | null;
+}
+
+const ROUTINE_FIELDS = 'ROUTINE_SCHEMA, ROUTINE_NAME, ROUTINE_TYPE, ' +
+  "CASE WHEN ROUTINE_TYPE='FUNCTION' THEN DTD_IDENTIFIER ELSE NULL END, SECURITY_TYPE, IS_DETERMINISTIC";
+const ROUTINE_SCOPE = ' FROM INFORMATION_SCHEMA.ROUTINES WHERE CAST(ROUTINE_SCHEMA AS BINARY)=CAST(? AS BINARY)';
+const ROUTINE_LIST_SQL = 'SELECT ' + ROUTINE_FIELDS + ROUTINE_SCOPE +
+  ' ORDER BY CAST(ROUTINE_NAME AS BINARY), CAST(ROUTINE_TYPE AS BINARY) LIMIT ? OFFSET ?';
+
+const MAX_ROUTINE_BODY_BYTES = 1_048_576;
+const ROUTINE_BODY_SQL = 'SELECT ' + ROUTINE_FIELDS +
+  ', CASE WHEN OCTET_LENGTH(ROUTINE_DEFINITION)<=' + MAX_ROUTINE_BODY_BYTES +
+  ' THEN ROUTINE_DEFINITION ELSE NULL END, OCTET_LENGTH(ROUTINE_DEFINITION)' + ROUTINE_SCOPE +
+  ' AND CAST(ROUTINE_NAME AS BINARY)=CAST(? AS BINARY) AND ROUTINE_TYPE=? LIMIT ? OFFSET ?';
+
+function decodeRoutine(row: readonly unknown[], schema: string): MysqlRoutine {
+  const [owner, name, kind, returnType, securityType, deterministic] = row;
+  if (owner !== schema || !catalogueText(name) || (kind !== 'PROCEDURE' && kind !== 'FUNCTION') ||
+      (securityType !== 'DEFINER' && securityType !== 'INVOKER') ||
+      (deterministic !== 'YES' && deterministic !== 'NO') ||
+      (kind === 'PROCEDURE' ? returnType !== null : !catalogueText(returnType)))
+    throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine catalogue row');
+  return {schema, name, kind, returnType: returnType as string | null, securityType, deterministic: deterministic === 'YES'};
+}
+
+/** List visible stored procedures and functions in the exact schema, without routine bodies. */
+export async function listMysqlRoutines(
+  session: RelationalSession | PooledRelationalSession,
+  schema: string,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlRoutinePage> {
+  const {rows, limit, offset} = await readMysqlCatalogue(session, [schema], options, ROUTINE_LIST_SQL);
+  const routines: MysqlRoutine[] = [];
+  const identities = new Set<string>();
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 6)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine catalogue row');
+    const routine = decodeRoutine(row, schema);
+    const identity = JSON.stringify([routine.kind, routine.name]);
+    if (identities.has(identity)) throw fail('PROTOCOL_ERROR','Duplicate MySQL stored routine');
+    identities.add(identity);
+    routines.push(Object.freeze(routine));
+  }
+  return Object.freeze({
+    routines: Object.freeze(routines.slice(0, limit)),
+    nextOffset: catalogueNextOffset(routines.length, limit, offset)
+  });
+}
+
+/** Read one visible routine and its body, subject to the server's privilege checks. */
+export async function getMysqlRoutineDefinition(
+  session: RelationalSession | PooledRelationalSession,
+  schema: string,
+  name: string,
+  kind: MysqlRoutineKind,
+  options: OperationOptions = {}
+): Promise<MysqlRoutineDefinition | null> {
+  if (kind !== 'PROCEDURE' && kind !== 'FUNCTION')
+    throw fail('INVALID_INPUT','Invalid MySQL stored routine kind');
+  if (!options || typeof options !== 'object' || Array.isArray(options))
+    throw fail('INVALID_INPUT','Invalid MySQL routine definition options');
+  const {rows} = await readMysqlCatalogue(session, [schema, name, kind], {...options, limit: 1, offset: 0}, ROUTINE_BODY_SQL);
+  if (!rows.length) return null;
+  const row = rows[0];
+  if (rows.length !== 1 || !Array.isArray(row) || row.length !== 8)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine definition result');
+  const routine = decodeRoutine(row, schema);
+  if (routine.name !== name || routine.kind !== kind)
+    throw fail('PROTOCOL_ERROR','Unexpected MySQL stored routine identity');
+  const body = row[6];
+  const rawLength = row[7];
+  if (rawLength === null && body === null) return Object.freeze({...routine, body: null});
+  const length = typeof rawLength === 'bigint' ? Number(rawLength) : rawLength;
+  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine body length');
+  if (length > MAX_ROUTINE_BODY_BYTES)
+    throw fail('RESOURCE_LIMIT','MySQL stored routine body exceeds the discovery limit');
+  if (typeof body !== 'string') throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine body');
+  return Object.freeze({...routine, body});
 }

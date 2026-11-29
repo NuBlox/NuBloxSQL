@@ -23,3 +23,6 @@ export type {MysqlKeyComponent,MysqlKeyPage} from './vendors/mysql/catalogue.js'
 
 export {listMysqlConstraints} from './vendors/mysql/catalogue.js';
 export type {MysqlConstraint,MysqlConstraintType,MysqlConstraintPage,MysqlReferentialAction} from './vendors/mysql/catalogue.js';
+
+export {getMysqlRoutineDefinition,listMysqlRoutines} from './vendors/mysql/catalogue.js';
+export type {MysqlRoutine,MysqlRoutineDefinition,MysqlRoutineKind,MysqlRoutinePage} from './vendors/mysql/catalogue.js';

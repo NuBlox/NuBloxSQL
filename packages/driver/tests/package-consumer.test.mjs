@@ -10,7 +10,7 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 const consumer=`
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes,listMysqlKeys,listMysqlConstraints} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlRoutines,getMysqlRoutineDefinition} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
@@ -33,6 +33,11 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
       {components:[],nextOffset:null});
     assert.deepEqual(await listMysqlConstraints(session,'nublox_test','nbx_absent_consumer_key_fixture'),
       {constraints:[],nextOffset:null});
+
+    const routines=await listMysqlRoutines(session,'nublox_test');
+    assert.ok(routines.routines.some(r=>r.name==='nublox_multi_result'&&r.kind==='PROCEDURE'));
+    const routine=await getMysqlRoutineDefinition(session,'nublox_test','nublox_multi_result','PROCEDURE');
+    assert.match(routine.body,/SELECT/i);
     const result=await session.query('SELECT ? AS consumer_value',[41]);
     assert.equal(result.rows[0].consumer_value,41n);
     const multi=await session.queryResults('CALL nublox_multi_result(?)',[55]);
