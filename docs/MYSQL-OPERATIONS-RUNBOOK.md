@@ -24,7 +24,9 @@ wait behind other commands on the same physical session. It accepts 100–120,00
 ms and applies independently of the active operation timeout and pool acquire
 timeout. An expired queued command returns `TIMEOUT` before any bytes are sent.
 The current command and the physical connection remain usable. Omitting the
-option preserves the existing bounded FIFO behavior.
+option preserves the existing bounded FIFO behavior. If closing a prepared
+statement expires in the queue, the handle remains usable and can be closed
+again because the native close was never sent.
 Exercise a staging restore with a known-good backup under separate
 customer-owned database procedures. Confirm the operator knows the change
 owner and has permission to restart dependent services.

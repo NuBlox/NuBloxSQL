@@ -19,7 +19,7 @@ import {validate} from './configuration.js';
 import {negotiatedMysqlCapabilities} from './capabilities.js';
 import {readMetadata,readMetadataWithStatus,readColumnDefinitions,readReplacementCursorMetadata} from './metadata.js';
 import {DriverError,fail} from '../../core/errors.js';
-import {MAX_RESULT_ROWS,MAX_RESULT_CELLS,MAX_RESULT_SETS,MAX_PARAMETERS,MAX_COLUMNS,MAX_PREPARED_STATEMENTS,operationOptions,OperationGuard,type OperationOptions} from '../../core/resources.js';
+import {MAX_RESULT_ROWS,MAX_RESULT_CELLS,MAX_RESULT_SETS,MAX_PARAMETERS,MAX_COLUMNS,MAX_PREPARED_STATEMENTS,operationOptions,OperationGuard,OperationQueueTimeoutError,type OperationOptions} from '../../core/resources.js';
 import type {BindValue,MysqlTarget,QueryResult,SessionInfo} from '../../core/contracts.js';
 import type {RelationalSession,RelationalTransaction,RelationalCursorRow,CursorOptions,RelationalRowStream,RowStreamOptions} from '../../models/relational.js';
 
@@ -144,7 +144,6 @@ export class MysqlSession implements RelationalSession {
       };
       const cancelQueued=():void=>
         removeQueued(fail('CANCELLED','Queued database operation cancelled'));
-      const queuedTimeout=():DriverError=>fail('TIMEOUT','MySQL session queue wait timed out');
       const job:QueuedJob={
         reject:(error)=>{
           if(state!=='queued')return;
@@ -157,7 +156,7 @@ export class MysqlSession implements RelationalSession {
           if(signal?.aborted){job.reject(fail('CANCELLED','Queued database operation cancelled'));this.drain();return;}
           // Promise continuations can drain the queue before a due timer runs.
           if(queueDeadline!==undefined&&performance.now()>=queueDeadline){
-            job.reject(queuedTimeout());
+            job.reject(new OperationQueueTimeoutError());
             this.drain();
             return;
           }
@@ -213,7 +212,7 @@ export class MysqlSession implements RelationalSession {
         const timeout=this.target.queueTimeoutMs;
         if(timeout!==undefined){
           queueDeadline=performance.now()+timeout;
-          queueTimer=setTimeout(()=>removeQueued(queuedTimeout()),timeout);
+          queueTimer=setTimeout(()=>removeQueued(new OperationQueueTimeoutError()),timeout);
         }
       }
       signal?.addEventListener('abort',cancelQueued,{once:true});
@@ -1017,7 +1016,7 @@ export class MysqlSession implements RelationalSession {
                  error.code==='CONNECTION_CLOSED')released=true;
               else throw error;
             }finally{
-              // A RESOURCE_LIMIT before enqueue did not transmit the close.
+              // Queue saturation or expiry did not transmit the close.
               // Keep the native ID counted until a later close can succeed.
               if(released||this.closed)this.statements.delete(statement);
             }

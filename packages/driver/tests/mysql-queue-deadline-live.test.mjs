@@ -39,3 +39,29 @@ live('expired pooled writes never reach MySQL and do not revoke the active lease
     assert.equal(pool.stats.discarded,0);
   }finally{await pool.close();}
 });
+
+live('a prepared close that expires before transmission can be retried',async()=>{
+  const db=await connectDatabase(target);
+  try{
+    const statement=await db.prepare('SELECT ? AS marker');
+    const entered=Promise.withResolvers();
+    const held=Promise.withResolvers();
+    const active=db.transaction(async()=>{
+      entered.resolve();
+      await held.promise;
+    });
+    try{
+      await Promise.race([entered.promise,active]);
+      await assert.rejects(statement.close(),e=>e.code==='TIMEOUT');
+      assert.equal(statement.closed,false);
+    }finally{
+      held.resolve();
+      await active;
+    }
+    assert.equal((await statement.execute([7])).rowValues[0][0],7n);
+    await statement.close();
+    await statement.close();
+    assert.equal(statement.closed,true);
+    assert.equal(db.closed,false);
+  }finally{await db.close();}
+});
