@@ -189,3 +189,22 @@ async function indexCatalogueUsage(session:RelationalSession,lease:PooledRelatio
   entries[0].position=2;
 }
 void indexCatalogueUsage;
+
+import {listMysqlKeys,type MysqlKeyComponent,type MysqlKeyPage} from '@nublox/driver';
+async function keyCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const page:MysqlKeyPage=await listMysqlKeys(session,'app','items',{limit:32,...timeout});
+  await listMysqlKeys(lease,'app','items',{offset:page.nextOffset??0});
+  for(const component of page.components){
+    const key:MysqlKeyComponent=component;
+    if(key.type==='FOREIGN KEY'){
+      const schema:string=key.reference.schema;
+      void schema;
+      // @ts-expect-error immutable referenced column
+      key.reference.column='other';
+    }else{
+      const reference:null=key.reference;
+      void reference;
+    }
+  }
+}
+void keyCatalogueUsage;

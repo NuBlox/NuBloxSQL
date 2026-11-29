@@ -233,3 +233,59 @@ live('native index key parts match server metadata across pages',async()=>{
   finally{await db.close();}
  }
 });
+
+import {listMysqlKeys} from '../dist/index.js';
+
+test('key discovery binds exact identities and preserves immutable composite references',async()=>{
+ const primary=['app','items','PRIMARY',1n,'id',null,null,null,null];
+ const foreign=['app','items','parent_fk',2,'tenant','other','parent','tenant_id',1n];
+ const {session,calls}=fake([primary,foreign]);
+ const signal=new AbortController().signal;
+ const page=await listMysqlKeys(session,'app','items',{limit:1,offset:4,timeoutMs:500,signal});
+ assert.deepEqual(calls[0][1],['app','items',2,4]);
+ assert.deepEqual(calls[0][2],{signal,timeoutMs:500});
+ assert.deepEqual(page,{components:[{schema:'app',table:'items',name:'PRIMARY',
+  position:1,column:'id',type:'PRIMARY KEY',reference:null}],nextOffset:5});
+ const result=await listMysqlKeys(session,'app','items');
+ assert.deepEqual(result.components[1].reference,{schema:'other',table:'parent',column:'tenant_id',position:1});
+ assert.ok(Object.isFrozen(result)&&Object.isFrozen(result.components)&&
+  Object.isFrozen(result.components[1])&&Object.isFrozen(result.components[1].reference));
+ for(const rows of [[primary,primary],[[...foreign.slice(0,8),0]],[[...foreign.slice(0,6),null,...foreign.slice(7)]],
+   [['other',...primary.slice(1)]],[[...primary.slice(0,2),'unique_key',...primary.slice(3)]]]){
+  await assert.rejects(listMysqlKeys(fake(rows).session,'app','items'),e=>e.code==='PROTOCOL_ERROR');
+ }
+ await assert.rejects(listMysqlKeys(session,'app','items',{limit:1,offset:1_000_000}),e=>e.code==='RESOURCE_LIMIT');
+ assert.deepEqual(await listMysqlKeys(fake([]).session,'app','missing'),{components:[],nextOffset:null});
+});
+
+live('native key discovery preserves composite and cross-schema foreign key identity across pages',async()=>{
+ const db=await connectDatabase(target);
+ const created=[];
+ try{
+  for(const schema of ['nbx_catalogue_key_parent','nbx_catalogue_key_child']){
+   await db.queryText('CREATE DATABASE '+schema);
+   created.push(schema);
+  }
+  await db.queryText('CREATE TABLE nbx_catalogue_key_parent.parents (tenant INT, id INT, PRIMARY KEY (tenant,id))');
+  await db.queryText('CREATE TABLE nbx_catalogue_key_child.items (tenant INT, id INT, PRIMARY KEY (tenant,id), UNIQUE KEY unique_id (id), CONSTRAINT parent_fk FOREIGN KEY (tenant,id) REFERENCES nbx_catalogue_key_parent.parents (tenant,id))');
+  const parts=[];
+  let offset=0;
+  for(let pageNumber=0;pageNumber<4;pageNumber++){
+   const page=await listMysqlKeys(db,'nbx_catalogue_key_child','items',{limit:1,offset});
+   assert.equal(page.components.length,1);
+   parts.push(page.components[0]);
+   assert.equal(page.nextOffset,pageNumber===3?null:pageNumber+1);
+   offset=page.nextOffset;
+  }
+  assert.deepEqual(parts.map(({type,position,column,reference})=>[type,position,column,reference]),[
+   ['PRIMARY KEY',1,'tenant',null],
+   ['PRIMARY KEY',2,'id',null],
+   ['FOREIGN KEY',1,'tenant',{schema:'nbx_catalogue_key_parent',table:'parents',column:'tenant',position:1}],
+   ['FOREIGN KEY',2,'id',{schema:'nbx_catalogue_key_parent',table:'parents',column:'id',position:2}]
+  ]);
+  assert.deepEqual((await listMysqlKeys(db,'nbx_catalogue_key_child','ITEMS')).components,[]);
+ }finally{
+  try{for(const schema of created.reverse())await db.queryText('DROP DATABASE '+schema);}
+  finally{await db.close();}
+ }
+});
