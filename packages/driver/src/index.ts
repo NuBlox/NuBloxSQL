@@ -17,3 +17,6 @@ export type {MysqlDeclaredColumn,MysqlColumnPage} from './vendors/mysql/catalogu
 
 export {listMysqlIndexes} from './vendors/mysql/catalogue.js';
 export type {MysqlIndexComponent,MysqlIndexPage} from './vendors/mysql/catalogue.js';
+
+export {readMysqlSessionState} from './vendors/mysql/session-state.js';
+export type {MysqlSessionState} from './vendors/mysql/session-state.js';

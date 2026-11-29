@@ -125,6 +125,12 @@
       "imported": "MysqlSession"
     },
     {
+      "name": "MysqlSessionState",
+      "kind": "type",
+      "from": "./vendors/mysql/session-state.js",
+      "imported": "MysqlSessionState"
+    },
+    {
       "name": "MysqlTable",
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
@@ -171,6 +177,12 @@
       "kind": "type",
       "from": "./core/contracts.js",
       "imported": "QueryResult"
+    },
+    {
+      "name": "readMysqlSessionState",
+      "kind": "value",
+      "from": "./vendors/mysql/session-state.js",
+      "imported": "readMysqlSessionState"
     },
     {
       "name": "RelationalCursor",

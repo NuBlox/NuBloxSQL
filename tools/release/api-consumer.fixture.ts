@@ -189,3 +189,12 @@ async function indexCatalogueUsage(session:RelationalSession,lease:PooledRelatio
   entries[0].position=2;
 }
 void indexCatalogueUsage;
+
+import {readMysqlSessionState,type MysqlSessionState} from '@nublox/driver';
+async function sessionStateUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const snapshot:MysqlSessionState=await readMysqlSessionState(session,timeout);
+  await readMysqlSessionState(lease);
+  // @ts-expect-error immutable session snapshot
+  snapshot.timeZone='SYSTEM';
+}
+void sessionStateUsage;

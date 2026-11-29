@@ -10,7 +10,7 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 const consumer=`
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes,readMysqlSessionState} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
@@ -28,6 +28,7 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
     const catalogue=await listMysqlSchemas(session,{limit:1});
     assert.equal(catalogue.schemas.length,1);
     assert.ok((await listMysqlTables(session,'nublox_test',{limit:1})).tables.length<=1);
+    assert.equal((await readMysqlSessionState(session)).schema,'nublox_test');
     const result=await session.query('SELECT ? AS consumer_value',[41]);
     assert.equal(result.rows[0].consumer_value,41n);
     const multi=await session.queryResults('CALL nublox_multi_result(?)',[55]);
