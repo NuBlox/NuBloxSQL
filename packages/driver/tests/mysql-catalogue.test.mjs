@@ -338,3 +338,49 @@ live('native constraint discovery preserves checks and referential actions',asyn
   finally{await db.close();}
  }
 });
+
+import {listMysqlDependencies} from '../dist/index.js';
+
+test('dependency mapping binds the requested endpoint and validates full source identity',async()=>{
+ const foreign=(schema,table)=>[schema,table,'parent_fk',1,'parent_id','app','parent','id',1];
+ const first=foreign('app','child');
+ const second=foreign('other','child');
+ const {session,calls}=fake([first,second]);
+ const page=await listMysqlDependencies(session,'app','parent','incoming',{limit:1,offset:6});
+ assert.match(calls[0][0],/WHERE CAST\(REFERENCED_TABLE_SCHEMA AS BINARY\)/);
+ assert.deepEqual(calls[0][1],['app','parent',2,6]);
+ assert.equal(page.nextOffset,7);
+ assert.deepEqual(page.dependencies.map(key=>[key.schema,key.table,key.reference.schema,key.reference.table]),
+  [['app','child','app','parent']]);
+ const outgoing=fake([first]);
+ assert.deepEqual((await listMysqlDependencies(outgoing.session,'app','child','outgoing')).dependencies,page.dependencies);
+ assert.match(outgoing.calls[0][0],/WHERE CAST\(TABLE_SCHEMA AS BINARY\)/);
+ await assert.rejects(listMysqlDependencies(session,'app','parent','invalid'),e=>e.code==='INVALID_INPUT');
+ await assert.rejects(listMysqlDependencies(session,'app','wrong','incoming'),e=>e.code==='PROTOCOL_ERROR');
+ await assert.rejects(listMysqlDependencies(fake([first,first]).session,'app','parent','incoming'),e=>e.code==='PROTOCOL_ERROR');
+});
+
+live('native dependency mapping includes incoming cross-schema and self-referential edges',async()=>{
+ const db=await connectDatabase(target);
+ const created=[];
+ try{
+  for(const schema of ['nbx_dependency_a','nbx_dependency_b']){
+   await db.queryText('CREATE DATABASE '+schema);
+   created.push(schema);
+  }
+  await db.queryText('CREATE TABLE nbx_dependency_a.nodes (id INT PRIMARY KEY, parent_id INT, CONSTRAINT node_parent FOREIGN KEY (parent_id) REFERENCES nbx_dependency_a.nodes (id))');
+  await db.queryText('CREATE TABLE nbx_dependency_b.children (id INT PRIMARY KEY, node_id INT, CONSTRAINT child_parent FOREIGN KEY (node_id) REFERENCES nbx_dependency_a.nodes (id))');
+  const first=await listMysqlDependencies(db,'nbx_dependency_a','nodes','incoming',{limit:1});
+  assert.equal(first.nextOffset,1);
+  const second=await listMysqlDependencies(db,'nbx_dependency_a','nodes','incoming',{limit:1,offset:first.nextOffset});
+  assert.equal(second.nextOffset,null);
+  const [self,cross]=[...first.dependencies,...second.dependencies];
+  assert.deepEqual([self.schema,self.table,self.name],['nbx_dependency_a','nodes','node_parent']);
+  assert.deepEqual([cross.schema,cross.table,cross.name],['nbx_dependency_b','children','child_parent']);
+  assert.deepEqual((await listMysqlDependencies(db,'nbx_dependency_a','nodes','outgoing')).dependencies,[self]);
+  assert.deepEqual((await listMysqlDependencies(db,'nbx_dependency_b','children','outgoing')).dependencies,[cross]);
+ }finally{
+  try{for(const schema of created.reverse())await db.queryText('DROP DATABASE '+schema);}
+  finally{await db.close();}
+ }
+});

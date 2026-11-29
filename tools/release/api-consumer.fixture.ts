@@ -226,3 +226,18 @@ async function constraintCatalogueUsage(session:RelationalSession,lease:PooledRe
   }
 }
 void constraintCatalogueUsage;
+
+import {listMysqlDependencies,type MysqlDependency,type MysqlDependencyDirection,type MysqlDependencyPage} from '@nublox/driver';
+async function dependencyCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const direction:MysqlDependencyDirection='incoming';
+  const page:MysqlDependencyPage=await listMysqlDependencies(session,'app','items',direction,{...timeout});
+  await listMysqlDependencies(lease,'app','items','outgoing',{offset:page.nextOffset??0});
+  for(const edge of page.dependencies){
+    const dependency:MysqlDependency=edge;
+    const target:string=dependency.reference.table;
+    void target;
+    // @ts-expect-error immutable endpoint
+    dependency.reference.table='other';
+  }
+}
+void dependencyCatalogueUsage;
