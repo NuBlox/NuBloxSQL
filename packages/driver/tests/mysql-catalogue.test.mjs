@@ -289,3 +289,52 @@ live('native key discovery preserves composite and cross-schema foreign key iden
   finally{await db.close();}
  }
 });
+
+import {listMysqlConstraints} from '../dist/index.js';
+
+test('constraint discovery validates details and keeps same-name constraints of different kinds',async()=>{
+ const check=['app','items','shared','CHECK','NO','(`id` > 0)',null,null];
+ const unique=['app','items','shared','UNIQUE','YES',null,null,null];
+ const fk=['app','items','parent','FOREIGN KEY','YES',null,'CASCADE','SET NULL'];
+ const {session,calls}=fake([fk,check,unique]);
+ const page=await listMysqlConstraints(session,'app','items',{limit:2});
+ assert.deepEqual(calls[0][1],['app','items',3,0]);
+ assert.deepEqual(page,{constraints:[
+  {schema:'app',table:'items',name:'parent',type:'FOREIGN KEY',enforced:true,actions:{update:'CASCADE',delete:'SET NULL'}},
+  {schema:'app',table:'items',name:'shared',type:'CHECK',enforced:false,clause:'(`id` > 0)'}
+ ],nextOffset:2});
+ assert.ok(Object.isFrozen(page.constraints[0].actions));
+ assert.equal((await listMysqlConstraints(session,'app','items')).constraints.length,3);
+ for(const rows of [[unique,unique],[[...fk.slice(0,7),null]],
+   [[...unique.slice(0,4),'NO',null,null,null]]]){
+  await assert.rejects(listMysqlConstraints(fake(rows).session,'app','items'),e=>e.code==='PROTOCOL_ERROR');
+ }
+ const missing=await listMysqlConstraints(fake([['app','items','parent','FOREIGN KEY','YES',null,null,null]]).session,'app','items');
+ assert.equal(missing.constraints[0].actions,null);
+});
+
+live('native constraint discovery preserves checks and referential actions',async()=>{
+ const db=await connectDatabase(target);
+ let created=false;
+ try{
+  await db.queryText('CREATE DATABASE nbx_catalogue_constraints');
+  created=true;
+  await db.queryText('CREATE TABLE nbx_catalogue_constraints.parents (id INT PRIMARY KEY)');
+  await db.queryText('CREATE TABLE nbx_catalogue_constraints.items (id INT PRIMARY KEY, parent_id INT, n INT, UNIQUE KEY num_unique (n), CONSTRAINT check_n CHECK (n > 0) NOT ENFORCED, CONSTRAINT parent_fk FOREIGN KEY (parent_id) REFERENCES nbx_catalogue_constraints.parents (id) ON UPDATE CASCADE ON DELETE SET NULL)');
+  const first=await listMysqlConstraints(db,'nbx_catalogue_constraints','items',{limit:2});
+  const second=await listMysqlConstraints(db,'nbx_catalogue_constraints','items',{limit:2,offset:first.nextOffset});
+  assert.equal(first.nextOffset,2);
+  assert.equal(second.nextOffset,null);
+  const [primary,check,unique,foreign]=[...first.constraints,...second.constraints];
+  assert.equal(primary.type,'PRIMARY KEY');
+  assert.equal(check.type,'CHECK');
+  assert.equal(check.enforced,false);
+  assert.match(check.clause,/`n` > 0/);
+  assert.equal(unique.type,'UNIQUE');
+  assert.equal(foreign.type,'FOREIGN KEY');
+  assert.deepEqual(foreign.actions,{update:'CASCADE',delete:'SET NULL'});
+ }finally{
+  try{if(created)await db.queryText('DROP DATABASE nbx_catalogue_constraints');}
+  finally{await db.close();}
+ }
+});

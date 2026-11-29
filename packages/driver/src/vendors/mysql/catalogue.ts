@@ -375,3 +375,101 @@ export async function listMysqlKeys(
     nextOffset: catalogueNextOffset(components.length, limit, offset)
   });
 }
+
+export type MysqlConstraintType = 'PRIMARY KEY' | 'FOREIGN KEY' | 'UNIQUE' | 'CHECK';
+export type MysqlReferentialAction = 'CASCADE' | 'SET NULL' | 'SET DEFAULT' | 'RESTRICT' | 'NO ACTION';
+
+/** Table-level constraint metadata. Use listMysqlKeys for individual key columns. */
+export type MysqlConstraint = {
+  readonly schema: string;
+  readonly table: string;
+  readonly name: string;
+} & ({
+  readonly type: 'PRIMARY KEY' | 'UNIQUE';
+  readonly enforced: true;
+} | {
+  readonly type: 'CHECK';
+  readonly enforced: boolean;
+  /** Server-rendered expression, or null when no detail row is visible. */
+  readonly clause: string | null;
+} | {
+  readonly type: 'FOREIGN KEY';
+  readonly enforced: true;
+  /** Null when no referential detail row is visible. */
+  readonly actions: {
+    readonly update: MysqlReferentialAction;
+    readonly delete: MysqlReferentialAction;
+  } | null;
+});
+
+export interface MysqlConstraintPage {
+  readonly constraints: readonly MysqlConstraint[];
+  readonly nextOffset: number | null;
+}
+
+const CONSTRAINT_SQL = [
+  'SELECT t.TABLE_SCHEMA, t.TABLE_NAME, t.CONSTRAINT_NAME, t.CONSTRAINT_TYPE,',
+  't.ENFORCED, c.CHECK_CLAUSE, r.UPDATE_RULE, r.DELETE_RULE',
+  'FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS t',
+  'LEFT JOIN INFORMATION_SCHEMA.CHECK_CONSTRAINTS c',
+  "ON t.CONSTRAINT_TYPE='CHECK' AND CAST(c.CONSTRAINT_SCHEMA AS BINARY)=CAST(t.CONSTRAINT_SCHEMA AS BINARY)",
+  'AND CAST(c.CONSTRAINT_NAME AS BINARY)=CAST(t.CONSTRAINT_NAME AS BINARY)',
+  'LEFT JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS r',
+  "ON t.CONSTRAINT_TYPE='FOREIGN KEY' AND CAST(r.CONSTRAINT_SCHEMA AS BINARY)=CAST(t.CONSTRAINT_SCHEMA AS BINARY)",
+  'AND CAST(r.CONSTRAINT_NAME AS BINARY)=CAST(t.CONSTRAINT_NAME AS BINARY) AND CAST(r.TABLE_NAME AS BINARY)=CAST(t.TABLE_NAME AS BINARY)',
+  'WHERE CAST(t.TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY)',
+  'AND CAST(t.TABLE_NAME AS BINARY)=CAST(? AS BINARY)',
+  'ORDER BY CAST(t.CONSTRAINT_NAME AS BINARY), CAST(t.CONSTRAINT_TYPE AS BINARY) LIMIT ? OFFSET ?'
+].join(' ');
+
+function isReferentialAction(value: unknown): value is MysqlReferentialAction {
+  return value === 'CASCADE' || value === 'SET NULL' || value === 'SET DEFAULT' ||
+    value === 'RESTRICT' || value === 'NO ACTION';
+}
+
+/** Discover the constraints visible to this session on the exact table. */
+export async function listMysqlConstraints(
+  session: RelationalSession | PooledRelationalSession,
+  schema: string,
+  table: string,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlConstraintPage> {
+  const {rows, limit, offset} = await readMysqlTableCatalogue(session, schema, table, options, CONSTRAINT_SQL);
+  const constraints: MysqlConstraint[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 8)
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL constraint catalogue row');
+    const [owner, object, name, type, enforced, clause, update, remove] = row;
+    if (owner !== schema || object !== table || !catalogueText(name))
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL constraint catalogue identity');
+
+    const source = {schema, table, name};
+    let constraint: MysqlConstraint;
+    if (type === 'CHECK' && (enforced === 'YES' || enforced === 'NO') &&
+        (clause === null || catalogueText(clause)) && update === null && remove === null) {
+      constraint = {...source, type, enforced: enforced === 'YES', clause};
+    } else if (type === 'FOREIGN KEY' && enforced === 'YES' && clause === null) {
+      let actions: Extract<MysqlConstraint, {type: 'FOREIGN KEY'}>['actions'] = null;
+      if (isReferentialAction(update) && isReferentialAction(remove)) {
+        actions = Object.freeze({update, delete: remove});
+      } else if (update !== null || remove !== null) {
+        throw fail('PROTOCOL_ERROR', 'Invalid MySQL referential actions');
+      }
+      constraint = {...source, type, enforced: true, actions};
+    } else if ((type === 'PRIMARY KEY' || type === 'UNIQUE') && enforced === 'YES' &&
+        clause === null && update === null && remove === null) {
+      constraint = {...source, type, enforced: true};
+    } else {
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL constraint catalogue row');
+    }
+    const identity = JSON.stringify([type, name]);
+    if (seen.has(identity)) throw fail('PROTOCOL_ERROR', 'Duplicate MySQL constraint');
+    seen.add(identity);
+    constraints.push(Object.freeze(constraint));
+  }
+  return Object.freeze({
+    constraints: Object.freeze(constraints.slice(0, limit)),
+    nextOffset: catalogueNextOffset(constraints.length, limit, offset)
+  });
+}
