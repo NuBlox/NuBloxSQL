@@ -43,6 +43,16 @@ live('one-transaction isolation override leaves the next transaction on its sess
     await assert.rejects(db.transaction(async()=>assert.fail('callback entered'),{isolationLevel:'constructor'}),
       e=>e.code==='INVALID_INPUT');
     assert.equal(db.closed,false);
+
+    await db.queryText('START TRANSACTION');
+    await db.queryText('UPDATE nbx_managed_isolation SET n=40 WHERE id=1');
+    await assert.rejects(db.transaction(async()=>assert.fail('callback entered'),{isolationLevel:'read-committed'}),
+      e=>e.code==='DATABASE_ERROR'&&e.vendorCode===1568);
+    assert.equal(db.closed,false);
+    assert.equal(await read(db),40);
+    assert.equal(await read(writer),30);
+    await db.queryText('ROLLBACK AND NO CHAIN NO RELEASE');
+    assert.equal(await read(db),30);
   }finally{
     try{if(created)await db.queryText('DROP TABLE nbx_managed_isolation');}
     finally{await Promise.all([db.close(),writer.close()]);}

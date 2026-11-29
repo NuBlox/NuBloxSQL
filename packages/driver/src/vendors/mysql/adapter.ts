@@ -1066,12 +1066,14 @@ export class MysqlSession implements RelationalSession {
     const accessModeSql=accessMode==='read-only'?' READ ONLY':accessMode==='read-write'?' READ WRITE':'';
     const outcome=await this.serial(async():Promise<TransactionOutcome<T>>=>{
       if(isolationSql!==undefined){
+        // An explicit server ERR means SET did not change session state.
+        // Preserve the connection and any transaction owned by the caller.
+        this.stream.reset();
+        await this.send(Buffer.from('\x03SET TRANSACTION ISOLATION LEVEL '+isolationSql,'ascii'));
+        const result=this.commandOk(await this.get());
+        if(((result.status??0)&SERVER_STATUS_IN_TRANS)!==0)
+          throw fail('PROTOCOL_ERROR','MySQL reported an active transaction after setting next-transaction isolation');
         try{
-          this.stream.reset();
-          await this.send(Buffer.from('\x03SET TRANSACTION ISOLATION LEVEL '+isolationSql,'ascii'));
-          const result=this.commandOk(await this.get());
-          if(((result.status??0)&SERVER_STATUS_IN_TRANS)!==0)
-            throw fail('PROTOCOL_ERROR','MySQL reported an active transaction after setting next-transaction isolation');
           await this.control('START TRANSACTION',accessModeSql);
         }catch(error){
           // A failed start may leave a next-transaction override on this socket.
