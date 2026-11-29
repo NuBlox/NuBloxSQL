@@ -1,7 +1,7 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {fail} from './errors.js';
 import {validDeadline,type OperationOptions} from './resources.js';
-import type {RelationalSession,RelationalTransaction,RelationalPreparedStatement,RelationalCursor,CursorOptions,RelationalRowStream,RowStreamOptions} from '../models/relational.js';
+import type {RelationalSession,RelationalTransaction,RelationalPreparedStatement,RelationalCursor,CursorOptions,RelationalRowStream,RowStreamOptions,TransactionOptions} from '../models/relational.js';
 import type {BindValue,QueryResult,SessionInfo} from './contracts.js';
 
 export interface PoolOptions {
@@ -32,7 +32,7 @@ export interface PooledRelationalSession {
     work:(rows:RelationalRowStream)=>Promise<T>,
     options?:RowStreamOptions
   ):Promise<T>;
-  transaction<T>(work:(transaction:RelationalTransaction)=>Promise<T>,options?:OperationOptions):Promise<T>;
+  transaction<T>(work:(transaction:RelationalTransaction)=>Promise<T>,options?:TransactionOptions):Promise<T>;
 }
 export interface PoolStats {
   /** Open or connecting slots, never exceeding maxConnections. */
@@ -358,7 +358,7 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
         sql:string,params:readonly BindValue[],
         callback:(rows:RelationalRowStream)=>Promise<R>,options:RowStreamOptions={}
       )=>track(()=>activeSession.withRowStream(sql,params,callback,options)),
-      transaction:<R>(callback:(transaction:RelationalTransaction)=>Promise<R>,options:OperationOptions={})=>
+      transaction:<R>(callback:(transaction:RelationalTransaction)=>Promise<R>,options:TransactionOptions={})=>
         track(()=>activeSession.transaction<R>(callback,options))
     });
     let succeeded=false;

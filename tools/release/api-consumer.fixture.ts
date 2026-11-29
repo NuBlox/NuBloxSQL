@@ -241,3 +241,18 @@ async function dependencyCatalogueUsage(session:RelationalSession,lease:PooledRe
   }
 }
 void dependencyCatalogueUsage;
+
+import {mysqlSavepoint,type MysqlSavepointAction,type TransactionIsolationLevel,type TransactionOptions} from '@nublox/driver';
+async function transactionControlsUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const isolationLevel:TransactionIsolationLevel='read-committed';
+  const options:TransactionOptions={...timeout,isolationLevel,accessMode:'read-only'};
+  const release:MysqlSavepointAction='release';
+  await session.transaction(async tx=>{
+    await mysqlSavepoint(tx,'before_work');
+    await mysqlSavepoint(tx,'before_work',release);
+  },options);
+  await lease.transaction(async tx=>tx.query('SELECT 1'),options);
+  // @ts-expect-error isolation levels are closed
+  await session.transaction(async()=>{}, {isolationLevel:'snapshot'});
+}
+void transactionControlsUsage;
