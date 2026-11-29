@@ -122,3 +122,17 @@ Add bounded native prepared STATISTICS reads using exact bound schema/table name
 ### WP20 / C25 primary and foreign key discovery
 
 `listMysqlKeys(session, schema, table, options?)` reads visible primary and outbound foreign key components through one prepared query. Use exact catalogue names. Each row carries the local column position and, for a foreign key, the referenced schema, table, column, and position when the engine reports it. Options use the existing page bounds, deadline, and cancellation contract. Composite keys can span pages. Empty results reflect the caller's visible catalogue, and concurrent DDL can change page boundaries. See [MySQL 8.4 KEY_COLUMN_USAGE](https://dev.mysql.com/doc/refman/8.4/en/information-schema-key-column-usage-table.html).
+
+### WP20 / NBX-015 native transaction tracker decoding
+
+Negotiated command OK and replacement EOF packets now decode the eight
+position flags of the transaction state tracker. The transaction
+characteristics tracker preserves the server's length-encoded text, including
+an empty payload. The driver never executes characteristics received from
+the server. Absence of a notification conveys no authoritative state.
+On MySQL 8.4.13, a connection which switched from CHARACTERISTICS to OFF
+still emitted state records for a subsequent explicit transaction in the
+local fixture. This increment treats observed records as per-response
+notifications and leaves transaction ownership with the existing native
+status checks. See the [MySQL C API tracker contract](https://dev.mysql.com/doc/c-api/8.4/en/mysql-session-track-get-first.html)
+and [server tracker configuration](https://dev.mysql.com/doc/refman/8.4/en/session-state-tracking.html).

@@ -31,6 +31,10 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
     assert.ok((await listMysqlTables(session,'nublox_test',{limit:1})).tables.length<=1);
     assert.deepEqual(await listMysqlKeys(session,'nublox_test','nbx_absent_consumer_key_fixture'),
       {components:[],nextOffset:null});
+    await session.queryText("SET SESSION session_track_transaction_info='CHARACTERISTICS'");
+    await session.transaction(async tx=>{
+      assert.equal((await tx.query('SELECT 1 AS marker')).rows[0].marker,1n);
+    });
     const result=await session.query('SELECT ? AS consumer_value',[41]);
     assert.equal(result.rows[0].consumer_value,41n);
     const multi=await session.queryResults('CALL nublox_multi_result(?)',[55]);
