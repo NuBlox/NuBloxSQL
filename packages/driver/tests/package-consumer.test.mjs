@@ -10,7 +10,7 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 const consumer=`
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,mysqlSavepoint} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
@@ -35,6 +35,11 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
       {constraints:[],nextOffset:null});
     assert.deepEqual(await listMysqlDependencies(session,'nublox_test','nbx_absent_consumer_key_fixture','incoming'),
       {dependencies:[],nextOffset:null});
+
+    await session.transaction(async tx=>{
+      await mysqlSavepoint(tx,'packaged_savepoint');
+      await mysqlSavepoint(tx,'packaged_savepoint','release');
+    },{isolationLevel:'read-committed',accessMode:'read-only'});
     const result=await session.query('SELECT ? AS consumer_value',[41]);
     assert.equal(result.rows[0].consumer_value,41n);
     const multi=await session.queryResults('CALL nublox_multi_result(?)',[55]);

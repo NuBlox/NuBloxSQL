@@ -173,6 +173,18 @@
       "imported": "MysqlReferentialAction"
     },
     {
+      "name": "mysqlSavepoint",
+      "kind": "value",
+      "from": "./vendors/mysql/transaction.js",
+      "imported": "mysqlSavepoint"
+    },
+    {
+      "name": "MysqlSavepointAction",
+      "kind": "type",
+      "from": "./vendors/mysql/transaction.js",
+      "imported": "MysqlSavepointAction"
+    },
+    {
       "name": "MysqlSchema",
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
@@ -291,6 +303,18 @@
       "kind": "type",
       "from": "./core/contracts.js",
       "imported": "SessionInfo"
+    },
+    {
+      "name": "TransactionIsolationLevel",
+      "kind": "type",
+      "from": "./models/relational.js",
+      "imported": "TransactionIsolationLevel"
+    },
+    {
+      "name": "TransactionOptions",
+      "kind": "type",
+      "from": "./models/relational.js",
+      "imported": "TransactionOptions"
     }
   ]
 }
