@@ -26,3 +26,6 @@ export type {MysqlConstraint,MysqlConstraintType,MysqlConstraintPage,MysqlRefere
 
 export {listMysqlDependencies} from './vendors/mysql/catalogue.js';
 export type {MysqlDependency,MysqlDependencyDirection,MysqlDependencyPage} from './vendors/mysql/catalogue.js';
+
+export {executeMysqlBatch,MysqlBatchError} from './vendors/mysql/batch.js';
+export type {MysqlBatchOptions,MysqlBatchItem,MysqlBatchResult} from './vendors/mysql/batch.js';

@@ -47,6 +47,12 @@
       "imported": "DriverError"
     },
     {
+      "name": "executeMysqlBatch",
+      "kind": "value",
+      "from": "./vendors/mysql/batch.js",
+      "imported": "executeMysqlBatch"
+    },
+    {
       "name": "listMysqlColumns",
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
@@ -87,6 +93,30 @@
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "listMysqlTables"
+    },
+    {
+      "name": "MysqlBatchError",
+      "kind": "value",
+      "from": "./vendors/mysql/batch.js",
+      "imported": "MysqlBatchError"
+    },
+    {
+      "name": "MysqlBatchItem",
+      "kind": "type",
+      "from": "./vendors/mysql/batch.js",
+      "imported": "MysqlBatchItem"
+    },
+    {
+      "name": "MysqlBatchOptions",
+      "kind": "type",
+      "from": "./vendors/mysql/batch.js",
+      "imported": "MysqlBatchOptions"
+    },
+    {
+      "name": "MysqlBatchResult",
+      "kind": "type",
+      "from": "./vendors/mysql/batch.js",
+      "imported": "MysqlBatchResult"
     },
     {
       "name": "MysqlColumn",
