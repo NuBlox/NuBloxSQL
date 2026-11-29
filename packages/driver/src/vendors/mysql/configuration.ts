@@ -14,7 +14,7 @@ export function validate(target:MysqlTarget):MysqlTarget & {timeoutMs:number}{
 
   const {
     host,port,user,password,database,security,ca,serverName,
-    timeoutMs=15000,statementCacheSize=0
+    timeoutMs=15000,queueTimeoutMs,statementCacheSize=0
   }=target;
 
   if(typeof host!=='string'||!host||containsNul(host)||!wellFormedUtf16(host)||
@@ -24,6 +24,7 @@ export function validate(target:MysqlTarget):MysqlTarget & {timeoutMs:number}{
     (database!==undefined&&
       (typeof database!=='string'||!database||containsNul(database)||!wellFormedUtf16(database)))||
     !validDeadline(timeoutMs)||
+    (queueTimeoutMs!==undefined&&!validDeadline(queueTimeoutMs))||
     !Number.isSafeInteger(statementCacheSize)||
     statementCacheSize<0||statementCacheSize>16)
     throw fail('INVALID_INPUT','Invalid MySQL connection target');

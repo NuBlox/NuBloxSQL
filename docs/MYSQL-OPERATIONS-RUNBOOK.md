@@ -18,6 +18,13 @@ Use `verified-tls` with hostname validation for any networked environment.
 The `isolated-local` mode is strictly for loopback, disposable test
 infrastructure. Set bounded pool size, acquire and health deadlines,
 query/cursor deadlines, explicit workload admission and connection closure.
+
+Set `queueTimeoutMs` on a MySQL connection or pool target to cap each command's
+wait behind other commands on the same physical session. It accepts 100–120,000
+ms and applies independently of the active operation timeout and pool acquire
+timeout. An expired queued command returns `TIMEOUT` before any bytes are sent.
+The current command and the physical connection remain usable. Omitting the
+option preserves the existing bounded FIFO behavior.
 Exercise a staging restore with a known-good backup under separate
 customer-owned database procedures. Confirm the operator knows the change
 owner and has permission to restart dependent services.
