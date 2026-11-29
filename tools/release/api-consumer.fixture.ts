@@ -208,3 +208,21 @@ async function keyCatalogueUsage(session:RelationalSession,lease:PooledRelationa
   }
 }
 void keyCatalogueUsage;
+
+import {listMysqlConstraints,type MysqlConstraint,type MysqlConstraintType,type MysqlConstraintPage,type MysqlReferentialAction} from '@nublox/driver';
+async function constraintCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const page:MysqlConstraintPage=await listMysqlConstraints(session,'app','items',{limit:32,...timeout});
+  await listMysqlConstraints(lease,'app','items',{offset:page.nextOffset??0});
+  for(const constraint of page.constraints){
+    const row:MysqlConstraint=constraint;
+    const kind:MysqlConstraintType=row.type;
+    void kind;
+    if(row.type==='FOREIGN KEY'&&row.actions){
+      const action:MysqlReferentialAction=row.actions.delete;
+      void action;
+      // @ts-expect-error immutable referential action
+      row.actions.update='NO ACTION';
+    }
+  }
+}
+void constraintCatalogueUsage;
