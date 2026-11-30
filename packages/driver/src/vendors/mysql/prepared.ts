@@ -1,6 +1,6 @@
 import {DriverError,fail} from '../../core/errors.js';
 import type {BindValue,QueryResult} from '../../core/contracts.js';
-import type {OperationOptions} from '../../core/resources.js';
+import {OperationQueueTimeoutError,type OperationOptions} from '../../core/resources.js';
 import type {RelationalPreparedStatement} from '../../models/relational.js';
 
 /** The statement belongs to one authenticated native MySQL session.
@@ -50,11 +50,12 @@ export class MysqlPreparedStatement implements RelationalPreparedStatement {
     if(this.invalid)return;
     this.invalid=true;
     this.closing=this.dispose().catch(error=>{
-      // If the bounded session queue is full, COM_STMT_CLOSE never entered
+      // Queue saturation or expiry means COM_STMT_CLOSE never entered
       // the wire. Keep this handle usable and retryable; the server statement
       // remains allocated and counted against the per-session limit.
       // Never revive a handle revoked concurrently by reset/disconnect.
-      if(error instanceof DriverError&&error.code==='RESOURCE_LIMIT'){
+      if(error instanceof OperationQueueTimeoutError||
+        (error instanceof DriverError&&error.code==='RESOURCE_LIMIT')){
         // A simultaneous reset/disconnect may have revoked the handle.
         // Clear only the stale failed close attempt in that case; later
         // idempotent close() calls must not inherit its rejection.

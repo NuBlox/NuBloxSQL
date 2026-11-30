@@ -13,19 +13,19 @@ const textValue=decodeMysqlText;
  * Accept a minus sign, integral digits and an optional nonempty fraction.
  * No trimming, rounding, exponent conversion or inferred scale.
  * Field-specific precision/domain checks remain separate from wire syntax. */
-export function decodeDecimal(bytes:Buffer):string{
+export function decodeDecimal(bytes:Buffer,offset=0,end=bytes.length):string{
   const invalid=()=>fail('PROTOCOL_ERROR','Invalid MySQL DECIMAL text');
-  let i=bytes[0]===0x2d?1:0;
+  let i=bytes[offset]===0x2d?offset+1:offset;
   const start=i;
-  while(i<bytes.length&&bytes[i]>=0x30&&bytes[i]<=0x39)i++;
+  while(i<end&&bytes[i]>=0x30&&bytes[i]<=0x39)i++;
   if(i===start)throw invalid();
-  if(i<bytes.length&&bytes[i]===0x2e){
+  if(i<end&&bytes[i]===0x2e){
     const fractionStart=++i;
-    while(i<bytes.length&&bytes[i]>=0x30&&bytes[i]<=0x39)i++;
+    while(i<end&&bytes[i]>=0x30&&bytes[i]<=0x39)i++;
     if(i===fractionStart)throw invalid();
   }
-  if(i!==bytes.length)throw invalid();
-  return bytes.toString('ascii');
+  if(i!==end)throw invalid();
+  return bytes.toString('ascii',offset,end);
 }
 function valueBytes(cursor:Cursor):Buffer{
   const value=cursor.lbytes();
@@ -121,15 +121,18 @@ function fixedScalar(cursor:Cursor,type:number,unsigned:boolean):number|bigint{
 export function binaryValues(buf:Buffer,cols:readonly MysqlColumn[]):unknown[]{
   const cursor=new Cursor(buf);
   if(cursor.byte()!==0)throw Error('Invalid MySQL binary result row');
-  const bitmap=cursor.take(Math.ceil((cols.length+2)/8));
-  // Binary result rows offset column NULL bits by two. The leading bits
-  // have no column and must not carry values in a valid MySQL row.
-  if((bitmap[0]&0x03)!==0)
+  const bitmapOffset=cursor.p;
+  const bitmapLength=Math.ceil((cols.length+2)/8);
+  if(bitmapLength>cursor.remaining())throw Error('Malformed MySQL packet');
+  cursor.p+=bitmapLength;
+  // Binary result rows offset column NULL bits by two. Read the bitmap in
+  // place, including its reserved leading bits, without creating a view.
+  if((buf[bitmapOffset]&0x03)!==0)
     throw Error('Invalid MySQL binary result NULL bitmap reserved bits');
   const values:unknown[]=[];
   for(let i=0;i<cols.length;i++){
     const column=cols[i];
-    if(bitmap[(i+2)>>3]&(1<<((i+2)%8))){
+    if(buf[bitmapOffset+((i+2)>>3)]&(1<<((i+2)&7))){
       values.push(null);
       continue;
     }
@@ -149,14 +152,17 @@ export function binaryValues(buf:Buffer,cols:readonly MysqlColumn[]):unknown[]{
       type===T.VAR_STRING||type===T.STRING){
       const bytes=valueBytes(cursor);
       value=column.charset===63?bytes:textValue(bytes,column.charset);
-    }else if(type===T.JSON||type===T.NEWDECIMAL||type===T.DECIMAL||
-      type===T.ENUM||type===T.SET){
+    }else if(type===T.NEWDECIMAL||type===T.DECIMAL){
+      const length=cursor.len();
+      if(length===null)throw Error('Unexpected NULL outside MySQL result NULL bitmap');
+      if(length>cursor.remaining())throw Error('Malformed MySQL packet');
+      const start=cursor.p;
+      cursor.p+=length;
+      value=decodeDecimal(buf,start,cursor.p);
+    }else if(type===T.JSON||type===T.ENUM||type===T.SET){
       // JSON is returned as serialized text rather than implicitly parsed.
-      // Decimal digits are ASCII on the wire and must not become floating point.
       const bytes=valueBytes(cursor);
-      value=(type===T.JSON||type===T.ENUM||type===T.SET)
-        ? (column.charset===63?utf8.decode(bytes):textValue(bytes,column.charset))
-        :decodeDecimal(bytes);
+      value=column.charset===63?utf8.decode(bytes):textValue(bytes,column.charset);
     }else{
       throw Error('Unsupported MySQL binary result type '+type);
     }

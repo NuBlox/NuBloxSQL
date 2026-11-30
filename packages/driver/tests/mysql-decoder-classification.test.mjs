@@ -76,3 +76,15 @@ test('NULL bitmap, unknown types and malformed text still fail closed',()=>{
     column(T.STRING,45)
   ]),/encoded data|valid|UTF-8/i);
 });
+
+test('decimal reads stay within their field on both sides of a bitmap boundary',()=>{
+  const decimals=Array.from({length:7},()=>column(T.NEWDECIMAL,63));
+  // The sixth and seventh columns straddle the first and second bitmap bytes.
+  const packet=Buffer.from([0,0x7c,0x01,4,45,49,46,48]);
+  assert.deepEqual(binaryValues(packet,decimals),[null,null,null,null,null,'-1.0',null]);
+  assert.throws(()=>binaryValues(packet.subarray(0,2),decimals),/Malformed MySQL packet/);
+  assert.throws(()=>binaryValues(packet.subarray(0,-1),decimals),/Malformed MySQL packet/);
+  assert.throws(()=>binaryValues(Buffer.from([0,0x7d,0x01,4,45,49,46,48]),decimals),/reserved bits/);
+  const first=Buffer.from([0,0,2,49,46,1,48]);
+  assert.throws(()=>binaryValues(first,[...decimals.slice(0,2)]),/Invalid MySQL DECIMAL text/);
+});
