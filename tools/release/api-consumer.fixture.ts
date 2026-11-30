@@ -25,7 +25,7 @@ type _PoolArgument=Assert<Equal<Parameters<typeof createDatabasePool>[0],Databas
 type _PoolOptions=Assert<Equal<Parameters<typeof createDatabasePool>[1],PoolOptions>>;
 type _PoolResult=Assert<Equal<ReturnType<typeof createDatabasePool>,DatabasePool>>;
 type _TargetSecurity=Assert<Equal<MysqlTarget['security'],'verified-tls'|'isolated-local'>>;
-type _Values=Assert<Equal<BindValue,null|boolean|string|number|bigint|Uint8Array>>;
+type _Values=Assert<Equal<BindValue,null|boolean|string|number|bigint|Uint8Array|MysqlDecimal>>;
 type _Rows=Assert<Equal<QueryResult['rowValues'],unknown[][]|undefined>>;
 type _AffectedRows=Assert<Equal<QueryResult['affectedRows'],number|bigint>>;
 type _InsertId=Assert<Equal<QueryResult['insertId'],number|bigint>>;
@@ -265,3 +265,12 @@ async function sessionStateUsage(session:RelationalSession,lease:PooledRelationa
   snapshot.timeZone='SYSTEM';
 }
 void sessionStateUsage;
+
+import {MysqlDecimal} from '@nublox/driver';
+async function decimalBindingUsage(session:RelationalSession){
+  const value:BindValue=new MysqlDecimal('12345678901234567890.001');
+  await session.query('SELECT CAST(? AS DECIMAL(30,3))',[value]);
+  // @ts-expect-error exact decimal input is text
+  new MysqlDecimal(123.001);
+}
+void decimalBindingUsage;

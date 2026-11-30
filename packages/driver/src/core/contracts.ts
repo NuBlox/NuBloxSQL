@@ -1,5 +1,6 @@
+import type {MysqlDecimal} from '../vendors/mysql/decimal.js';
 /** Stable public connection and result contracts. */
-export type BindValue=null|boolean|string|number|bigint|Uint8Array;
+export type BindValue=null|boolean|string|number|bigint|Uint8Array|MysqlDecimal;
 export type MysqlSecurity='verified-tls'|'isolated-local';
 export interface MysqlTarget {engine:'mysql';host:string;port:number;user:string;password:string;database?:string;security:MysqlSecurity;ca?:string;serverName?:string;timeoutMs?:number;/** Native prepared handles retained for repeated query(sql,params), 0–16 (default 0). */statementCacheSize?:number;}
 export type DatabaseTarget=MysqlTarget;
