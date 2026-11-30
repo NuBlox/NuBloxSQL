@@ -131,6 +131,12 @@
       "imported": "listMysqlSchemas"
     },
     {
+      "name": "listMysqlStorageEngines",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlStorageEngines"
+    },
+    {
       "name": "listMysqlTables",
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
@@ -381,6 +387,18 @@
       "kind": "type",
       "from": "./vendors/mysql/session-state.js",
       "imported": "MysqlSessionState"
+    },
+    {
+      "name": "MysqlStorageEngine",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlStorageEngine"
+    },
+    {
+      "name": "MysqlStorageEnginePage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlStorageEnginePage"
     },
     {
       "name": "MysqlTable",

@@ -802,3 +802,7 @@ for (const parameter of page.parameters) console.log(parameter.mode, parameter.n
 ### Native MySQL object definitions
 
 `getMysqlObjectDefinition(session, {kind, schema, name}, options?)` returns the definition text that MySQL produces through `SHOW CREATE`. Supported kinds are `database`, `table`, `view`, `procedure`, `function`, `trigger`, and `event`. For a database, pass only `kind` and `schema`. The caller's privileges determine visibility. A definition withheld by MySQL is returned as null. A missing object or rejected access follows the native error path. The original session character settings are restored before the connection can run another operation. See [MySQL SHOW Statements](https://dev.mysql.com/doc/refman/8.4/en/show.html).
+
+### Native MySQL storage engines
+
+`listMysqlStorageEngines(session, options?)` pages through the engine names, availability and default status that MySQL advertises. Each row also reports support for transactions, XA and savepoints. Omitted capability values are null. The table inventory separately includes each visible object's `rowFormat`, with null for views and objects without a reported row format. See [MySQL INFORMATION_SCHEMA.ENGINES](https://dev.mysql.com/doc/refman/8.4/en/information-schema-engines-table.html).

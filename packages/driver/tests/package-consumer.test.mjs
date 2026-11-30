@@ -10,7 +10,7 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 const consumer=`
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlStorageEngines} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
@@ -31,6 +31,8 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
     assert.equal(catalogue.schemas.length,1);
     assert.ok((await listMysqlTables(session,'nublox_test',{limit:1})).tables.length<=1);
     assert.equal((await readMysqlSessionState(session)).schema,'nublox_test');
+    const engines=await listMysqlStorageEngines(session);
+    assert.ok(engines.engines.some(engine=>engine.name==='InnoDB'&&engine.transactions));
     const ddl=await getMysqlObjectDefinition(session,{kind:'procedure',schema:'nublox_test',name:'nublox_multi_result'});
     assert.match(ddl.definition,/CREATE.*PROCEDURE/i);
     await session.queryText('CREATE TABLE nbx_package_column_attributes (id INT PRIMARY KEY, calculated INT GENERATED ALWAYS AS (id+1) STORED INVISIBLE)');
