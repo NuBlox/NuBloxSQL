@@ -10,7 +10,7 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 const consumer=`
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
@@ -31,6 +31,14 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
     assert.equal(catalogue.schemas.length,1);
     assert.ok((await listMysqlTables(session,'nublox_test',{limit:1})).tables.length<=1);
     assert.equal((await readMysqlSessionState(session)).schema,'nublox_test');
+    await session.queryText('CREATE TABLE nbx_package_column_attributes (id INT PRIMARY KEY, calculated INT GENERATED ALWAYS AS (id+1) STORED INVISIBLE)');
+    try{
+      const attributes=await listMysqlColumns(session,'nublox_test','nbx_package_column_attributes');
+      assert.deepEqual(attributes.columns.map(c=>[c.visible,c.generation?.storage??null]),
+        [[true,null],[false,'STORED']]);
+    }finally{
+      await session.queryText('DROP TABLE nbx_package_column_attributes');
+    }
     assert.deepEqual(await listMysqlTriggers(session,'nbx_absent_consumer_trigger_fixture'),
       {triggers:[],nextOffset:null});
     assert.deepEqual(await listMysqlEvents(session,'nbx_absent_consumer_event_fixture'),

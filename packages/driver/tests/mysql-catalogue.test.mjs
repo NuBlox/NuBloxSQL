@@ -141,7 +141,9 @@ live('native table pages preserve table and view identity, engine and collation'
  }
 });
 
-const col=(name,ordinal)=>['app','items',name,ordinal,'int','int unsigned','NO',null,null];
+const col=(name,ordinal,extra='',expression='')=>
+ ['app','items',name,'int','int unsigned','NO',null,null,extra,expression,ordinal]
+  .map(value=>typeof value==='string'?Buffer.from(value):value);
 test('column discovery binds exact names, preserves type and ordinal gaps',async()=>{
  const {session,calls}=fake([col('a',1n),col('c',3n),col('d',4n)]);
  const page=await listMysqlColumns(session,'app','items',{limit:2,offset:1});
@@ -153,7 +155,8 @@ test('column discovery binds exact names, preserves type and ordinal gaps',async
  await listMysqlColumns(empty.session,'app',"x' OR 1=1 --");
  assert.equal(empty.calls[0][0],calls[0][0]);
  assert.deepEqual(empty.calls[0][1],['app',"x' OR 1=1 --",65,0]);
- for(const rows of [[col('a',0)],[col('a',2),col('b',1)],[col('a',1),col('a',2)],[col('a',9007199254740992n)]])
+ for(const rows of [[col('a',0)],[col('a',2),col('b',1)],[col('a',1),col('a',2)],
+  [col('a',9007199254740992n)],[col('a',1,'VIRTUAL GENERATED')],[col('a',1,'','1')]])
   await assert.rejects(listMysqlColumns(fake(rows).session,'app','items'),e=>e.code==='PROTOCOL_ERROR');
  await assert.rejects(listMysqlColumns(session,'app',''),e=>e.code==='INVALID_INPUT');
  await assert.rejects(listMysqlColumns(session,'app','items',{limit:0}),e=>e.code==='INVALID_INPUT');
@@ -187,6 +190,28 @@ live('native declared column pages match SHOW FULL COLUMNS for table and view',a
  }finally{
   try{if(created)await db.queryText('DROP DATABASE nbx_catalogue_columns');}
   finally{await db.close();await pool.close();}
+ }
+});
+
+live('declared columns preserve invisible and generated attributes under binary results',async()=>{
+ const db=await connectDatabase(target);
+ let created=false;
+ const schema='nbx_catalogue_column_attributes';
+ try{
+  await db.queryText('CREATE DATABASE nbx_catalogue_column_attributes');
+  created=true;
+  await db.queryText('CREATE TABLE nbx_catalogue_column_attributes.items (id INT PRIMARY KEY, hidden INT INVISIBLE, virtual_id INT GENERATED ALWAYS AS (id+1) VIRTUAL, stored_id INT GENERATED ALWAYS AS (id*2) STORED, default_id INT DEFAULT (10+1))');
+  await db.queryText("SET SESSION character_set_results='binary'");
+  const {columns}=await listMysqlColumns(db,schema,'items');
+  assert.deepEqual(columns.map(column=>[column.name,column.visible,column.generation?.storage??null]),
+   [['id',true,null],['hidden',false,null],['virtual_id',true,'VIRTUAL'],
+    ['stored_id',true,'STORED'],['default_id',true,null]]);
+  assert.match(columns[2].generation.expression,/`id`.*1/);
+  assert.match(columns[3].generation.expression,/`id`.*2/);
+  assert.ok(Object.isFrozen(columns[2].generation));
+ }finally{
+  try{if(created)await db.queryText('DROP DATABASE nbx_catalogue_column_attributes');}
+  finally{await db.close();}
  }
 });
 
