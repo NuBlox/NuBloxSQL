@@ -19,9 +19,9 @@ import {validate} from './configuration.js';
 import {negotiatedMysqlCapabilities} from './capabilities.js';
 import {readMetadata,readMetadataWithStatus,readColumnDefinitions,readReplacementCursorMetadata} from './metadata.js';
 import {DriverError,fail} from '../../core/errors.js';
-import {MAX_RESULT_ROWS,MAX_RESULT_CELLS,MAX_RESULT_SETS,MAX_PARAMETERS,MAX_COLUMNS,MAX_PREPARED_STATEMENTS,operationOptions,OperationGuard,type OperationOptions} from '../../core/resources.js';
+import {MAX_RESULT_ROWS,MAX_RESULT_CELLS,MAX_RESULT_SETS,MAX_PARAMETERS,MAX_COLUMNS,MAX_PREPARED_STATEMENTS,operationOptions,OperationGuard,OperationQueueTimeoutError,type OperationOptions} from '../../core/resources.js';
 import type {BindValue,MysqlTarget,QueryResult,SessionInfo} from '../../core/contracts.js';
-import type {RelationalSession,RelationalTransaction,RelationalCursorRow,CursorOptions,RelationalRowStream,RowStreamOptions} from '../../models/relational.js';
+import type {RelationalSession,RelationalTransaction,RelationalCursorRow,CursorOptions,RelationalRowStream,RowStreamOptions,TransactionIsolationLevel,TransactionOptions} from '../../models/relational.js';
 
 type ValidMysqlTarget=MysqlTarget&{timeoutMs:number};
 type TransactionOutcome<T>={success:true;value:T}|{success:false;error:unknown};
@@ -29,6 +29,13 @@ type QueuedJob={start:()=>void;reject:(error:DriverError)=>void};
 const MAX_PENDING_COMMANDS=1024;
 /** MySQL Classic SERVER_STATUS_IN_TRANS, set while the server owns a transaction. */
 const SERVER_STATUS_IN_TRANS=0x0001;
+
+const TRANSACTION_ISOLATION: ReadonlyMap<TransactionIsolationLevel, string> = new Map([
+  ['read-uncommitted', 'READ UNCOMMITTED'],
+  ['read-committed', 'READ COMMITTED'],
+  ['repeatable-read', 'REPEATABLE READ'],
+  ['serializable', 'SERIALIZABLE']
+]);
 
 export class MysqlSession implements RelationalSession {
   readonly info:Readonly<SessionInfo>;
@@ -130,25 +137,37 @@ export class MysqlSession implements RelationalSession {
       return Promise.reject(fail('RESOURCE_LIMIT','Too many pending MySQL commands'));
     return new Promise<T>((resolve,reject)=>{
       let state:'queued'|'active'|'done'='queued';
-      const cancelQueued=():void=>{
+      let queueTimer:NodeJS.Timeout|undefined;
+      let queueDeadline:number|undefined;
+      const stopWaiting=():void=>{
+        clearTimeout(queueTimer);
+        signal?.removeEventListener('abort',cancelQueued);
+      };
+      const removeQueued=(error:DriverError):void=>{
         if(state!=='queued')return;
         const i=this.queue.indexOf(job);
         if(i>=0)this.queue.splice(i,1);
-        state='done';
-        signal?.removeEventListener('abort',cancelQueued);
-        reject(fail('CANCELLED','Queued database operation cancelled'));
+        job.reject(error);
       };
+      const cancelQueued=():void=>
+        removeQueued(fail('CANCELLED','Queued database operation cancelled'));
       const job:QueuedJob={
         reject:(error)=>{
           if(state!=='queued')return;
           state='done';
-          signal?.removeEventListener('abort',cancelQueued);
+          stopWaiting();
           reject(error);
         },
         start:()=>{
-          signal?.removeEventListener('abort',cancelQueued);
           if(this.closed){job.reject(fail('CONNECTION_CLOSED','Session is closed'));return;}
           if(signal?.aborted){job.reject(fail('CANCELLED','Queued database operation cancelled'));this.drain();return;}
+          // Promise continuations can drain the queue before a due timer runs.
+          if(queueDeadline!==undefined&&performance.now()>=queueDeadline){
+            job.reject(new OperationQueueTimeoutError());
+            this.drain();
+            return;
+          }
+          stopWaiting();
           state='active';
           this.busy=true;
           const guard=new OperationGuard(timeoutMs,signal,()=>this.destroy());
@@ -195,7 +214,14 @@ export class MysqlSession implements RelationalSession {
       // of allocating an array slot and immediately shifting it away.
       // Contending callers still use the same bounded FIFO queue.
       const uncontended=!this.busy&&this.queue.length===0;
-      if(!uncontended)this.queue.push(job);
+      if(!uncontended){
+        this.queue.push(job);
+        const timeout=this.target.queueTimeoutMs;
+        if(timeout!==undefined){
+          queueDeadline=performance.now()+timeout;
+          queueTimer=setTimeout(()=>removeQueued(new OperationQueueTimeoutError()),timeout);
+        }
+      }
       signal?.addEventListener('abort',cancelQueued,{once:true});
       // Recheck after subscription: a signal can abort during registration.
       if(signal?.aborted)cancelQueued();
@@ -997,7 +1023,7 @@ export class MysqlSession implements RelationalSession {
                  error.code==='CONNECTION_CLOSED')released=true;
               else throw error;
             }finally{
-              // A RESOURCE_LIMIT before enqueue did not transmit the close.
+              // Queue saturation or expiry did not transmit the close.
               // Keep the native ID counted until a later close can succeed.
               if(released||this.closed)this.statements.delete(statement);
             }
@@ -1014,7 +1040,7 @@ export class MysqlSession implements RelationalSession {
     }finally{this.preparing--;}
   }
 
-  private async control(command:'START TRANSACTION'|'COMMIT'|'ROLLBACK'):Promise<QueryResult>{
+  private async control(command:'START TRANSACTION'|'COMMIT'|'ROLLBACK',accessModeSql=''):Promise<QueryResult>{
     this.assertOpen();
     this.stream.reset();
     if(command==='COMMIT')this.commitAwaitingAck=true;
@@ -1024,7 +1050,7 @@ export class MysqlSession implements RelationalSession {
     // Explicit clauses override that ambient session setting, preserving
     // the driver's ownership of the transaction and physical connection.
     const sql=command==='START TRANSACTION'
-      ?command
+      ?command+accessModeSql
       :command+' AND NO CHAIN NO RELEASE';
     await this.send(Buffer.concat([Buffer.from([3]),Buffer.from(sql,'ascii')]));
     // Only a complete Protocol 4.1 OK with the expected server-side
@@ -1046,10 +1072,36 @@ export class MysqlSession implements RelationalSession {
     return result;
   }
 
-  async transaction<T>(work:(transaction:RelationalTransaction)=>Promise<T>,options:OperationOptions={}):Promise<T>{
+  async transaction<T>(work:(transaction:RelationalTransaction)=>Promise<T>,options:TransactionOptions={}):Promise<T>{
     if(typeof work!=='function')throw fail('INVALID_INPUT','Transaction callback is required');
+    if(!options||typeof options!=='object'||Array.isArray(options))
+      throw fail('INVALID_INPUT','Invalid MySQL transaction options');
+    const {isolationLevel,accessMode}=options;
+    const isolationSql=isolationLevel===undefined?undefined:TRANSACTION_ISOLATION.get(isolationLevel);
+    if(isolationLevel!==undefined&&isolationSql===undefined)
+      throw fail('INVALID_INPUT','Invalid MySQL transaction isolation level');
+    if(accessMode!==undefined&&accessMode!=='read-only'&&accessMode!=='read-write')
+      throw fail('INVALID_INPUT','Invalid MySQL transaction access mode');
+    const accessModeSql=accessMode==='read-only'?' READ ONLY':accessMode==='read-write'?' READ WRITE':'';
     const outcome=await this.serial(async():Promise<TransactionOutcome<T>>=>{
-      await this.control('START TRANSACTION');
+      if(isolationSql!==undefined){
+        // An explicit server ERR means SET did not change session state.
+        // Preserve the connection and any transaction owned by the caller.
+        this.stream.reset();
+        await this.send(Buffer.from('\x03SET TRANSACTION ISOLATION LEVEL '+isolationSql,'ascii'));
+        const result=this.commandOk(await this.get());
+        if(((result.status??0)&SERVER_STATUS_IN_TRANS)!==0)
+          throw fail('PROTOCOL_ERROR','MySQL reported an active transaction after setting next-transaction isolation');
+        try{
+          await this.control('START TRANSACTION',accessModeSql);
+        }catch(error){
+          // A failed start may leave a next-transaction override on this socket.
+          this.destroy(error instanceof DriverError?error:undefined);
+          throw error;
+        }
+      }else{
+        await this.control('START TRANSACTION',accessModeSql);
+      }
       let finished=false;
       try {
         let transactionActive=true;

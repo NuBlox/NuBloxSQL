@@ -10,28 +10,66 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 const consumer=`
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,insertMysqlRows} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
 assert.equal(typeof listMysqlSchemas,'function');
 assert.equal(typeof listMysqlTables,'function');
 assert.equal(typeof listMysqlIndexes,'function');
+assert.equal(typeof listMysqlKeys,'function');
+assert.equal(typeof readMysqlSessionState,'function');
 await assert.rejects(connectDatabase({engine:'unknown'}),error=>error.code==='UNSUPPORTED_ENGINE');
 if(process.env.NUBLOX_LIVE_MYSQL==='1'){
   const session=await connectDatabase({
     engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
     user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
-    database:'nublox_test',security:'isolated-local'
+    database:'nublox_test',security:'isolated-local',queueTimeoutMs:100
   });
   try{
     const catalogue=await listMysqlSchemas(session,{limit:1});
     assert.equal(catalogue.schemas.length,1);
     assert.ok((await listMysqlTables(session,'nublox_test',{limit:1})).tables.length<=1);
+    assert.equal((await readMysqlSessionState(session)).schema,'nublox_test');
+    assert.deepEqual(await listMysqlKeys(session,'nublox_test','nbx_absent_consumer_key_fixture'),
+      {components:[],nextOffset:null});
+    assert.deepEqual(await listMysqlConstraints(session,'nublox_test','nbx_absent_consumer_key_fixture'),
+      {constraints:[],nextOffset:null});
+    assert.deepEqual(await listMysqlDependencies(session,'nublox_test','nbx_absent_consumer_key_fixture','incoming'),
+      {dependencies:[],nextOffset:null});
+
+    await session.transaction(async tx=>{
+      await mysqlSavepoint(tx,'packaged_savepoint');
+      await mysqlSavepoint(tx,'packaged_savepoint','release');
+    },{isolationLevel:'read-committed',accessMode:'read-only'});
+    await session.queryText('CREATE TEMPORARY TABLE nbx_package_bulk (id INT PRIMARY KEY, amount DECIMAL(30,3))');
+    const exactAmount='12345678901234567890.001';
+    const inserted=await insertMysqlRows(session,{table:'nbx_package_bulk',columns:['id','amount']},
+      [[1,new MysqlDecimal(exactAmount)],[2,null]]);
+    assert.equal(inserted.affectedRows,2);
+    const bulkRows=await session.query('SELECT amount FROM nbx_package_bulk ORDER BY id');
+    assert.deepEqual(bulkRows.rowValues,[[exactAmount],[null]]);
     const result=await session.query('SELECT ? AS consumer_value',[41]);
     assert.equal(result.rows[0].consumer_value,41n);
-    const decimal=await session.query('SELECT CAST(-1.20 AS DECIMAL(5,2)) AS exact_value');
-    assert.equal(decimal.rowValues[0][0],'-1.20');
+    const negativeDecimal=await session.query('SELECT CAST(-1.20 AS DECIMAL(5,2)) AS exact_value');
+    assert.equal(negativeDecimal.rowValues[0][0],'-1.20');
+    const held=Promise.withResolvers();
+    const entered=Promise.withResolvers();
+    const transaction=session.transaction(async()=>{
+      entered.resolve();
+      await held.promise;
+    });
+    try{
+      await Promise.race([entered.promise,transaction]);
+      await assert.rejects(session.query('SELECT 1'),e=>e.code==='TIMEOUT');
+      assert.equal(session.closed,false);
+    }finally{
+      held.resolve();
+      await transaction;
+    }
+    const decimal=await session.query('SELECT CAST(? AS DECIMAL(30,3)) AS value',
+      [new MysqlDecimal('12345678901234567890.001')]);
+    assert.equal(decimal.rows[0].value,'12345678901234567890.001');
     const multi=await session.queryResults('CALL nublox_multi_result(?)',[55]);
     assert.equal(multi.length,3);
     assert.equal(multi[0].rows[0].initial_value,55n);
