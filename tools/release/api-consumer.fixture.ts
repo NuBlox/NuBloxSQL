@@ -25,7 +25,7 @@ type _PoolArgument=Assert<Equal<Parameters<typeof createDatabasePool>[0],Databas
 type _PoolOptions=Assert<Equal<Parameters<typeof createDatabasePool>[1],PoolOptions>>;
 type _PoolResult=Assert<Equal<ReturnType<typeof createDatabasePool>,DatabasePool>>;
 type _TargetSecurity=Assert<Equal<MysqlTarget['security'],'verified-tls'|'isolated-local'>>;
-type _Values=Assert<Equal<BindValue,null|boolean|string|number|bigint|Uint8Array>>;
+type _Values=Assert<Equal<BindValue,null|boolean|string|number|bigint|Uint8Array|MysqlDecimal>>;
 type _Rows=Assert<Equal<QueryResult['rowValues'],unknown[][]|undefined>>;
 type _AffectedRows=Assert<Equal<QueryResult['affectedRows'],number|bigint>>;
 type _InsertId=Assert<Equal<QueryResult['insertId'],number|bigint>>;
@@ -189,6 +189,91 @@ async function indexCatalogueUsage(session:RelationalSession,lease:PooledRelatio
   entries[0].position=2;
 }
 void indexCatalogueUsage;
+
+import {listMysqlKeys,type MysqlKeyComponent,type MysqlKeyPage} from '@nublox/driver';
+async function keyCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const page:MysqlKeyPage=await listMysqlKeys(session,'app','items',{limit:32,...timeout});
+  await listMysqlKeys(lease,'app','items',{offset:page.nextOffset??0});
+  for(const component of page.components){
+    const key:MysqlKeyComponent=component;
+    if(key.type==='FOREIGN KEY'){
+      const schema:string=key.reference.schema;
+      void schema;
+      // @ts-expect-error immutable referenced column
+      key.reference.column='other';
+    }else{
+      const reference:null=key.reference;
+      void reference;
+    }
+  }
+}
+void keyCatalogueUsage;
+
+import {listMysqlConstraints,type MysqlConstraint,type MysqlConstraintType,type MysqlConstraintPage,type MysqlReferentialAction} from '@nublox/driver';
+async function constraintCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const page:MysqlConstraintPage=await listMysqlConstraints(session,'app','items',{limit:32,...timeout});
+  await listMysqlConstraints(lease,'app','items',{offset:page.nextOffset??0});
+  for(const constraint of page.constraints){
+    const row:MysqlConstraint=constraint;
+    const kind:MysqlConstraintType=row.type;
+    void kind;
+    if(row.type==='FOREIGN KEY'&&row.actions){
+      const action:MysqlReferentialAction=row.actions.delete;
+      void action;
+      // @ts-expect-error immutable referential action
+      row.actions.update='NO ACTION';
+    }
+  }
+}
+void constraintCatalogueUsage;
+
+import {listMysqlDependencies,type MysqlDependency,type MysqlDependencyDirection,type MysqlDependencyPage} from '@nublox/driver';
+async function dependencyCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const direction:MysqlDependencyDirection='incoming';
+  const page:MysqlDependencyPage=await listMysqlDependencies(session,'app','items',direction,{...timeout});
+  await listMysqlDependencies(lease,'app','items','outgoing',{offset:page.nextOffset??0});
+  for(const edge of page.dependencies){
+    const dependency:MysqlDependency=edge;
+    const target:string=dependency.reference.table;
+    void target;
+    // @ts-expect-error immutable endpoint
+    dependency.reference.table='other';
+  }
+}
+void dependencyCatalogueUsage;
+
+import {mysqlSavepoint,type MysqlSavepointAction,type TransactionIsolationLevel,type TransactionOptions} from '@nublox/driver';
+async function transactionControlsUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const isolationLevel:TransactionIsolationLevel='read-committed';
+  const options:TransactionOptions={...timeout,isolationLevel,accessMode:'read-only'};
+  const release:MysqlSavepointAction='release';
+  await session.transaction(async tx=>{
+    await mysqlSavepoint(tx,'before_work');
+    await mysqlSavepoint(tx,'before_work',release);
+  },options);
+  await lease.transaction(async tx=>tx.query('SELECT 1'),options);
+  // @ts-expect-error isolation levels are closed
+  await session.transaction(async()=>{}, {isolationLevel:'snapshot'});
+}
+void transactionControlsUsage;
+
+import {readMysqlSessionState,type MysqlSessionState} from '@nublox/driver';
+async function sessionStateUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const snapshot:MysqlSessionState=await readMysqlSessionState(session,timeout);
+  await readMysqlSessionState(lease);
+  // @ts-expect-error immutable session snapshot
+  snapshot.timeZone='SYSTEM';
+}
+void sessionStateUsage;
+
+import {MysqlDecimal} from '@nublox/driver';
+async function decimalBindingUsage(session:RelationalSession){
+  const value:BindValue=new MysqlDecimal('12345678901234567890.001');
+  await session.query('SELECT CAST(? AS DECIMAL(30,3))',[value]);
+  // @ts-expect-error exact decimal input is text
+  new MysqlDecimal(123.001);
+}
+void decimalBindingUsage;
 
 import {insertMysqlRows,type MysqlInsertTarget} from '@nublox/driver';
 async function bulkInsertUsage(session:RelationalSession,lease:PooledRelationalSession){

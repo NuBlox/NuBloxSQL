@@ -224,41 +224,18 @@ export async function listMysqlIndexes(
   session:RelationalSession|PooledRelationalSession,
   schema:string,table:string,options:MysqlSchemaPageOptions={}
 ):Promise<MysqlIndexPage>{
-  for(const name of [schema,table]){
-    if(typeof name!=='string'||name.length===0||name.length>128||
-       [...name].length>64||name.includes('\0'))
-      throw fail('INVALID_INPUT','Invalid MySQL catalogue object name');
-  }
-  if(!options||typeof options!=='object'||Array.isArray(options))
-    throw fail('INVALID_INPUT','Invalid MySQL index page options');
-  const limit=options.limit===undefined?64:options.limit;
-  const offset=options.offset===undefined?0:options.offset;
-  if(!Number.isSafeInteger(limit)||limit<1||limit>256||
-     !Number.isSafeInteger(offset)||offset<0||offset>1_000_000)
-    throw fail('INVALID_INPUT','MySQL index page bounds exceeded');
-  if(session?.info?.engine!=='mysql')
-    throw fail('UNSUPPORTED_ENGINE','MySQL index discovery requires a MySQL session');
-  const result=await session.query(INDEX_SQL,[schema,table,limit+1,offset],
-    {signal:options.signal,timeoutMs:options.timeoutMs});
-  const rows=result.rowValues;
-  if(!Array.isArray(rows)||rows.length>limit+1)
-    throw fail('PROTOCOL_ERROR','Invalid MySQL index catalogue result');
+  const {rows, limit, offset} = await readMysqlTableCatalogue(session, schema, table, options, INDEX_SQL);
   const components:MysqlIndexComponent[]=[];
   const seen=new Set<string>();
-  const nonempty=(v:unknown):v is string=>typeof v==='string'&&v.length>0;
-  const positive=(v:unknown):number|null=>{
-    const n=typeof v==='bigint'?Number(v):v;
-    return typeof n==='number'&&Number.isSafeInteger(n)&&n>0?n:null;
-  };
   for(const row of rows){
     if(!Array.isArray(row)||row.length!==11)
       throw fail('PROTOCOL_ERROR','Invalid MySQL index catalogue row');
     const [owner,object,name,sequence,column,expression,nonUnique,kind,direction,prefix,visible]=row;
-    const position=positive(sequence);
-    const prefixLength=prefix===null?null:positive(prefix);
-    if(owner!==schema||object!==table||!nonempty(name)||position===null||
-       !((nonempty(column)&&expression===null)||(column===null&&nonempty(expression)))||
-       ![0,1,0n,1n].includes(nonUnique as number|bigint)||!nonempty(kind)||
+    const position=positiveCatalogueInteger(sequence);
+    const prefixLength=prefix===null?null:positiveCatalogueInteger(prefix);
+    if(owner!==schema||object!==table||!catalogueText(name)||position===null||
+       !((catalogueText(column)&&expression===null)||(column===null&&catalogueText(expression)))||
+       ![0,1,0n,1n].includes(nonUnique as number|bigint)||!catalogueText(kind)||
        (direction!==null&&direction!=='A'&&direction!=='D')||
        (prefix!==null&&prefixLength===null)||(visible!=='YES'&&visible!=='NO'))
       throw fail('PROTOCOL_ERROR','Invalid MySQL index catalogue row');
@@ -270,9 +247,295 @@ export async function listMysqlIndexes(
       type:kind,direction:direction==='A'?'ASC':direction==='D'?'DESC':null,
       prefixLength,visible:visible==='YES'}));
   }
-  const hasMore=components.length>limit;
-  if(hasMore&&offset+limit>1_000_000)
-    throw fail('RESOURCE_LIMIT','MySQL index pagination offset exceeds supported limit');
   return Object.freeze({components:Object.freeze(components.slice(0,limit)),
-    nextOffset:hasMore?offset+limit:null});
+    nextOffset:catalogueNextOffset(components.length,limit,offset)});
+}
+
+async function readMysqlTableCatalogue(
+  session: RelationalSession | PooledRelationalSession,
+  schema: string,
+  table: string,
+  options: MysqlSchemaPageOptions,
+  sql: string
+) {
+  for(const name of [schema,table]){
+    if(typeof name!=='string'||name.length===0||name.length>128||
+       [...name].length>64||name.includes('\0'))
+      throw fail('INVALID_INPUT','Invalid MySQL catalogue object name');
+  }
+  if(!options||typeof options!=='object'||Array.isArray(options))
+    throw fail('INVALID_INPUT','Invalid MySQL table page options');
+  const limit=options.limit===undefined?64:options.limit;
+  const offset=options.offset===undefined?0:options.offset;
+  if(!Number.isSafeInteger(limit)||limit<1||limit>256||
+     !Number.isSafeInteger(offset)||offset<0||offset>1_000_000)
+    throw fail('INVALID_INPUT','MySQL index page bounds exceeded');
+  if(session?.info?.engine!=='mysql')
+    throw fail('UNSUPPORTED_ENGINE','MySQL table discovery requires a MySQL session');
+  const result=await session.query(sql,[schema,table,limit+1,offset],
+    {signal:options.signal,timeoutMs:options.timeoutMs});
+  const rows=result.rowValues;
+  if(!Array.isArray(rows)||rows.length>limit+1)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL table catalogue result');
+  return {rows, limit, offset};
+}
+
+function catalogueNextOffset(count: number, limit: number, offset: number): number | null {
+  if (count <= limit) return null;
+  const nextOffset = offset + limit;
+  if (nextOffset > 1_000_000)
+    throw fail('RESOURCE_LIMIT', 'MySQL catalogue pagination offset exceeds supported limit');
+  return nextOffset;
+}
+
+function catalogueText(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+function positiveCatalogueInteger(value: unknown): number | null {
+  const number = typeof value === 'bigint' ? Number(value) : value;
+  return typeof number === 'number' && Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+/** One component of a server-declared primary or foreign key. */
+export type MysqlKeyComponent = {
+  readonly schema: string;
+  readonly table: string;
+  readonly name: string;
+  readonly position: number;
+  readonly column: string;
+} & ({
+  readonly type: 'PRIMARY KEY';
+  readonly reference: null;
+} | {
+  readonly type: 'FOREIGN KEY';
+  readonly reference: {
+    readonly schema: string;
+    readonly table: string;
+    readonly column: string;
+    /** Position in the referenced key, when reported by the storage engine. */
+    readonly position: number | null;
+  };
+});
+
+export interface MysqlKeyPage {
+  readonly components: readonly MysqlKeyComponent[];
+  readonly nextOffset: number | null;
+}
+
+const KEY_SELECT = [
+  'SELECT TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION, COLUMN_NAME,',
+  'REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME, POSITION_IN_UNIQUE_CONSTRAINT',
+  'FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE',
+].join(' ');
+
+const KEY_SQL = [
+  KEY_SELECT,
+  'WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY)',
+  'AND CAST(TABLE_NAME AS BINARY)=CAST(? AS BINARY)',
+  "AND (CAST(CONSTRAINT_NAME AS BINARY)=CAST('PRIMARY' AS BINARY) OR REFERENCED_TABLE_NAME IS NOT NULL)",
+  'ORDER BY CAST(CONSTRAINT_NAME AS BINARY), REFERENCED_TABLE_NAME IS NOT NULL, ORDINAL_POSITION',
+  'LIMIT ? OFFSET ?'
+].join(' ');
+
+/** Discover visible primary and outbound foreign key components for an exact table. */
+export async function listMysqlKeys(
+  session: RelationalSession | PooledRelationalSession,
+  schema: string,
+  table: string,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlKeyPage> {
+  const {rows, limit, offset} = await readMysqlTableCatalogue(session, schema, table, options, KEY_SQL);
+  const components: MysqlKeyComponent[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const component = parseMysqlKeyComponent(row);
+    if (component.schema !== schema || component.table !== table)
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL key catalogue identity');
+    const identity = JSON.stringify([component.type, component.name, component.position]);
+    if (seen.has(identity)) throw fail('PROTOCOL_ERROR', 'Duplicate MySQL key component');
+    seen.add(identity);
+    components.push(component);
+  }
+  return Object.freeze({
+    components: Object.freeze(components.slice(0, limit)),
+    nextOffset: catalogueNextOffset(components.length, limit, offset)
+  });
+}
+
+function parseMysqlKeyComponent(row: unknown): MysqlKeyComponent {
+  if (!Array.isArray(row) || row.length !== 9)
+    throw fail('PROTOCOL_ERROR', 'Invalid MySQL key catalogue row');
+  const [owner, object, name, ordinal, column, targetSchema, targetTable, targetColumn, targetOrdinal] = row;
+  const position = positiveCatalogueInteger(ordinal);
+  if (!catalogueText(owner) || !catalogueText(object) || !catalogueText(name) || !catalogueText(column) || position === null)
+    throw fail('PROTOCOL_ERROR', 'Invalid MySQL key catalogue row');
+
+  const source = {schema: owner, table: object, name, position, column};
+  let component: MysqlKeyComponent;
+  if (targetSchema === null && targetTable === null && targetColumn === null && targetOrdinal === null && name === 'PRIMARY') {
+    component = {...source, type: 'PRIMARY KEY', reference: null};
+  } else {
+    const targetPosition = positiveCatalogueInteger(targetOrdinal);
+    if (!catalogueText(targetSchema) || !catalogueText(targetTable) || !catalogueText(targetColumn) ||
+        (targetOrdinal !== null && targetPosition === null))
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL foreign key reference');
+    component = {...source, type: 'FOREIGN KEY', reference: Object.freeze({
+      schema: targetSchema, table: targetTable, column: targetColumn, position: targetPosition
+    })};
+  }
+  return Object.freeze(component);
+}
+
+export type MysqlConstraintType = 'PRIMARY KEY' | 'FOREIGN KEY' | 'UNIQUE' | 'CHECK';
+export type MysqlReferentialAction = 'CASCADE' | 'SET NULL' | 'SET DEFAULT' | 'RESTRICT' | 'NO ACTION';
+
+/** Table-level constraint metadata. Use listMysqlKeys for individual key columns. */
+export type MysqlConstraint = {
+  readonly schema: string;
+  readonly table: string;
+  readonly name: string;
+} & ({
+  readonly type: 'PRIMARY KEY' | 'UNIQUE';
+  readonly enforced: true;
+} | {
+  readonly type: 'CHECK';
+  readonly enforced: boolean;
+  /** Server-rendered expression, or null when no detail row is visible. */
+  readonly clause: string | null;
+} | {
+  readonly type: 'FOREIGN KEY';
+  readonly enforced: true;
+  /** Null when no referential detail row is visible. */
+  readonly actions: {
+    readonly update: MysqlReferentialAction;
+    readonly delete: MysqlReferentialAction;
+  } | null;
+});
+
+export interface MysqlConstraintPage {
+  readonly constraints: readonly MysqlConstraint[];
+  readonly nextOffset: number | null;
+}
+
+const CONSTRAINT_SQL = [
+  'SELECT t.TABLE_SCHEMA, t.TABLE_NAME, t.CONSTRAINT_NAME, t.CONSTRAINT_TYPE,',
+  't.ENFORCED, c.CHECK_CLAUSE, r.UPDATE_RULE, r.DELETE_RULE',
+  'FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS t',
+  'LEFT JOIN INFORMATION_SCHEMA.CHECK_CONSTRAINTS c',
+  "ON t.CONSTRAINT_TYPE='CHECK' AND CAST(c.CONSTRAINT_SCHEMA AS BINARY)=CAST(t.CONSTRAINT_SCHEMA AS BINARY)",
+  'AND CAST(c.CONSTRAINT_NAME AS BINARY)=CAST(t.CONSTRAINT_NAME AS BINARY)',
+  'LEFT JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS r',
+  "ON t.CONSTRAINT_TYPE='FOREIGN KEY' AND CAST(r.CONSTRAINT_SCHEMA AS BINARY)=CAST(t.CONSTRAINT_SCHEMA AS BINARY)",
+  'AND CAST(r.CONSTRAINT_NAME AS BINARY)=CAST(t.CONSTRAINT_NAME AS BINARY) AND CAST(r.TABLE_NAME AS BINARY)=CAST(t.TABLE_NAME AS BINARY)',
+  'WHERE CAST(t.TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY)',
+  'AND CAST(t.TABLE_NAME AS BINARY)=CAST(? AS BINARY)',
+  'ORDER BY CAST(t.CONSTRAINT_NAME AS BINARY), CAST(t.CONSTRAINT_TYPE AS BINARY) LIMIT ? OFFSET ?'
+].join(' ');
+
+function isReferentialAction(value: unknown): value is MysqlReferentialAction {
+  return value === 'CASCADE' || value === 'SET NULL' || value === 'SET DEFAULT' ||
+    value === 'RESTRICT' || value === 'NO ACTION';
+}
+
+/** Discover the constraints visible to this session on the exact table. */
+export async function listMysqlConstraints(
+  session: RelationalSession | PooledRelationalSession,
+  schema: string,
+  table: string,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlConstraintPage> {
+  const {rows, limit, offset} = await readMysqlTableCatalogue(session, schema, table, options, CONSTRAINT_SQL);
+  const constraints: MysqlConstraint[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 8)
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL constraint catalogue row');
+    const [owner, object, name, type, enforced, clause, update, remove] = row;
+    if (owner !== schema || object !== table || !catalogueText(name))
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL constraint catalogue identity');
+
+    const source = {schema, table, name};
+    let constraint: MysqlConstraint;
+    if (type === 'CHECK' && (enforced === 'YES' || enforced === 'NO') &&
+        (clause === null || catalogueText(clause)) && update === null && remove === null) {
+      constraint = {...source, type, enforced: enforced === 'YES', clause};
+    } else if (type === 'FOREIGN KEY' && enforced === 'YES' && clause === null) {
+      let actions: Extract<MysqlConstraint, {type: 'FOREIGN KEY'}>['actions'] = null;
+      if (isReferentialAction(update) && isReferentialAction(remove)) {
+        actions = Object.freeze({update, delete: remove});
+      } else if (update !== null || remove !== null) {
+        throw fail('PROTOCOL_ERROR', 'Invalid MySQL referential actions');
+      }
+      constraint = {...source, type, enforced: true, actions};
+    } else if ((type === 'PRIMARY KEY' || type === 'UNIQUE') && enforced === 'YES' &&
+        clause === null && update === null && remove === null) {
+      constraint = {...source, type, enforced: true};
+    } else {
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL constraint catalogue row');
+    }
+    const identity = JSON.stringify([type, name]);
+    if (seen.has(identity)) throw fail('PROTOCOL_ERROR', 'Duplicate MySQL constraint');
+    seen.add(identity);
+    constraints.push(Object.freeze(constraint));
+  }
+  return Object.freeze({
+    constraints: Object.freeze(constraints.slice(0, limit)),
+    nextOffset: catalogueNextOffset(constraints.length, limit, offset)
+  });
+}
+
+export type MysqlDependencyDirection = 'incoming' | 'outgoing';
+export type MysqlDependency = Extract<MysqlKeyComponent, {type: 'FOREIGN KEY'}>;
+
+export interface MysqlDependencyPage {
+  readonly dependencies: readonly MysqlDependency[];
+  readonly nextOffset: number | null;
+}
+
+const DEPENDENCY_SQL: Readonly<Record<MysqlDependencyDirection, string>> = {
+  incoming: [
+    KEY_SELECT,
+    'WHERE CAST(REFERENCED_TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY)',
+    'AND CAST(REFERENCED_TABLE_NAME AS BINARY)=CAST(? AS BINARY)',
+    'ORDER BY CAST(TABLE_SCHEMA AS BINARY), CAST(TABLE_NAME AS BINARY),',
+    'CAST(CONSTRAINT_NAME AS BINARY), ORDINAL_POSITION LIMIT ? OFFSET ?'
+  ].join(' '),
+  outgoing: [
+    KEY_SELECT,
+    'WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY)',
+    'AND CAST(TABLE_NAME AS BINARY)=CAST(? AS BINARY) AND REFERENCED_TABLE_NAME IS NOT NULL',
+    'ORDER BY CAST(CONSTRAINT_NAME AS BINARY), ORDINAL_POSITION LIMIT ? OFFSET ?'
+  ].join(' ')
+};
+
+/** Read direct foreign key edges incident to an exact table, one row per column pair. */
+export async function listMysqlDependencies(
+  session: RelationalSession | PooledRelationalSession,
+  schema: string,
+  table: string,
+  direction: MysqlDependencyDirection,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlDependencyPage> {
+  if (direction !== 'incoming' && direction !== 'outgoing')
+    throw fail('INVALID_INPUT', 'Invalid MySQL dependency direction');
+  const {rows, limit, offset} = await readMysqlTableCatalogue(session, schema, table, options, DEPENDENCY_SQL[direction]);
+  const dependencies: MysqlDependency[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const key = parseMysqlKeyComponent(row);
+    if (key.type !== 'FOREIGN KEY')
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL dependency key type');
+    const endpoint = direction === 'incoming' ? key.reference : key;
+    if (endpoint.schema !== schema || endpoint.table !== table)
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL dependency endpoint');
+    const identity = JSON.stringify([key.schema, key.table, key.name, key.position]);
+    if (seen.has(identity)) throw fail('PROTOCOL_ERROR', 'Duplicate MySQL dependency component');
+    seen.add(identity);
+    dependencies.push(key);
+  }
+  return Object.freeze({
+    dependencies: Object.freeze(dependencies.slice(0, limit)),
+    nextOffset: catalogueNextOffset(dependencies.length, limit, offset)
+  });
 }
