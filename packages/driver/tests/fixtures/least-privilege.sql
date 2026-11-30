@@ -26,3 +26,7 @@ INSERT INTO nbx_catalogue_private.protected_fixture VALUES (1);
 CREATE PROCEDURE nublox_test.nbx_visible_routine(IN input_value INT) SQL SECURITY INVOKER SELECT input_value;
 GRANT EXECUTE ON PROCEDURE nublox_test.nbx_visible_routine TO 'nubloxsql_readonly'@'%';
 CREATE PROCEDURE nbx_catalogue_private.nbx_hidden_routine(IN input_value INT) SQL SECURITY INVOKER SELECT input_value;
+
+-- Keep the event inert so the fixture tests only catalogue visibility.
+CREATE EVENT nublox_test.nbx_restricted_fixture_event
+  ON SCHEDULE AT CURRENT_TIMESTAMP + INTERVAL 1 DAY DISABLE DO SELECT 1;

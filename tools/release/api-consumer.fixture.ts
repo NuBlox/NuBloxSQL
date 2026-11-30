@@ -338,3 +338,22 @@ async function triggerCatalogueUsage(lease:PooledRelationalSession){
  }
 }
 void triggerCatalogueUsage;
+
+import {listMysqlEvents,type MysqlEvent,type MysqlEventPage,type MysqlEventSchedule} from '@nublox/driver';
+async function eventCatalogueUsage(lease:PooledRelationalSession){
+ const page:MysqlEventPage=await listMysqlEvents(lease,'app',{limit:4,...timeout});
+ for(const event of page.events){
+  const declared:MysqlEvent=event;
+  const schedule:MysqlEventSchedule=declared.schedule;
+  if(schedule.kind==='ONE TIME'){
+   const time:string=schedule.executeAt;
+   void time;
+  }else{
+   const interval:string=schedule.intervalValue;
+   void interval;
+  }
+  // @ts-expect-error immutable event metadata
+  event.timeZone='SYSTEM';
+ }
+}
+void eventCatalogueUsage;

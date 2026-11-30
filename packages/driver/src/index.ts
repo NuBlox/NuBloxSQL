@@ -44,3 +44,6 @@ export type {MysqlBatchOptions,MysqlBatchItem,MysqlBatchResult} from './vendors/
 
 export {listMysqlTriggers} from './vendors/mysql/catalogue.js';
 export type {MysqlTrigger,MysqlTriggerPage} from './vendors/mysql/catalogue.js';
+
+export {listMysqlEvents} from './vendors/mysql/catalogue.js';
+export type {MysqlEvent,MysqlEventPage,MysqlEventSchedule} from './vendors/mysql/catalogue.js';

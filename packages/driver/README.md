@@ -786,3 +786,7 @@ for (const parameter of page.parameters) console.log(parameter.mode, parameter.n
 ### Native MySQL trigger discovery
 
 `listMysqlTriggers(session, schema, options?)` lists the visible trigger declarations in an exact schema. Each row includes the trigger name, the triggering table, event, timing and the server-reported activation order for that table, event and timing. The same page bounds and operation options apply as for schema discovery. MySQL applies the caller's `TRIGGER` privileges to visibility. See [MySQL INFORMATION_SCHEMA.TRIGGERS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-triggers-table.html).
+
+### Native MySQL event discovery
+
+`listMysqlEvents(session, schema, options?)` lists the visible scheduled events in an exact schema. Each row carries the event status, completion policy, defining time zone and one-time or recurring schedule. The API preserves schedule timestamps as strings in that time zone and retains MySQL's interval value and unit. The same page bounds and operation options apply as for schema discovery. MySQL applies the caller's `EVENT` privileges to visibility. See [MySQL INFORMATION_SCHEMA.EVENTS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-events-table.html).
