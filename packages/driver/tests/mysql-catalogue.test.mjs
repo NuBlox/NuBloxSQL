@@ -289,3 +289,98 @@ live('native key discovery preserves composite and cross-schema foreign key iden
   finally{await db.close();}
  }
 });
+
+import {listMysqlConstraints} from '../dist/index.js';
+
+test('constraint discovery validates details and keeps same-name constraints of different kinds',async()=>{
+ const check=['app','items','shared','CHECK','NO','(`id` > 0)',null,null];
+ const unique=['app','items','shared','UNIQUE','YES',null,null,null];
+ const fk=['app','items','parent','FOREIGN KEY','YES',null,'CASCADE','SET NULL'];
+ const {session,calls}=fake([fk,check,unique]);
+ const page=await listMysqlConstraints(session,'app','items',{limit:2});
+ assert.deepEqual(calls[0][1],['app','items',3,0]);
+ assert.deepEqual(page,{constraints:[
+  {schema:'app',table:'items',name:'parent',type:'FOREIGN KEY',enforced:true,actions:{update:'CASCADE',delete:'SET NULL'}},
+  {schema:'app',table:'items',name:'shared',type:'CHECK',enforced:false,clause:'(`id` > 0)'}
+ ],nextOffset:2});
+ assert.ok(Object.isFrozen(page.constraints[0].actions));
+ assert.equal((await listMysqlConstraints(session,'app','items')).constraints.length,3);
+ for(const rows of [[unique,unique],[[...fk.slice(0,7),null]],
+   [[...unique.slice(0,4),'NO',null,null,null]]]){
+  await assert.rejects(listMysqlConstraints(fake(rows).session,'app','items'),e=>e.code==='PROTOCOL_ERROR');
+ }
+ const missing=await listMysqlConstraints(fake([['app','items','parent','FOREIGN KEY','YES',null,null,null]]).session,'app','items');
+ assert.equal(missing.constraints[0].actions,null);
+});
+
+live('native constraint discovery preserves checks and referential actions',async()=>{
+ const db=await connectDatabase(target);
+ let created=false;
+ try{
+  await db.queryText('CREATE DATABASE nbx_catalogue_constraints');
+  created=true;
+  await db.queryText('CREATE TABLE nbx_catalogue_constraints.parents (id INT PRIMARY KEY)');
+  await db.queryText('CREATE TABLE nbx_catalogue_constraints.items (id INT PRIMARY KEY, parent_id INT, n INT, UNIQUE KEY num_unique (n), CONSTRAINT check_n CHECK (n > 0) NOT ENFORCED, CONSTRAINT parent_fk FOREIGN KEY (parent_id) REFERENCES nbx_catalogue_constraints.parents (id) ON UPDATE CASCADE ON DELETE SET NULL)');
+  const first=await listMysqlConstraints(db,'nbx_catalogue_constraints','items',{limit:2});
+  const second=await listMysqlConstraints(db,'nbx_catalogue_constraints','items',{limit:2,offset:first.nextOffset});
+  assert.equal(first.nextOffset,2);
+  assert.equal(second.nextOffset,null);
+  const [primary,check,unique,foreign]=[...first.constraints,...second.constraints];
+  assert.equal(primary.type,'PRIMARY KEY');
+  assert.equal(check.type,'CHECK');
+  assert.equal(check.enforced,false);
+  assert.match(check.clause,/`n` > 0/);
+  assert.equal(unique.type,'UNIQUE');
+  assert.equal(foreign.type,'FOREIGN KEY');
+  assert.deepEqual(foreign.actions,{update:'CASCADE',delete:'SET NULL'});
+ }finally{
+  try{if(created)await db.queryText('DROP DATABASE nbx_catalogue_constraints');}
+  finally{await db.close();}
+ }
+});
+
+import {listMysqlDependencies} from '../dist/index.js';
+
+test('dependency mapping binds the requested endpoint and validates full source identity',async()=>{
+ const foreign=(schema,table)=>[schema,table,'parent_fk',1,'parent_id','app','parent','id',1];
+ const first=foreign('app','child');
+ const second=foreign('other','child');
+ const {session,calls}=fake([first,second]);
+ const page=await listMysqlDependencies(session,'app','parent','incoming',{limit:1,offset:6});
+ assert.match(calls[0][0],/WHERE CAST\(REFERENCED_TABLE_SCHEMA AS BINARY\)/);
+ assert.deepEqual(calls[0][1],['app','parent',2,6]);
+ assert.equal(page.nextOffset,7);
+ assert.deepEqual(page.dependencies.map(key=>[key.schema,key.table,key.reference.schema,key.reference.table]),
+  [['app','child','app','parent']]);
+ const outgoing=fake([first]);
+ assert.deepEqual((await listMysqlDependencies(outgoing.session,'app','child','outgoing')).dependencies,page.dependencies);
+ assert.match(outgoing.calls[0][0],/WHERE CAST\(TABLE_SCHEMA AS BINARY\)/);
+ await assert.rejects(listMysqlDependencies(session,'app','parent','invalid'),e=>e.code==='INVALID_INPUT');
+ await assert.rejects(listMysqlDependencies(session,'app','wrong','incoming'),e=>e.code==='PROTOCOL_ERROR');
+ await assert.rejects(listMysqlDependencies(fake([first,first]).session,'app','parent','incoming'),e=>e.code==='PROTOCOL_ERROR');
+});
+
+live('native dependency mapping includes incoming cross-schema and self-referential edges',async()=>{
+ const db=await connectDatabase(target);
+ const created=[];
+ try{
+  for(const schema of ['nbx_dependency_a','nbx_dependency_b']){
+   await db.queryText('CREATE DATABASE '+schema);
+   created.push(schema);
+  }
+  await db.queryText('CREATE TABLE nbx_dependency_a.nodes (id INT PRIMARY KEY, parent_id INT, CONSTRAINT node_parent FOREIGN KEY (parent_id) REFERENCES nbx_dependency_a.nodes (id))');
+  await db.queryText('CREATE TABLE nbx_dependency_b.children (id INT PRIMARY KEY, node_id INT, CONSTRAINT child_parent FOREIGN KEY (node_id) REFERENCES nbx_dependency_a.nodes (id))');
+  const first=await listMysqlDependencies(db,'nbx_dependency_a','nodes','incoming',{limit:1});
+  assert.equal(first.nextOffset,1);
+  const second=await listMysqlDependencies(db,'nbx_dependency_a','nodes','incoming',{limit:1,offset:first.nextOffset});
+  assert.equal(second.nextOffset,null);
+  const [self,cross]=[...first.dependencies,...second.dependencies];
+  assert.deepEqual([self.schema,self.table,self.name],['nbx_dependency_a','nodes','node_parent']);
+  assert.deepEqual([cross.schema,cross.table,cross.name],['nbx_dependency_b','children','child_parent']);
+  assert.deepEqual((await listMysqlDependencies(db,'nbx_dependency_a','nodes','outgoing')).dependencies,[self]);
+  assert.deepEqual((await listMysqlDependencies(db,'nbx_dependency_b','children','outgoing')).dependencies,[cross]);
+ }finally{
+  try{for(const schema of created.reverse())await db.queryText('DROP DATABASE '+schema);}
+  finally{await db.close();}
+ }
+});
