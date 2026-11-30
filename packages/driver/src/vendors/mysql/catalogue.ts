@@ -71,13 +71,15 @@ export interface MysqlTable {
   readonly type:string;
   readonly engine:string|null;
   readonly collation:string|null;
+  readonly rowFormat?:string|null;
 }
 export interface MysqlTablePage {
   readonly tables:readonly MysqlTable[];
   readonly nextOffset:number|null;
 }
-const TABLE_SQL='SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_COLLATION '+
-  'FROM INFORMATION_SCHEMA.TABLES WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
+const TABLE_SQL='SELECT '+['TABLE_SCHEMA','TABLE_NAME','TABLE_TYPE','ENGINE','TABLE_COLLATION','ROW_FORMAT']
+  .map(catalogueUtf8Field).join(', ')+
+  ' FROM INFORMATION_SCHEMA.TABLES WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
   'ORDER BY CAST(TABLE_NAME AS BINARY) LIMIT ? OFFSET ?';
 
 /** Use the exact schema name returned by listMysqlSchemas. No identifier
@@ -109,14 +111,14 @@ export async function listMysqlTables(
   const nonempty=(v:unknown):v is string=>typeof v==='string'&&v.length>0;
   const nullable=(v:unknown):v is string|null=>v===null||nonempty(v);
   for(const row of rows){
-    if(!Array.isArray(row)||row.length!==5)
+    if(!Array.isArray(row)||row.length!==6)
       throw fail('PROTOCOL_ERROR','Invalid MySQL table catalogue row');
-    const [owner,name,type,engine,collation]=row;
-    if(owner!==schema||!nonempty(name)||!nonempty(type)||!nullable(engine)||!nullable(collation))
+    const [owner,name,type,engine,collation,rowFormat]=row.map(decodeCatalogueUtf8);
+    if(owner!==schema||!nonempty(name)||!nonempty(type)||!nullable(engine)||!nullable(collation)||!nullable(rowFormat))
       throw fail('PROTOCOL_ERROR','Invalid MySQL table catalogue row');
     if(names.has(name))throw fail('PROTOCOL_ERROR','Duplicate MySQL table catalogue name');
     names.add(name);
-    tables.push(Object.freeze({schema:owner,name,type,engine,collation}));
+    tables.push(Object.freeze({schema:owner,name,type,engine,collation,rowFormat}));
   }
   const hasMore=tables.length>limit;
   if(hasMore&&offset+limit>1_000_000)
@@ -984,5 +986,54 @@ export async function listMysqlPartitions(
   return Object.freeze({
     partitions: Object.freeze(partitions.slice(0, limit)),
     nextOffset: catalogueNextOffset(partitions.length, limit, offset)
+  });
+}
+
+export interface MysqlStorageEngine {
+  readonly name: string;
+  readonly support: 'DEFAULT' | 'YES' | 'NO' | 'DISABLED';
+  readonly transactions: boolean | null;
+  readonly xa: boolean | null;
+  readonly savepoints: boolean | null;
+}
+
+export interface MysqlStorageEnginePage {
+  readonly engines: readonly MysqlStorageEngine[];
+  readonly nextOffset: number | null;
+}
+
+const ENGINES_SQL = 'SELECT ' +
+  ['ENGINE', 'SUPPORT', 'TRANSACTIONS', 'XA', 'SAVEPOINTS'].map(catalogueUtf8Field).join(', ') +
+  ' FROM INFORMATION_SCHEMA.ENGINES ORDER BY CAST(ENGINE AS BINARY) LIMIT ? OFFSET ?';
+
+function engineCapability(value: string | null): boolean | null {
+  if (value === 'YES') return true;
+  if (value === 'NO') return false;
+  if (value === null) return null;
+  throw fail('PROTOCOL_ERROR','Invalid MySQL storage engine capability');
+}
+
+/** Inventory MySQL storage engines and the capabilities the server advertises. */
+export async function listMysqlStorageEngines(
+  session: RelationalSession | PooledRelationalSession,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlStorageEnginePage> {
+  const {rows, limit, offset} = await readMysqlCatalogue(session, [], options, ENGINES_SQL);
+  const engines: MysqlStorageEngine[] = [];
+  const names = new Set<string>();
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 5)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL storage engine catalogue row');
+    const [name, support, transactions, xa, savepoints] = row.map(decodeCatalogueUtf8);
+    if (!catalogueText(name) || names.has(name) ||
+        (support !== 'DEFAULT' && support !== 'YES' && support !== 'NO' && support !== 'DISABLED'))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL storage engine catalogue row');
+    names.add(name);
+    engines.push(Object.freeze({name, support, transactions: engineCapability(transactions),
+      xa: engineCapability(xa), savepoints: engineCapability(savepoints)}));
+  }
+  return Object.freeze({
+    engines: Object.freeze(engines.slice(0, limit)),
+    nextOffset: catalogueNextOffset(engines.length, limit, offset)
   });
 }

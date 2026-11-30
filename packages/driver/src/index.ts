@@ -53,3 +53,6 @@ export type {MysqlPartition,MysqlPartitionPage} from './vendors/mysql/catalogue.
 
 export {getMysqlObjectDefinition} from './vendors/mysql/definition.js';
 export type {MysqlObjectIdentity,MysqlObjectDefinition} from './vendors/mysql/definition.js';
+
+export {listMysqlStorageEngines} from './vendors/mysql/catalogue.js';
+export type {MysqlStorageEngine,MysqlStorageEnginePage} from './vendors/mysql/catalogue.js';

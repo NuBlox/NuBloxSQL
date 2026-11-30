@@ -386,3 +386,15 @@ async function objectDefinitionUsage(lease:PooledRelationalSession){
  await getMysqlObjectDefinition(lease,{kind:'view',schema:'app'});
 }
 void objectDefinitionUsage;
+
+import {listMysqlStorageEngines,type MysqlStorageEngine,type MysqlStorageEnginePage} from '@nublox/driver';
+async function storageEngineUsage(lease:PooledRelationalSession){
+ const page:MysqlStorageEnginePage=await listMysqlStorageEngines(lease,{limit:4,...timeout});
+ for(const engine of page.engines){
+  const declared:MysqlStorageEngine=engine;
+  void declared.savepoints;
+  // @ts-expect-error immutable storage engine metadata
+  engine.transactions=false;
+ }
+}
+void storageEngineUsage;
