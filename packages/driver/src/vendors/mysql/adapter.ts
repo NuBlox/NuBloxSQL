@@ -1,3 +1,4 @@
+import {mysqlDefinitionRead} from './definition.js';
 import net, {type Socket} from 'node:net';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import tls from 'node:tls';
@@ -696,10 +697,48 @@ export class MysqlSession implements RelationalSession {
     }
   }
 
+  private async executeDefinitionText(sql:string):Promise<QueryResult[]>{
+    const [settings]=await this.executeTextResults(
+      'SELECT CAST(@@session.character_set_client AS BINARY), ' +
+      'CAST(@@session.collation_connection AS BINARY), ' +
+      'CAST(@@session.character_set_results AS BINARY)');
+    const row=settings?.rowValues?.[0];
+    if(settings?.rowValues?.length!==1||row?.length!==3||
+       !Buffer.isBuffer(row[0])||!Buffer.isBuffer(row[1])||
+       (row[2]!==null&&!Buffer.isBuffer(row[2])))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL definition charset settings');
+    const client=row[0].toString('latin1'),collation=row[1].toString('latin1');
+    const results=row[2]===null?null:row[2].toString('latin1');
+    if(!client||!collation||[client,collation,results].some(value=>
+      value!==null&&(value.length===0||value.length>64||/[^a-zA-Z0-9_]/.test(value))))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL definition character set or collation');
+    const unicodeRequest=client==='utf8mb4'&&collation.startsWith('utf8mb4_');
+    if(unicodeRequest&&results==='utf8mb4')return this.executeTextResults(sql);
+
+    const restoreResults='SESSION character_set_results='+(results??'NULL');
+    const restore=unicodeRequest?'SET '+restoreResults:
+      'SET SESSION character_set_client='+client+', SESSION collation_connection='+collation+', '+restoreResults;
+    await this.executeTextResults(unicodeRequest?'SET SESSION character_set_results=utf8mb4':'SET NAMES utf8mb4');
+    try{
+      return await this.executeTextResults(sql);
+    }finally{
+      if(!this.closed){
+        try{
+          await this.executeTextResults(restore);
+        }catch(error){
+          this.destroy(error instanceof DriverError?error:undefined);
+          throw error;
+        }
+      }
+    }
+  }
+
   /** Literal SQL Text Protocol; no interpolated or bound parameters. */
   async queryText(sql:string,options:OperationOptions={}):Promise<QueryResult>{
     this.validateLiteralOptions(options);
-    const sets=await this.serial(()=>this.executeTextResults(sql),options);
+    const definition=(options as {[mysqlDefinitionRead]?:boolean})[mysqlDefinitionRead];
+    const sets=await this.serial(
+      ()=>definition?this.executeDefinitionText(sql):this.executeTextResults(sql),options);
     if(sets.length!==1)
       throw fail('UNSUPPORTED_FEATURE','Text query returned multiple results; use queryTextResults');
     return sets[0];

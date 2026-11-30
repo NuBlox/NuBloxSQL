@@ -50,3 +50,6 @@ export type {MysqlEvent,MysqlEventPage,MysqlEventSchedule} from './vendors/mysql
 
 export {listMysqlPartitions} from './vendors/mysql/catalogue.js';
 export type {MysqlPartition,MysqlPartitionPage} from './vendors/mysql/catalogue.js';
+
+export {getMysqlObjectDefinition} from './vendors/mysql/definition.js';
+export type {MysqlObjectIdentity,MysqlObjectDefinition} from './vendors/mysql/definition.js';

@@ -53,6 +53,12 @@
       "imported": "executeMysqlBatch"
     },
     {
+      "name": "getMysqlObjectDefinition",
+      "kind": "value",
+      "from": "./vendors/mysql/definition.js",
+      "imported": "getMysqlObjectDefinition"
+    },
+    {
       "name": "getMysqlRoutineDefinition",
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
@@ -267,6 +273,18 @@
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "MysqlKeyPage"
+    },
+    {
+      "name": "MysqlObjectDefinition",
+      "kind": "type",
+      "from": "./vendors/mysql/definition.js",
+      "imported": "MysqlObjectDefinition"
+    },
+    {
+      "name": "MysqlObjectIdentity",
+      "kind": "type",
+      "from": "./vendors/mysql/definition.js",
+      "imported": "MysqlObjectIdentity"
     },
     {
       "name": "MysqlPartition",

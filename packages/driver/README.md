@@ -798,3 +798,7 @@ for (const parameter of page.parameters) console.log(parameter.mode, parameter.n
 ### Native MySQL declared column attributes
 
 `listMysqlColumns(session, schema, table, options?)` includes `visible` and `generation` alongside the existing type, collation and ordinal metadata. Invisible columns report `visible: false`. Generated columns report their `VIRTUAL` or `STORED` storage mode and SQL expression. Ordinary columns report `generation: null`. See [MySQL INFORMATION_SCHEMA.COLUMNS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-columns-table.html).
+
+### Native MySQL object definitions
+
+`getMysqlObjectDefinition(session, {kind, schema, name}, options?)` returns the definition text that MySQL produces through `SHOW CREATE`. Supported kinds are `database`, `table`, `view`, `procedure`, `function`, `trigger`, and `event`. For a database, pass only `kind` and `schema`. The caller's privileges determine visibility. A definition withheld by MySQL is returned as null. A missing object or rejected access follows the native error path. The original session character settings are restored before the connection can run another operation. See [MySQL SHOW Statements](https://dev.mysql.com/doc/refman/8.4/en/show.html).

@@ -1,3 +1,4 @@
+import {quoteMysqlIdentifier} from './identifiers.js';
 import type {BindValue, QueryResult} from '../../core/contracts.js';
 import {fail} from '../../core/errors.js';
 import type {PooledRelationalSession} from '../../core/pooling.js';
@@ -11,11 +12,7 @@ export interface MysqlInsertTarget {
 }
 
 function identifier(name: string): string {
-  // MySQL table and column identifiers are limited to 64 BMP characters.
-  if (typeof name !== 'string' || name.length < 1 || name.length > 64 ||
-      /[\u0000\uD800-\uDFFF]/.test(name) || name.endsWith(' '))
-    throw fail('INVALID_INPUT', 'Invalid MySQL bulk insert identifier');
-  return '`' + name.replaceAll('`', '``') + '`';
+  return quoteMysqlIdentifier(name, 'Invalid MySQL bulk insert identifier');
 }
 
 export function insertMysqlRows(
