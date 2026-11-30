@@ -1207,3 +1207,126 @@ export async function listMysqlRoles(
     nextOffset: catalogueNextOffset(roles.length, limit, offset)
   });
 }
+
+export interface MysqlCharacterSet {
+  readonly name: string;
+  readonly defaultCollation: string;
+  readonly maxBytesPerCharacter: number;
+}
+
+export interface MysqlCharacterSetPage {
+  readonly characterSets: readonly MysqlCharacterSet[];
+  readonly nextOffset: number | null;
+}
+
+const CHARACTER_SETS_SQL = 'SELECT ' +
+  ['CHARACTER_SET_NAME','DEFAULT_COLLATE_NAME'].map(catalogueUtf8Field).join(', ') + ', MAXLEN' +
+  ' FROM INFORMATION_SCHEMA.CHARACTER_SETS ORDER BY CAST(CHARACTER_SET_NAME AS BINARY) LIMIT ? OFFSET ?';
+
+export async function listMysqlCharacterSets(
+  session: RelationalSession | PooledRelationalSession, options: MysqlSchemaPageOptions = {}
+): Promise<MysqlCharacterSetPage> {
+  const {rows, limit, offset} = await readMysqlCatalogue(session, [], options, CHARACTER_SETS_SQL);
+  const characterSets: MysqlCharacterSet[] = [];
+  const names = new Set<string>();
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 3)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL character set row');
+    const name = decodeCatalogueUtf8(row[0]);
+    const defaultCollation = decodeCatalogueUtf8(row[1]);
+    const maxBytesPerCharacter = positiveCatalogueInteger(row[2]);
+    if (!catalogueText(name) || names.has(name) || !catalogueText(defaultCollation) || maxBytesPerCharacter === null)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL character set row');
+    names.add(name);
+    characterSets.push(Object.freeze({name, defaultCollation, maxBytesPerCharacter}));
+  }
+  return Object.freeze({characterSets: Object.freeze(characterSets.slice(0, limit)),
+    nextOffset: catalogueNextOffset(characterSets.length, limit, offset)});
+}
+
+export interface MysqlCollation {
+  readonly name: string;
+  readonly characterSet: string;
+  readonly id: number;
+  readonly isDefault: boolean;
+  readonly compiled: boolean;
+  readonly padAttribute: 'PAD SPACE' | 'NO PAD';
+}
+
+export interface MysqlCollationPage {
+  readonly collations: readonly MysqlCollation[];
+  readonly nextOffset: number | null;
+}
+
+export interface MysqlCollationOptions extends MysqlSchemaPageOptions {
+  /** Exact MySQL character set name, when filtering the inventory. */
+  readonly characterSet?: string;
+}
+
+const COLLATIONS_SELECT = 'SELECT ' +
+  ['COLLATION_NAME','CHARACTER_SET_NAME','IS_DEFAULT','IS_COMPILED','PAD_ATTRIBUTE'].map(catalogueUtf8Field).join(', ') +
+  ', ID FROM INFORMATION_SCHEMA.COLLATIONS';
+const COLLATIONS_ORDER = ' ORDER BY CAST(COLLATION_NAME AS BINARY) LIMIT ? OFFSET ?';
+
+function collationFlag(value: string | null): boolean {
+  if (value === 'Yes') return true;
+  if (value === '' || value === 'No') return false;
+  throw fail('PROTOCOL_ERROR','Invalid MySQL collation flag');
+}
+
+export async function listMysqlCollations(
+  session: RelationalSession | PooledRelationalSession, options: MysqlCollationOptions = {}
+): Promise<MysqlCollationPage> {
+  const filter = options?.characterSet;
+  const names = filter === undefined ? [] : [filter];
+  const scope = filter === undefined ? '' : ' WHERE CAST(CHARACTER_SET_NAME AS BINARY)=CAST(? AS BINARY)';
+  const {rows, limit, offset} = await readMysqlCatalogue(session, names, options,
+    COLLATIONS_SELECT + scope + COLLATIONS_ORDER);
+  const collations: MysqlCollation[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 6)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL collation row');
+    const [name, characterSet, defaultFlag, compiledFlag, padAttribute] = row.slice(0, 5).map(decodeCatalogueUtf8);
+    const id = positiveCatalogueInteger(row[5]);
+    if (!catalogueText(name) || seen.has(name) || !catalogueText(characterSet) ||
+        (filter !== undefined && characterSet !== filter) || id === null ||
+        (padAttribute !== 'PAD SPACE' && padAttribute !== 'NO PAD'))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL collation row');
+    seen.add(name);
+    collations.push(Object.freeze({name, characterSet, id, padAttribute,
+      isDefault: collationFlag(defaultFlag), compiled: collationFlag(compiledFlag)}));
+  }
+  return Object.freeze({collations: Object.freeze(collations.slice(0, limit)),
+    nextOffset: catalogueNextOffset(collations.length, limit, offset)});
+}
+
+export interface MysqlCharacterDefaults {
+  readonly schema: string | null;
+  readonly serverCharacterSet: string;
+  readonly serverCollation: string;
+  readonly databaseCharacterSet: string;
+  readonly databaseCollation: string;
+}
+
+const CHARACTER_DEFAULTS_SQL = 'SELECT ' + [
+  'DATABASE()', '@@global.character_set_server', '@@global.collation_server',
+  '@@session.character_set_database', '@@session.collation_database'
+].map(catalogueUtf8Field).join(', ');
+
+export async function readMysqlCharacterDefaults(
+  session: RelationalSession | PooledRelationalSession, options: OperationOptions = {}
+): Promise<MysqlCharacterDefaults> {
+  if (session?.info?.engine !== 'mysql')
+    throw fail('UNSUPPORTED_ENGINE','Character default discovery requires a MySQL session');
+  const result = await session.query(CHARACTER_DEFAULTS_SQL, [], options);
+  const row = result.rowValues?.[0];
+  if (result.rowValues?.length !== 1 || !Array.isArray(row) || row.length !== 5)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL character defaults result');
+  const [schema, serverCharacterSet, serverCollation, databaseCharacterSet, databaseCollation] =
+    row.map(decodeCatalogueUtf8);
+  if ((schema !== null && !catalogueText(schema)) || !catalogueText(serverCharacterSet) ||
+      !catalogueText(serverCollation) || !catalogueText(databaseCharacterSet) || !catalogueText(databaseCollation))
+    throw fail('PROTOCOL_ERROR','Invalid MySQL character defaults result');
+  return Object.freeze({schema, serverCharacterSet, serverCollation, databaseCharacterSet, databaseCollation});
+}

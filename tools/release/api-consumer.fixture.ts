@@ -432,3 +432,15 @@ async function effectiveGrantsUsage(lease:PooledRelationalSession){
  void grants;
 }
 void effectiveGrantsUsage;
+
+import {listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults,type MysqlCharacterDefaults,type MysqlCharacterSetPage,type MysqlCollationOptions,type MysqlCollationPage} from '@nublox/driver';
+async function characterCatalogueUsage(lease:PooledRelationalSession){
+ const defaults:MysqlCharacterDefaults=await readMysqlCharacterDefaults(lease,timeout);
+ const sets:MysqlCharacterSetPage=await listMysqlCharacterSets(lease,{limit:4,...timeout});
+ const options:MysqlCollationOptions={characterSet:defaults.databaseCharacterSet,limit:8};
+ const collations:MysqlCollationPage=await listMysqlCollations(lease,options);
+ void collations.nextOffset;
+ // @ts-expect-error character set rows are immutable
+ sets.characterSets[0].maxBytesPerCharacter=1;
+}
+void characterCatalogueUsage;

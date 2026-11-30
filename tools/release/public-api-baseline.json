@@ -71,6 +71,18 @@
       "imported": "insertMysqlRows"
     },
     {
+      "name": "listMysqlCharacterSets",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlCharacterSets"
+    },
+    {
+      "name": "listMysqlCollations",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlCollations"
+    },
+    {
       "name": "listMysqlColumns",
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
@@ -189,6 +201,42 @@
       "kind": "type",
       "from": "./vendors/mysql/batch.js",
       "imported": "MysqlBatchResult"
+    },
+    {
+      "name": "MysqlCharacterDefaults",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlCharacterDefaults"
+    },
+    {
+      "name": "MysqlCharacterSet",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlCharacterSet"
+    },
+    {
+      "name": "MysqlCharacterSetPage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlCharacterSetPage"
+    },
+    {
+      "name": "MysqlCollation",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlCollation"
+    },
+    {
+      "name": "MysqlCollationOptions",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlCollationOptions"
+    },
+    {
+      "name": "MysqlCollationPage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlCollationPage"
     },
     {
       "name": "MysqlColumn",
@@ -513,6 +561,12 @@
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "readMysqlAccountIdentity"
+    },
+    {
+      "name": "readMysqlCharacterDefaults",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "readMysqlCharacterDefaults"
     },
     {
       "name": "readMysqlEffectiveGrants",
