@@ -8,11 +8,12 @@ const target={engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT
   database:'nublox_test',security:'isolated-local',timeoutMs:15000};
 
 test('session state validates the prepared snapshot and preserves raw defaults and nullable fields',async()=>{
-  const valid=[null,1n,'REPEATABLE-READ',0,'SYSTEM','','utf8mb4','utf8mb4',null,'utf8mb4_0900_ai_ci'];
+  const valid=[null,1n,'REPEATABLE-READ',0,'SYSTEM','','utf8mb4','utf8mb4',null,'utf8mb4_0900_ai_ci']
+    .map(value=>typeof value==='string'?Buffer.from(value):value);
   const signal=new AbortController().signal;
   const options={signal,timeoutMs:50};
   const session={info:{engine:'mysql'},query:async(sql,parameters,operation)=>{
-    assert.match(sql,/SELECT DATABASE\(\), @@session\.autocommit/);
+    assert.match(sql,/SELECT CAST\(CONVERT\(DATABASE\(\) USING utf8mb4\) AS BINARY\), @@session\.autocommit/);
     assert.deepEqual(parameters,[]);
     assert.equal(operation,options);
     return {rowValues:[valid],status:3};
@@ -43,6 +44,24 @@ live('session state observes direct SQL changes even with trackers disabled',asy
     assert.equal((await readMysqlSessionState(db)).inTransaction,true);
     await db.queryText('ROLLBACK AND NO CHAIN NO RELEASE');
     assert.equal((await readMysqlSessionState(db)).inTransaction,false);
+  }finally{await db.close();}
+});
+
+live('session state retains Unicode schema names under alternate result encodings',async()=>{
+  const db=await connectDatabase(target);
+  try{
+    await db.queryText('CREATE DATABASE `nublox_state_会話`');
+    try{
+      await db.queryText('USE `nublox_state_会話`');
+      for(const encoding of ['binary','latin1']){
+        await db.queryText(`SET SESSION character_set_results='${encoding}'`);
+        const state=await readMysqlSessionState(db);
+        assert.equal(state.schema,'nublox_state_会話');
+        assert.equal(state.characterSetResults,encoding);
+      }
+    }finally{
+      await db.queryText('DROP DATABASE `nublox_state_会話`');
+    }
   }finally{await db.close();}
 });
 

@@ -138,3 +138,5 @@ Pass `isolationLevel` and optionally `accessMode` to `session.transaction(work, 
 ### WP20 MySQL session state observation
 
 `readMysqlSessionState(session, options?)` returns an immutable point-in-time snapshot of the active schema, autocommit, native transaction status, session transaction defaults, time zone, SQL mode, and character-set settings. It runs one prepared read on the direct or leased connection. The transaction defaults can differ from an active transaction's overrides. The snapshot describes the server response to the read. Subsequent operations may change state, and the driver does not cache this result or use it to change decoding. The read works independently of the server's configurable notification trackers. See [MySQL server system variables](https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html) and [server tracking of client session state](https://dev.mysql.com/doc/refman/8.4/en/session-state-tracking.html).
+
+The session snapshot normalizes textual fields inside MySQL before transfer. This preserves Unicode schema names when the caller sets `character_set_results` to binary or a more limited character set.
