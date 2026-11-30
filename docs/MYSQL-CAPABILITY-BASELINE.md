@@ -161,3 +161,17 @@ Baseline commit `053b1cf`. Paired runs used Node 24.22.3 on the same Linux x64 e
 | Isolated live cached mixed rows | 291986, 401455, 244080, 400657, 444264, 425901, 508556, 478058 | 462270, 329550, 546892, 473839, 527057, 579590, 505021, 604906 | 413,678 → 516,039 |
 
 Median client CPU time per live sample was 208 ms baseline and 152 ms candidate. The general isolated live smoke profile passed on both revisions and returned lower throughput in its candidate run. The smoke runs were unpaired. Results describe the measured workloads on this host. The matched competitor, verified-TLS and release hardware programme measurements remain outstanding.
+
+### WP20 / NBX-015 native transaction tracker decoding
+
+Negotiated command OK and replacement EOF packets now decode the eight
+position flags of the transaction state tracker. The transaction
+characteristics tracker preserves the server's length-encoded text, including
+an empty payload. The driver never executes characteristics received from
+the server. Absence of a notification conveys no authoritative state.
+On MySQL 8.4.13, a connection which switched from CHARACTERISTICS to OFF
+still emitted state records for a subsequent explicit transaction in the
+local fixture. This increment treats observed records as per-response
+notifications and leaves transaction ownership with the existing native
+status checks. See the [MySQL C API tracker contract](https://dev.mysql.com/doc/c-api/8.4/en/mysql-session-track-get-first.html)
+and [server tracker configuration](https://dev.mysql.com/doc/refman/8.4/en/session-state-tracking.html).
