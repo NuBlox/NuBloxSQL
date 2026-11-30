@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition} from '../dist/index.js';
+import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlInnoDbTablespaces} from '../dist/index.js';
 
 // This test must never use a production database or privileged account.
 // The dedicated disposable fixture is installed explicitly by CI.
@@ -239,5 +239,14 @@ secured('partition catalogue respects table visibility',async()=>{
    [[1,'HASH',null],[2,'HASH',null]]);
   assert.deepEqual(await listMysqlPartitions(db,'nbx_catalogue_private','nbx_partition_fixture'),
    {partitions:[],nextOffset:null});
+ }finally{await db.close();}
+});
+
+secured('InnoDB tablespace privileges preserve the native permission error',async()=>{
+ const db=await connectDatabase(target());
+ try{
+  await assert.rejects(listMysqlInnoDbTablespaces(db),e=>e.code==='DATABASE_ERROR'&&e.vendorCode===1227);
+  // MySQL can emit this denial after starting a result set.
+  if(!db.closed) await readValue(db);
  }finally{await db.close();}
 });

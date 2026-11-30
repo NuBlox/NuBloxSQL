@@ -398,3 +398,16 @@ async function storageEngineUsage(lease:PooledRelationalSession){
  }
 }
 void storageEngineUsage;
+
+import {listMysqlInnoDbTablespaces,type MysqlInnoDbTablespace,type MysqlInnoDbTablespacePage} from '@nublox/driver';
+async function tablespaceUsage(lease:PooledRelationalSession){
+ const page:MysqlInnoDbTablespacePage=await listMysqlInnoDbTablespaces(lease,{limit:4,...timeout});
+ for(const space of page.tablespaces){
+  const declared:MysqlInnoDbTablespace=space;
+  const bytes:bigint|null=declared.allocatedSizeBytes;
+  void bytes;
+  // @ts-expect-error immutable native tablespace metadata
+  space.pageSizeBytes=1;
+ }
+}
+void tablespaceUsage;

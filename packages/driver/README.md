@@ -806,3 +806,7 @@ for (const parameter of page.parameters) console.log(parameter.mode, parameter.n
 ### Native MySQL storage engines
 
 `listMysqlStorageEngines(session, options?)` pages through the engine names, availability and default status that MySQL advertises. Each row also reports support for transactions, XA and savepoints. Omitted capability values are null. The table inventory separately includes each visible object's `rowFormat`, with null for views and objects without a reported row format. See [MySQL INFORMATION_SCHEMA.ENGINES](https://dev.mysql.com/doc/refman/8.4/en/information-schema-engines-table.html).
+
+### Native MySQL InnoDB tablespaces
+
+`listMysqlInnoDbTablespaces(session, options?)` pages through logical InnoDB tablespaces in ID order. MySQL requires `PROCESS`; callers without it receive the native permission error. Sizes that MySQL reports as unsigned byte counts use `bigint`. Page sizes and compressed page sizes use numbers, with zero indicating no compressed row-format page size. See [MySQL INFORMATION_SCHEMA.INNODB_TABLESPACES](https://dev.mysql.com/doc/refman/8.4/en/information-schema-innodb-tablespaces-table.html).
