@@ -289,11 +289,18 @@ async function bulkInsertUsage(session:RelationalSession,lease:PooledRelationalS
 }
 void bulkInsertUsage;
 
-import {getMysqlRoutineDefinition,listMysqlRoutines,type MysqlRoutineKind,type MysqlRoutinePage} from '@nublox/driver';
+import {getMysqlRoutineDefinition,listMysqlRoutines,listMysqlRoutineParameters,type MysqlRoutineKind,type MysqlRoutinePage,type MysqlRoutineParameter,type MysqlRoutineParameterPage} from '@nublox/driver';
 async function routineCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
   const page:MysqlRoutinePage=await listMysqlRoutines(session,'app',{limit:12,...timeout});
   for(const routine of page.routines){
     const kind:MysqlRoutineKind=routine.kind;
+    const params:MysqlRoutineParameterPage=await listMysqlRoutineParameters(lease,'app',routine.name,kind,{limit:12});
+    for(const parameter of params.parameters){
+      const declared:MysqlRoutineParameter=parameter;
+      void declared;
+      // @ts-expect-error immutable routine parameter metadata
+      parameter.ordinalPosition=4;
+    }
     const definition=await getMysqlRoutineDefinition(lease,'app',routine.name,kind);
     if(definition){
       const body:string|null=definition.body;

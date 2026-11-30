@@ -674,3 +674,86 @@ export async function getMysqlRoutineDefinition(
   const body = decodeRoutineText(rawBody);
   return Object.freeze({...routine, body});
 }
+
+export interface MysqlRoutineParameter {
+  readonly schema: string;
+  readonly routineName: string;
+  readonly kind: MysqlRoutineKind;
+  /** MySQL reports position zero for a function return. */
+  readonly ordinalPosition: number;
+  readonly name: string | null;
+  readonly mode: 'IN' | 'OUT' | 'INOUT' | 'RETURN';
+  readonly dataType: string;
+  readonly parameterType: string;
+  readonly characterSet: string | null;
+  readonly collation: string | null;
+}
+
+export interface MysqlRoutineParameterPage {
+  readonly parameters: readonly MysqlRoutineParameter[];
+  readonly nextOffset: number | null;
+}
+
+const ROUTINE_PARAMETER_FIELDS = [
+  ...['SPECIFIC_SCHEMA', 'SPECIFIC_NAME', 'ROUTINE_TYPE'].map(routineUtf8Field),
+  'ORDINAL_POSITION',
+  ...['PARAMETER_MODE', 'PARAMETER_NAME', 'DATA_TYPE', 'DTD_IDENTIFIER',
+    'CHARACTER_SET_NAME', 'COLLATION_NAME'].map(routineUtf8Field)
+].join(', ');
+const ROUTINE_PARAMETERS_SQL = 'SELECT ' + ROUTINE_PARAMETER_FIELDS +
+  ' FROM INFORMATION_SCHEMA.PARAMETERS WHERE CAST(SPECIFIC_SCHEMA AS BINARY)=CAST(? AS BINARY)' +
+  ' AND CAST(SPECIFIC_NAME AS BINARY)=CAST(? AS BINARY) AND ROUTINE_TYPE=?' +
+  ' ORDER BY ORDINAL_POSITION LIMIT ? OFFSET ?';
+
+/** List visible declared parameters of one exact routine, in ordinal order. */
+export async function listMysqlRoutineParameters(
+  session: RelationalSession | PooledRelationalSession,
+  schema: string,
+  routineName: string,
+  kind: MysqlRoutineKind,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlRoutineParameterPage> {
+  if (kind !== 'PROCEDURE' && kind !== 'FUNCTION')
+    throw fail('INVALID_INPUT','Invalid MySQL stored routine kind');
+
+  const {rows, limit, offset} = await readMysqlCatalogue(
+    session, [schema, routineName, kind], options, ROUTINE_PARAMETERS_SQL
+  );
+  const parameters: MysqlRoutineParameter[] = [];
+  let previousPosition = -1;
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 10)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine parameter row');
+    const [owner, routine, reportedKind] = row.slice(0, 3).map(decodeRoutineText);
+    const [rawMode, name, dataType, parameterType, characterSet, collation] =
+      row.slice(4).map(decodeRoutineText);
+    const position = typeof row[3] === 'bigint' ? Number(row[3]) : row[3];
+
+    if (owner !== schema || routine !== routineName || reportedKind !== kind ||
+        typeof position !== 'number' || !Number.isSafeInteger(position) ||
+        position <= previousPosition || !catalogueText(dataType) || !catalogueText(parameterType) ||
+        (characterSet !== null && !catalogueText(characterSet)) ||
+        (collation !== null && !catalogueText(collation)))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine parameter row');
+
+    let mode: MysqlRoutineParameter['mode'];
+    if (position === 0 && kind === 'FUNCTION' && rawMode === null && name === null) {
+      mode = 'RETURN';
+    } else if (position > 0 && catalogueText(name) &&
+        (rawMode === 'IN' || rawMode === 'OUT' || rawMode === 'INOUT')) {
+      mode = rawMode;
+    } else {
+      throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine parameter mode');
+    }
+
+    previousPosition = position;
+    parameters.push(Object.freeze({
+      schema, routineName, kind, ordinalPosition: position, name, mode,
+      dataType, parameterType, characterSet, collation
+    }));
+  }
+  return Object.freeze({
+    parameters: Object.freeze(parameters.slice(0, limit)),
+    nextOffset: catalogueNextOffset(parameters.length, limit, offset)
+  });
+}

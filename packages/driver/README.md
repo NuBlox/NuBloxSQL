@@ -769,3 +769,16 @@ for (const schema of page.schemas) console.log(schema.name);
 ### Native MySQL table and view discovery
 
 `listMysqlTables(session, schema, {limit:64, offset:0})` returns immutable pages of server-visible persistent tables and views from INFORMATION_SCHEMA.TABLES. Use the exact schema name returned by schema discovery (binary comparison, not a case-insensitive guess). Each object retains schema, name, server-reported type, nullable storage engine and nullable collation. No SQL interpolation or default schema change. The same page bounds and operation options apply as for schema discovery. Empty results do not distinguish a nonexistent schema from one hidden by privileges. Temporary tables, row-count estimates, DDL definitions and consistent multi-page snapshots are outside this contract. Current result-decoding constraints apply.
+
+### Native MySQL routine parameters
+
+`listMysqlRoutineParameters(session, schema, routineName, kind, options?)` lists the declared parameters for one exact stored procedure or function. Pass `'PROCEDURE'` or `'FUNCTION'` to select the object kind. Each immutable row preserves the server's ordinal position, parameter name, mode, SQL type, character set and collation. Function returns appear as position zero with mode `'RETURN'` and a null name.
+
+Use the same page bounds and operation options as schema discovery. The caller's MySQL privileges govern visibility, so an empty page can also mean the routine is missing or inaccessible. See [MySQL INFORMATION_SCHEMA.PARAMETERS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-parameters-table.html).
+
+```ts
+import {listMysqlRoutineParameters} from '@nublox/driver';
+
+const page = await listMysqlRoutineParameters(session, 'app', 'refresh_cache', 'PROCEDURE', {limit: 32});
+for (const parameter of page.parameters) console.log(parameter.mode, parameter.name, parameter.parameterType);
+```

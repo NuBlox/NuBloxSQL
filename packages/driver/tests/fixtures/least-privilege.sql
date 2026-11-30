@@ -20,6 +20,6 @@ INSERT INTO nbx_catalogue_private.protected_fixture VALUES (1);
 
 -- EXECUTE grants visibility to metadata for this read-only invoker routine.
 -- The principal still has no SHOW_ROUTINE privilege or definition access.
-CREATE PROCEDURE nublox_test.nbx_visible_routine() SQL SECURITY INVOKER SELECT 1;
+CREATE PROCEDURE nublox_test.nbx_visible_routine(IN input_value INT) SQL SECURITY INVOKER SELECT input_value;
 GRANT EXECUTE ON PROCEDURE nublox_test.nbx_visible_routine TO 'nubloxsql_readonly'@'%';
-CREATE PROCEDURE nbx_catalogue_private.nbx_hidden_routine() SQL SECURITY INVOKER SELECT 1;
+CREATE PROCEDURE nbx_catalogue_private.nbx_hidden_routine(IN input_value INT) SQL SECURITY INVOKER SELECT input_value;
