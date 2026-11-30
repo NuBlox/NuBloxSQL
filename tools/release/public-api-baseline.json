@@ -95,6 +95,12 @@
       "imported": "listMysqlKeys"
     },
     {
+      "name": "listMysqlRoutineParameters",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlRoutineParameters"
+    },
+    {
       "name": "listMysqlRoutines",
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
@@ -255,6 +261,18 @@
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "MysqlRoutinePage"
+    },
+    {
+      "name": "MysqlRoutineParameter",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlRoutineParameter"
+    },
+    {
+      "name": "MysqlRoutineParameterPage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlRoutineParameterPage"
     },
     {
       "name": "mysqlSavepoint",

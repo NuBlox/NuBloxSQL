@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {connectDatabase,getMysqlRoutineDefinition,listMysqlRoutines} from '../dist/index.js';
+import {connectDatabase,getMysqlRoutineDefinition,listMysqlRoutines,listMysqlRoutineParameters} from '../dist/index.js';
 
 const binary=value=>typeof value==='string'?Buffer.from(value):value;
 const procedure=['app','same','PROCEDURE',null,'DEFINER','NO'].map(binary);
@@ -67,6 +67,58 @@ live('MySQL routine discovery reads procedures, functions and their source under
   }
  }finally{
   try{if(schema)await db.queryText('DROP DATABASE nbx_catalogue_routines');}
+  finally{await db.close();}
+ }
+});
+
+test('routine parameter pages bind the whole identity and validate the server return row',async()=>{
+ const calls=[];
+ let rows=[
+  ['app','same','FUNCTION',0n,null,null,'bigint','bigint',null,null].map(binary),
+  ['app','same','FUNCTION',1n,'IN','value','int','int',null,null].map(binary)
+ ];
+ const session={info:{engine:'mysql'},query:async(...args)=>{
+  calls.push(args);
+  return {rowValues:rows};
+ }};
+ const page=await listMysqlRoutineParameters(session,'app','same','FUNCTION',{limit:1,timeoutMs:400});
+ assert.deepEqual(calls[0][1],['app','same','FUNCTION',2,0]);
+ assert.equal(calls[0][2].timeoutMs,400);
+ assert.deepEqual(page,{parameters:[{
+  schema:'app',routineName:'same',kind:'FUNCTION',ordinalPosition:0,name:null,mode:'RETURN',
+  dataType:'bigint',parameterType:'bigint',characterSet:null,collation:null
+ }],nextOffset:1});
+ assert.ok(Object.isFrozen(page.parameters[0]));
+ rows=[rows[0].map((value,index)=>index===4?Buffer.from('IN'):value)];
+ await assert.rejects(listMysqlRoutineParameters(session,'app','same','FUNCTION'),e=>e.code==='PROTOCOL_ERROR');
+ await assert.rejects(listMysqlRoutineParameters(session,'app','same','VIEW'),e=>e.code==='INVALID_INPUT');
+});
+
+live('MySQL routine parameters retain modes, return type, collation and exact identity',async()=>{
+ const db=await connectDatabase(target);
+ let created=false;
+ const schema='nbx_catalogue_parameters';
+ try{
+  await db.queryText('CREATE DATABASE nbx_catalogue_parameters');
+  created=true;
+  await db.queryText("CREATE PROCEDURE nbx_catalogue_parameters.lookup(IN p DECIMAL(30,3), OUT q VARCHAR(16) CHARACTER SET utf8mb4, INOUT r BIGINT) SET q='fixture',r=1");
+  await db.queryText('CREATE FUNCTION nbx_catalogue_parameters.lookup(p INT) RETURNS BIGINT DETERMINISTIC NO SQL RETURN p');
+  const first=await listMysqlRoutineParameters(db,schema,'lookup','PROCEDURE',{limit:2});
+  assert.deepEqual(first.parameters.map(p=>[p.ordinalPosition,p.mode,p.name,p.parameterType]),
+   [[1,'IN','p','decimal(30,3)'],[2,'OUT','q','varchar(16)']]);
+  assert.equal(first.parameters[1].characterSet,'utf8mb4');
+  assert.match(first.parameters[1].collation,/^utf8mb4_/);
+  const next=await listMysqlRoutineParameters(db,schema,'lookup','PROCEDURE',{offset:first.nextOffset});
+  assert.deepEqual(next.parameters.map(p=>[p.ordinalPosition,p.mode,p.name]),[[3,'INOUT','r']]);
+  assert.equal(next.nextOffset,null);
+
+  await db.queryText("SET SESSION character_set_results='binary'");
+  const fn=await listMysqlRoutineParameters(db,schema,'lookup','FUNCTION');
+  assert.deepEqual(fn.parameters.map(p=>[p.ordinalPosition,p.mode,p.name,p.dataType]),
+   [[0,'RETURN',null,'bigint'],[1,'IN','p','int']]);
+  assert.deepEqual(await listMysqlRoutineParameters(db,schema,'Lookup','FUNCTION'),{parameters:[],nextOffset:null});
+ }finally{
+  try{if(created)await db.queryText('DROP DATABASE nbx_catalogue_parameters');}
   finally{await db.close();}
  }
 });
