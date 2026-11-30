@@ -243,11 +243,15 @@ jobs:
           if [[ "${{ github.event_name }}" == schedule ||
                 "${{ github.event_name }}" == workflow_dispatch ]]; then
             duration_ms=600000
+            # At approximately 4,581 operations/s, the previous one-million
+            # ceiling ended a ten-minute run during its second phase.
+            max_operations=5000000
           else
             duration_ms=8000
+            max_operations=1000000
           fi
           node tools/qualification/run-mixed.mjs --durationMs="$duration_ms" \
-            --maxOperations=1000000 --concurrency=4
+            --maxOperations="$max_operations" --concurrency=4
       - name: Retain mixed-workload and memory-phase evidence
         if: always()
         uses: actions/upload-artifact@v4

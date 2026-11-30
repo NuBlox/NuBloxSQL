@@ -8,7 +8,7 @@ import {assertSupportedAuthPlugin,token} from './auth/plugins.js';
 import {execute,fetchRows,validateExecuteParameters} from './protocol/commands.js';
 import {MysqlCursor} from './cursor.js';
 import {cursorRowStream} from '../../core/row-stream.js';
-import {MysqlMaterializationBudget} from './materialization.js';
+import {MysqlMaterializationBudget,getMysqlBatchBudget} from './materialization.js';
 import {MysqlPreparedStatement} from './prepared.js';
 import {MysqlStatementCache,cacheableMysqlSql,type CachedMysqlStatement} from './statement-cache.js';
 import {ok,parseTrackedOk,prepareOk,eofStatus,assertSingleResult,binaryResultColumnCount,isReplacementEof,parseReplacementEof} from './protocol/results.js';
@@ -19,9 +19,9 @@ import {validate} from './configuration.js';
 import {negotiatedMysqlCapabilities} from './capabilities.js';
 import {readMetadata,readMetadataWithStatus,readColumnDefinitions,readReplacementCursorMetadata} from './metadata.js';
 import {DriverError,fail} from '../../core/errors.js';
-import {MAX_RESULT_ROWS,MAX_RESULT_CELLS,MAX_RESULT_SETS,MAX_PARAMETERS,MAX_COLUMNS,MAX_PREPARED_STATEMENTS,operationOptions,OperationGuard,type OperationOptions} from '../../core/resources.js';
+import {MAX_RESULT_ROWS,MAX_RESULT_CELLS,MAX_RESULT_SETS,MAX_PARAMETERS,MAX_COLUMNS,MAX_PREPARED_STATEMENTS,operationOptions,OperationGuard,OperationQueueTimeoutError,type OperationOptions} from '../../core/resources.js';
 import type {BindValue,MysqlTarget,QueryResult,SessionInfo} from '../../core/contracts.js';
-import type {RelationalSession,RelationalTransaction,RelationalCursorRow,CursorOptions,RelationalRowStream,RowStreamOptions} from '../../models/relational.js';
+import type {RelationalSession,RelationalTransaction,RelationalCursorRow,CursorOptions,RelationalRowStream,RowStreamOptions,TransactionIsolationLevel,TransactionOptions} from '../../models/relational.js';
 
 type ValidMysqlTarget=MysqlTarget&{timeoutMs:number};
 type TransactionOutcome<T>={success:true;value:T}|{success:false;error:unknown};
@@ -29,6 +29,13 @@ type QueuedJob={start:()=>void;reject:(error:DriverError)=>void};
 const MAX_PENDING_COMMANDS=1024;
 /** MySQL Classic SERVER_STATUS_IN_TRANS, set while the server owns a transaction. */
 const SERVER_STATUS_IN_TRANS=0x0001;
+
+const TRANSACTION_ISOLATION: ReadonlyMap<TransactionIsolationLevel, string> = new Map([
+  ['read-uncommitted', 'READ UNCOMMITTED'],
+  ['read-committed', 'READ COMMITTED'],
+  ['repeatable-read', 'REPEATABLE READ'],
+  ['serializable', 'SERIALIZABLE']
+]);
 
 export class MysqlSession implements RelationalSession {
   readonly info:Readonly<SessionInfo>;
@@ -44,6 +51,8 @@ export class MysqlSession implements RelationalSession {
   /** The active server cursor is revoked on any fatal transport loss. */
   private readonly cursors=new Set<MysqlCursor>();
   private preparing=0;
+  /** undefined until the first checkout probe, null when no schema is selected. */
+  private poolSchema:Buffer|null|undefined;
   /** These commands may have taken effect before their acknowledgement was lost. */
   private commitAwaitingAck=false;
   private rollbackAwaitingAck=false;
@@ -56,7 +65,8 @@ export class MysqlSession implements RelationalSession {
     private readonly socket:Socket,
     private readonly target:ValidMysqlTarget,
     hello:MysqlGreeting,
-    private readonly negotiatedFlags=0
+    private readonly negotiatedFlags=0,
+    private readonly verifyPoolSchema=false
   ){
     this.statementCache=new MysqlStatementCache(target.statementCacheSize??0);
     this.info=Object.freeze({
@@ -130,25 +140,37 @@ export class MysqlSession implements RelationalSession {
       return Promise.reject(fail('RESOURCE_LIMIT','Too many pending MySQL commands'));
     return new Promise<T>((resolve,reject)=>{
       let state:'queued'|'active'|'done'='queued';
-      const cancelQueued=():void=>{
+      let queueTimer:NodeJS.Timeout|undefined;
+      let queueDeadline:number|undefined;
+      const stopWaiting=():void=>{
+        clearTimeout(queueTimer);
+        signal?.removeEventListener('abort',cancelQueued);
+      };
+      const removeQueued=(error:DriverError):void=>{
         if(state!=='queued')return;
         const i=this.queue.indexOf(job);
         if(i>=0)this.queue.splice(i,1);
-        state='done';
-        signal?.removeEventListener('abort',cancelQueued);
-        reject(fail('CANCELLED','Queued database operation cancelled'));
+        job.reject(error);
       };
+      const cancelQueued=():void=>
+        removeQueued(fail('CANCELLED','Queued database operation cancelled'));
       const job:QueuedJob={
         reject:(error)=>{
           if(state!=='queued')return;
           state='done';
-          signal?.removeEventListener('abort',cancelQueued);
+          stopWaiting();
           reject(error);
         },
         start:()=>{
-          signal?.removeEventListener('abort',cancelQueued);
           if(this.closed){job.reject(fail('CONNECTION_CLOSED','Session is closed'));return;}
           if(signal?.aborted){job.reject(fail('CANCELLED','Queued database operation cancelled'));this.drain();return;}
+          // Promise continuations can drain the queue before a due timer runs.
+          if(queueDeadline!==undefined&&performance.now()>=queueDeadline){
+            job.reject(new OperationQueueTimeoutError());
+            this.drain();
+            return;
+          }
+          stopWaiting();
           state='active';
           this.busy=true;
           const guard=new OperationGuard(timeoutMs,signal,()=>this.destroy());
@@ -195,7 +217,14 @@ export class MysqlSession implements RelationalSession {
       // of allocating an array slot and immediately shifting it away.
       // Contending callers still use the same bounded FIFO queue.
       const uncontended=!this.busy&&this.queue.length===0;
-      if(!uncontended)this.queue.push(job);
+      if(!uncontended){
+        this.queue.push(job);
+        const timeout=this.target.queueTimeoutMs;
+        if(timeout!==undefined){
+          queueDeadline=performance.now()+timeout;
+          queueTimer=setTimeout(()=>removeQueued(new OperationQueueTimeoutError()),timeout);
+        }
+      }
       signal?.addEventListener('abort',cancelQueued,{once:true});
       // Recheck after subscription: a signal can abort during registration.
       if(signal?.aborted)cancelQueued();
@@ -287,7 +316,7 @@ export class MysqlSession implements RelationalSession {
   /** One COM_STMT_EXECUTE can return multiple binary result sets and a final
    * stored-procedure OK. Always drain each result to preserve packet framing. */
   private async executeNativeResults(
-    id:number,expected:number,params:readonly BindValue[]
+    id:number,expected:number,params:readonly BindValue[],budget?:MysqlMaterializationBudget
   ):Promise<QueryResult[]>{
     this.assertOpen();
     if(!Array.isArray(params)||params.length!==expected)
@@ -302,7 +331,7 @@ export class MysqlSession implements RelationalSession {
     this.stream.reset();
     await this.send(command);
     const results:QueryResult[]=[];
-    const materialization=new MysqlMaterializationBudget();
+    const materialization=budget??new MysqlMaterializationBudget();
     let totalRows=0,totalCells=0,responseBytes=0;
     let responseStarted=false;
     // An ERR as the *first* response is a normal recoverable SQL failure.
@@ -431,7 +460,7 @@ export class MysqlSession implements RelationalSession {
   }
 
   private async executeCachedResults(
-    sql:string,params:readonly BindValue[],cached?:CachedMysqlStatement
+    sql:string,params:readonly BindValue[],cached?:CachedMysqlStatement,budget?:MysqlMaterializationBudget
   ):Promise<QueryResult[]>{
     let prepared=cached;
     if(!prepared){
@@ -449,7 +478,7 @@ export class MysqlSession implements RelationalSession {
     let executionFailed=false,executionError:unknown,successful=false;
     try{
       const result=await this.executeNativeResults(
-        prepared.id,prepared.parameterCount,params);
+        prepared.id,prepared.parameterCount,params,budget);
       successful=true;
       return result;
     }catch(error){
@@ -502,7 +531,7 @@ export class MysqlSession implements RelationalSession {
   }
 
   private async executeResults(
-    sql:string,params:readonly BindValue[]
+    sql:string,params:readonly BindValue[],budget?:MysqlMaterializationBudget
   ):Promise<QueryResult[]>{
     if(this.statementCache.capacity>0){
       // Exact cache hits were already validated and sized on admission.
@@ -510,13 +539,13 @@ export class MysqlSession implements RelationalSession {
       // hits unpromoted until executeCachedResults confirms success.
       const cached=this.statementCache.get(sql);
       if(cached||cacheableMysqlSql(sql))
-        return this.executeCachedResults(sql,params,cached);
+        return this.executeCachedResults(sql,params,cached,budget);
     }
     const prepared=await this.prepareNative(sql);
     let executionFailed=false;
     let executionError:unknown;
     try{
-      return await this.executeNativeResults(prepared.id,prepared.parameterCount,params);
+      return await this.executeNativeResults(prepared.id,prepared.parameterCount,params,budget);
     }catch(error){
       executionFailed=true;
       executionError=error;
@@ -997,16 +1026,19 @@ export class MysqlSession implements RelationalSession {
                  error.code==='CONNECTION_CLOSED')released=true;
               else throw error;
             }finally{
-              // A RESOURCE_LIMIT before enqueue did not transmit the close.
+              // Queue saturation or expiry did not transmit the close.
               // Keep the native ID counted until a later close can succeed.
               if(released||this.closed)this.statements.delete(statement);
             }
           },
           ()=>this.assertNotInsideExclusiveCallback(),
-          (params,opts)=>this.serial(()=>{
-            statement.assertSessionOwned();
-            return this.executeNativeResults(id,parameterCount,params);
-          },opts)
+          (params,opts)=>{
+            const budget=getMysqlBatchBudget(opts);
+            return this.serial(()=>{
+              statement.assertSessionOwned();
+              return this.executeNativeResults(id,parameterCount,params,budget);
+            },opts);
+          }
         );
         this.statements.add(statement);
         return statement;
@@ -1014,7 +1046,7 @@ export class MysqlSession implements RelationalSession {
     }finally{this.preparing--;}
   }
 
-  private async control(command:'START TRANSACTION'|'COMMIT'|'ROLLBACK'):Promise<QueryResult>{
+  private async control(command:'START TRANSACTION'|'COMMIT'|'ROLLBACK',accessModeSql=''):Promise<QueryResult>{
     this.assertOpen();
     this.stream.reset();
     if(command==='COMMIT')this.commitAwaitingAck=true;
@@ -1024,7 +1056,7 @@ export class MysqlSession implements RelationalSession {
     // Explicit clauses override that ambient session setting, preserving
     // the driver's ownership of the transaction and physical connection.
     const sql=command==='START TRANSACTION'
-      ?command
+      ?command+accessModeSql
       :command+' AND NO CHAIN NO RELEASE';
     await this.send(Buffer.concat([Buffer.from([3]),Buffer.from(sql,'ascii')]));
     // Only a complete Protocol 4.1 OK with the expected server-side
@@ -1046,10 +1078,37 @@ export class MysqlSession implements RelationalSession {
     return result;
   }
 
-  async transaction<T>(work:(transaction:RelationalTransaction)=>Promise<T>,options:OperationOptions={}):Promise<T>{
+  async transaction<T>(work:(transaction:RelationalTransaction)=>Promise<T>,options:TransactionOptions={}):Promise<T>{
     if(typeof work!=='function')throw fail('INVALID_INPUT','Transaction callback is required');
+    if(!options||typeof options!=='object'||Array.isArray(options))
+      throw fail('INVALID_INPUT','Invalid MySQL transaction options');
+    const {isolationLevel,accessMode}=options;
+    const batchBudget=getMysqlBatchBudget(options);
+    const isolationSql=isolationLevel===undefined?undefined:TRANSACTION_ISOLATION.get(isolationLevel);
+    if(isolationLevel!==undefined&&isolationSql===undefined)
+      throw fail('INVALID_INPUT','Invalid MySQL transaction isolation level');
+    if(accessMode!==undefined&&accessMode!=='read-only'&&accessMode!=='read-write')
+      throw fail('INVALID_INPUT','Invalid MySQL transaction access mode');
+    const accessModeSql=accessMode==='read-only'?' READ ONLY':accessMode==='read-write'?' READ WRITE':'';
     const outcome=await this.serial(async():Promise<TransactionOutcome<T>>=>{
-      await this.control('START TRANSACTION');
+      if(isolationSql!==undefined){
+        // An explicit server ERR means SET did not change session state.
+        // Preserve the connection and any transaction owned by the caller.
+        this.stream.reset();
+        await this.send(Buffer.from('\x03SET TRANSACTION ISOLATION LEVEL '+isolationSql,'ascii'));
+        const result=this.commandOk(await this.get());
+        if(((result.status??0)&SERVER_STATUS_IN_TRANS)!==0)
+          throw fail('PROTOCOL_ERROR','MySQL reported an active transaction after setting next-transaction isolation');
+        try{
+          await this.control('START TRANSACTION',accessModeSql);
+        }catch(error){
+          // A failed start may leave a next-transaction override on this socket.
+          this.destroy(error instanceof DriverError?error:undefined);
+          throw error;
+        }
+      }else{
+        await this.control('START TRANSACTION',accessModeSql);
+      }
       let finished=false;
       try {
         let transactionActive=true;
@@ -1119,7 +1178,7 @@ export class MysqlSession implements RelationalSession {
           try{
             results=textProtocol
               ?await this.executeTextResults(sql)
-              :await this.executeResults(sql,values);
+              :await this.executeResults(sql,values,batchBudget);
           }catch(error){
             if(!(error instanceof DriverError&&error.code==='DATABASE_ERROR')||this.closed)
               throw error;
@@ -1224,7 +1283,7 @@ export class MysqlSession implements RelationalSession {
   /** A valid OK response does not make a pooled socket safe if the server
    * still reports an active transaction. Never hand it to another borrower. */
   private confirmPoolTransactionClosed(
-    result:QueryResult,operation:'health check'|'reset'
+    result:QueryResult,operation:'health check'|'reset'|'schema probe'
   ):void{
     if(typeof result.status!=='number'||(result.status&SERVER_STATUS_IN_TRANS)!==0){
       const error=fail('PROTOCOL_ERROR',
@@ -1234,6 +1293,19 @@ export class MysqlSession implements RelationalSession {
     }
   }
 
+  private async readPoolSchema():Promise<Buffer|null>{
+    const results=await this.executeTextResults('SELECT CAST(DATABASE() AS BINARY)');
+    const result=results[0];
+    const row=result?.rowValues?.[0];
+    const schema=row?.[0];
+    if(results.length!==1||result.rowValues?.length!==1||row?.length!==1||
+      (schema!==null&&(!Buffer.isBuffer(schema)||schema.length===0||schema.length>192)))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL pool schema probe result');
+    this.confirmPoolTransactionClosed(result,'schema probe');
+    // Retain only the identifier, not the original packet backing memory.
+    return schema===null?null:Buffer.from(schema);
+  }
+
   /** Native COM_PING checks protocol synchronization on the exact borrowed socket.
    * No application statement is replayed if the probe fails. */
   async healthCheckForPool(timeoutMs:number):Promise<void>{
@@ -1241,13 +1313,15 @@ export class MysqlSession implements RelationalSession {
       this.stream.reset();
       await this.send(Buffer.from([0x0e])); // COM_PING
       this.confirmPoolTransactionClosed(this.commandOk(await this.get()),'health check');
+      if(this.verifyPoolSchema&&this.poolSchema===undefined)
+        this.poolSchema=await this.readPoolSchema();
     },{timeoutMs});
   }
 
   /** Native MySQL COM_RESET_CONNECTION: discard transaction, variables and
    * server-side statements before an exclusive lease returns to the pool. */
   async resetForPool():Promise<void>{
-    return this.serial(async()=>{
+    const reusable=await this.serial(async()=>{
       this.stream.reset();
       await this.send(Buffer.from([0x1f])); // COM_RESET_CONNECTION
       this.confirmPoolTransactionClosed(this.commandOk(await this.get()),'reset');
@@ -1256,7 +1330,18 @@ export class MysqlSession implements RelationalSession {
       // COM_RESET_CONNECTION revoked every session-owned server statement
       // ID, including implicit cache entries. Never reuse them across leases.
       this.statementCache.clear();
+      if(!this.verifyPoolSchema)return true;
+      if(this.poolSchema===undefined)
+        throw fail('PROTOCOL_ERROR','MySQL pool did not establish a baseline schema');
+      const schema=await this.readPoolSchema();
+      return this.poolSchema===null
+        ?schema===null
+        :schema!==null&&this.poolSchema.equals(schema);
     });
+    // COM_RESET_CONNECTION retains a changed default schema. Retire the
+    // connection without replaying work or reporting a reset failure for a
+    // completed callback. A fresh login establishes the configured default.
+    if(!reusable)await this.close();
   }
 
   async close():Promise<void>{
@@ -1274,7 +1359,9 @@ export class MysqlSession implements RelationalSession {
 // Prefer replacement EOF when advertised, including the public connection
 // and pool routes. Keep an internal explicit legacy profile for conformance
 // tests; servers without the capability always use legacy EOF.
-export async function connectMysql(input:MysqlTarget,signal?:AbortSignal,replaceEof=true):Promise<MysqlSession>{
+export async function connectMysql(
+  input:MysqlTarget,signal?:AbortSignal,replaceEof=true,verifyPoolSchema=false
+):Promise<MysqlSession>{
   const target=validate(input);
   if(signal?.aborted)throw fail('CANCELLED','MySQL connection attempt cancelled');
   const socket=net.createConnection({host:target.host,port:target.port});
@@ -1377,7 +1464,7 @@ export async function connectMysql(input:MysqlTarget,signal?:AbortSignal,replace
       if(packet[0]===0){
         authenticationOk(packet,!!(selectedFlags&F.SESSION_TRACK));
         if(cancelled)throw fail('CANCELLED','MySQL connection attempt cancelled');
-        return new MysqlSession(stream,active,target,{...hello,plugin},selectedFlags);
+        return new MysqlSession(stream,active,target,{...hello,plugin},selectedFlags,verifyPoolSchema);
       }
       if(packet[0]===254){
         if(switched||authStage!=='challenge')
@@ -1428,4 +1515,9 @@ export async function connectMysql(input:MysqlTarget,signal?:AbortSignal,replace
     clearTimeout(timer);
     signal?.removeEventListener('abort',onAbort);
   }
+}
+
+/** A pooled socket must prove its default schema before reuse. */
+export function connectMysqlForPool(input:MysqlTarget,signal?:AbortSignal):Promise<MysqlSession>{
+  return connectMysql(input,signal,true,true);
 }

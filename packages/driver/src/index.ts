@@ -2,7 +2,7 @@ export {connectDatabase} from './core/connection.js';
 export {DriverError} from './core/errors.js';
 export {MysqlSession} from './vendors/mysql/adapter.js';
 export type {BindValue,MysqlTarget,DatabaseTarget,MysqlColumn,QueryResult,SessionInfo} from './core/contracts.js';
-export type {RelationalSession,RelationalTransaction,RelationalPreparedStatement,RelationalCursor,RelationalCursorRow,CursorOptions,RelationalRowStream,RowStreamOptions} from './models/relational.js';
+export type {RelationalSession,RelationalTransaction,RelationalPreparedStatement,RelationalCursor,RelationalCursorRow,CursorOptions,RelationalRowStream,RowStreamOptions,TransactionIsolationLevel,TransactionOptions} from './models/relational.js';
 
 export type {OperationOptions} from './core/resources.js';
 
@@ -26,6 +26,18 @@ export type {MysqlConstraint,MysqlConstraintType,MysqlConstraintPage,MysqlRefere
 
 export {listMysqlDependencies} from './vendors/mysql/catalogue.js';
 export type {MysqlDependency,MysqlDependencyDirection,MysqlDependencyPage} from './vendors/mysql/catalogue.js';
+
+export {mysqlSavepoint} from './vendors/mysql/transaction.js';
+export type {MysqlSavepointAction} from './vendors/mysql/transaction.js';
+
+export {readMysqlSessionState} from './vendors/mysql/session-state.js';
+export type {MysqlSessionState} from './vendors/mysql/session-state.js';
+export {MysqlDecimal} from './vendors/mysql/decimal.js';
+export {insertMysqlRows} from './vendors/mysql/bulk-insert.js';
+export type {MysqlInsertTarget} from './vendors/mysql/bulk-insert.js';
+
+export {getMysqlRoutineDefinition,listMysqlRoutines} from './vendors/mysql/catalogue.js';
+export type {MysqlRoutine,MysqlRoutineDefinition,MysqlRoutineKind,MysqlRoutinePage} from './vendors/mysql/catalogue.js';
 
 export {executeMysqlBatch,MysqlBatchError} from './vendors/mysql/batch.js';
 export type {MysqlBatchOptions,MysqlBatchItem,MysqlBatchResult} from './vendors/mysql/batch.js';

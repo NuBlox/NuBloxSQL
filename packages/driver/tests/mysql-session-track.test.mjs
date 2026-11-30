@@ -126,3 +126,52 @@ test('generic session tracker has a single flag byte, not a nested string',()=>{
  assert.throws(()=>parseTrackedOk(Buffer.from('00000002400000000402020131','hex')),
   e=>e.code==='PROTOCOL_ERROR');
 });
+
+test('transaction tracker decodes all eight positions and preserves opaque characteristics text',()=>{
+ const packet=tracked(block(5,str('TrRwWsSL')),block(4,str('SET TRANSACTION READ ONLY;')));
+ assert.deepEqual(parseTrackedOk(packet).records,[
+  {kind:'transaction-state',state:{mode:'explicit',readNontransactional:true,readTransactional:true,
+   wroteNontransactional:true,wroteTransactional:true,unsafeStatement:true,sentResultSet:true,lockedTables:true}},
+  {kind:'transaction-characteristics',text:Buffer.from('SET TRANSACTION READ ONLY;')}
+ ]);
+ assert.equal(parseTrackedOk(tracked(block(5,str('I_______')))).records[0].state.mode,'implicit');
+ assert.deepEqual(parseTrackedOk(tracked(block(4,str('')))).records,
+  [{kind:'transaction-characteristics',text:Buffer.alloc(0)}]);
+ for(const invalid of [
+  block(5,str('T______')),block(5,str('T________')),block(5,str('TR______')),
+  block(5,str(Buffer.from([0xd4,95,95,95,95,95,95,95]))),
+  block(5,str('________'),Buffer.from([0])),block(4,Buffer.from([251])),
+  block(4,str(''),str('unexpected'))
+ ])assert.throws(()=>parseTrackedOk(tracked(invalid)),e=>e.code==='PROTOCOL_ERROR');
+});
+
+live('MySQL transaction trackers span one-shot settings, result termination and rollback',async()=>{
+ const {connectDatabase}=await import('../dist/index.js');
+ const {parseReplacementEof}=await import('../dist/vendors/mysql/protocol/results.js');
+ const db=await connectDatabase({
+  engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
+  user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
+  database:'nublox_test',security:'isolated-local'
+ });
+ const seen=[];
+ const read=db.stream.read.bind(db.stream);
+ db.stream.read=async()=>{
+  const packet=await read();
+  if(packet[0]===0&&packet.length>=7&&(packet[4]&0x40))
+   seen.push(...parseTrackedOk(packet,true).records);
+  else if(packet[0]===0xfe&&packet.length>=7&&(packet[4]&0x40))
+   seen.push(...parseReplacementEof(packet,true,true).records);
+  return packet;
+ };
+ try{
+  await db.queryText("SET SESSION session_track_transaction_info='CHARACTERISTICS'");
+  await db.queryText('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+  await db.queryText('START TRANSACTION READ ONLY');
+  await db.queryText('SELECT 1');
+  await db.queryText('ROLLBACK');
+  assert.ok(seen.some(r=>r.kind==='transaction-characteristics'&&r.text.toString().includes('SERIALIZABLE')));
+  assert.ok(seen.some(r=>r.kind==='transaction-state'&&r.state.mode==='explicit'&&r.state.sentResultSet));
+  assert.equal(seen.filter(r=>r.kind==='transaction-state').at(-1).state.mode,'none');
+  assert.equal(seen.filter(r=>r.kind==='transaction-characteristics').at(-1).text.length,0);
+ }finally{await db.close();}
+});

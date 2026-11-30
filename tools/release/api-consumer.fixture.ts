@@ -25,7 +25,7 @@ type _PoolArgument=Assert<Equal<Parameters<typeof createDatabasePool>[0],Databas
 type _PoolOptions=Assert<Equal<Parameters<typeof createDatabasePool>[1],PoolOptions>>;
 type _PoolResult=Assert<Equal<ReturnType<typeof createDatabasePool>,DatabasePool>>;
 type _TargetSecurity=Assert<Equal<MysqlTarget['security'],'verified-tls'|'isolated-local'>>;
-type _Values=Assert<Equal<BindValue,null|boolean|string|number|bigint|Uint8Array>>;
+type _Values=Assert<Equal<BindValue,null|boolean|string|number|bigint|Uint8Array|MysqlDecimal>>;
 type _Rows=Assert<Equal<QueryResult['rowValues'],unknown[][]|undefined>>;
 type _AffectedRows=Assert<Equal<QueryResult['affectedRows'],number|bigint>>;
 type _InsertId=Assert<Equal<QueryResult['insertId'],number|bigint>>;
@@ -41,7 +41,7 @@ type _ErrorSqlState=Assert<Equal<DriverError['sqlState'],string|null>>;
 const target:MysqlTarget={
   engine:'mysql',host:'localhost',port:3306,user:'app',password:'redacted',
   security:'verified-tls',ca:'test-only-cert',serverName:'localhost',
-  timeoutMs:3000,statementCacheSize:8
+  timeoutMs:3000,queueTimeoutMs:500,statementCacheSize:8
 };
 const alsoTarget:DatabaseTarget=target;
 const timeout:OperationOptions={signal:new AbortController().signal,timeoutMs:5000};
@@ -241,6 +241,69 @@ async function dependencyCatalogueUsage(session:RelationalSession,lease:PooledRe
   }
 }
 void dependencyCatalogueUsage;
+
+import {mysqlSavepoint,type MysqlSavepointAction,type TransactionIsolationLevel,type TransactionOptions} from '@nublox/driver';
+async function transactionControlsUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const isolationLevel:TransactionIsolationLevel='read-committed';
+  const options:TransactionOptions={...timeout,isolationLevel,accessMode:'read-only'};
+  const release:MysqlSavepointAction='release';
+  await session.transaction(async tx=>{
+    await mysqlSavepoint(tx,'before_work');
+    await mysqlSavepoint(tx,'before_work',release);
+  },options);
+  await lease.transaction(async tx=>tx.query('SELECT 1'),options);
+  // @ts-expect-error isolation levels are closed
+  await session.transaction(async()=>{}, {isolationLevel:'snapshot'});
+}
+void transactionControlsUsage;
+
+import {readMysqlSessionState,type MysqlSessionState} from '@nublox/driver';
+async function sessionStateUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const snapshot:MysqlSessionState=await readMysqlSessionState(session,timeout);
+  await readMysqlSessionState(lease);
+  // @ts-expect-error immutable session snapshot
+  snapshot.timeZone='SYSTEM';
+}
+void sessionStateUsage;
+
+import {MysqlDecimal} from '@nublox/driver';
+async function decimalBindingUsage(session:RelationalSession){
+  const value:BindValue=new MysqlDecimal('12345678901234567890.001');
+  await session.query('SELECT CAST(? AS DECIMAL(30,3))',[value]);
+  // @ts-expect-error exact decimal input is text
+  new MysqlDecimal(123.001);
+}
+void decimalBindingUsage;
+
+import {insertMysqlRows,type MysqlInsertTarget} from '@nublox/driver';
+async function bulkInsertUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const destination:MysqlInsertTarget={schema:'app',table:'items',columns:['id','label']};
+  const rows:readonly (readonly BindValue[])[]=[[1,'a'],[2,null]];
+  await insertMysqlRows(session,destination,rows,timeout);
+  await insertMysqlRows(lease,destination,rows);
+  await lease.transaction(async tx=>{
+    await insertMysqlRows(tx,destination,rows);
+    // @ts-expect-error transaction operation options belong to the enclosing scope
+    await insertMysqlRows(tx,destination,rows,timeout);
+  });
+}
+void bulkInsertUsage;
+
+import {getMysqlRoutineDefinition,listMysqlRoutines,type MysqlRoutineKind,type MysqlRoutinePage} from '@nublox/driver';
+async function routineCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const page:MysqlRoutinePage=await listMysqlRoutines(session,'app',{limit:12,...timeout});
+  for(const routine of page.routines){
+    const kind:MysqlRoutineKind=routine.kind;
+    const definition=await getMysqlRoutineDefinition(lease,'app',routine.name,kind);
+    if(definition){
+      const body:string|null=definition.body;
+      void body;
+      // @ts-expect-error immutable routine definition
+      definition.body='other';
+    }
+  }
+}
+void routineCatalogueUsage;
 
 import {executeMysqlBatch,MysqlBatchError,type MysqlBatchOptions,type MysqlBatchResult} from '@nublox/driver';
 async function batchUsage(session:RelationalSession){

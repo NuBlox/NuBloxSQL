@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns} from '../dist/index.js';
+import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlRoutines,getMysqlRoutineDefinition} from '../dist/index.js';
 
 // This test must never use a production database or privileged account.
 // The dedicated disposable fixture is installed explicitly by CI.
@@ -192,5 +192,17 @@ secured('column catalogue respects restricted principal visibility',async()=>{
   assert.deepEqual(page.columns.map(c=>c.name),['id','value']);
   assert.deepEqual(await listMysqlColumns(db,'nbx_catalogue_private','protected_fixture'),{columns:[],nextOffset:null});
   await readValue(db);
+ }finally{await db.close();}
+});
+
+secured('routine catalogue preserves withheld bodies and hides inaccessible routines',async()=>{
+ const db=await connectDatabase(target());
+ try{
+  const visible=await listMysqlRoutines(db,'nublox_test');
+  assert.ok(visible.routines.some(r=>r.name==='nbx_visible_routine'&&r.kind==='PROCEDURE'));
+  const granted=await getMysqlRoutineDefinition(db,'nublox_test','nbx_visible_routine','PROCEDURE');
+  assert.equal(granted.body,null);
+  assert.deepEqual((await listMysqlRoutines(db,'nbx_catalogue_private')).routines,[]);
+  assert.equal(await getMysqlRoutineDefinition(db,'nbx_catalogue_private','nbx_hidden_routine','PROCEDURE'),null);
  }finally{await db.close();}
 });

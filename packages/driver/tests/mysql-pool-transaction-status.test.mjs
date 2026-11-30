@@ -16,7 +16,7 @@ class FixtureSocket extends EventEmitter {
   }
 }
 
-function fixture(statuses){
+function fixture(statuses,verifyPoolSchema=false){
   const socket=new FixtureSocket();
   const stream=new PacketStream(socket);
   const session=new MysqlSession(stream,socket,{
@@ -25,7 +25,7 @@ function fixture(statuses){
   },{
     version:'8.4-fixture',plugin:'caching_sha2_password',
     seed:Buffer.alloc(20),id:1,flags:0
-  });
+  },0,verifyPoolSchema);
   const commands=[];
   stream.send=async packet=>{commands.push(Buffer.from(packet));};
   stream.read=async()=>{
@@ -107,4 +107,19 @@ test('reset reporting an active transaction rejects release and forces replaceme
     assert.equal(created.length,2);
     assert.equal(pool.stats.discarded,1);
   }finally{await pool.close();}
+});
+
+test('malformed schema probes reject pool health and close the native session',async()=>{
+  for(const bad of [[],[{rowValues:[['a']],status:2}],[{rowValues:[[Buffer.alloc(193)]],status:2}],
+    [{rowValues:[[null]],status:3}]]){
+    const {session,socket,commands}=fixture([2],true);
+    session.executeTextResults=async sql=>{
+      assert.equal(sql,'SELECT CAST(DATABASE() AS BINARY)');
+      return bad;
+    };
+    await assert.rejects(session.healthCheckForPool(1000),e=>e.code==='PROTOCOL_ERROR');
+    assert.deepEqual(commands,[Buffer.from([0x0e])]);
+    assert.equal(session.closed,true);
+    assert.equal(socket.destroyed,true);
+  }
 });

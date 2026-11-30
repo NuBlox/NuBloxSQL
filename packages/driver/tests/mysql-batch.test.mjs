@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {connectDatabase,DriverError,executeMysqlBatch,MysqlBatchError} from '../dist/index.js';
+import {connectDatabase,createDatabasePool,DriverError,executeMysqlBatch,MysqlBatchError} from '../dist/index.js';
 
 const empty={rows:[],columns:[],rowValues:[],affectedRows:1,insertId:0};
 test('non-atomic batches reuse a handle and preserve acknowledged prefix on interruption',async()=>{
@@ -90,4 +90,35 @@ test('uncertain commit preserves receipt evidence without asserting rollback or 
  await assert.rejects(executeMysqlBatch(session,'INSERT INTO t VALUES (?)',[[1],[2]],{mode:'atomic'}),
   error=>error instanceof MysqlBatchError&&error.cause===uncertain&&error.code==='TRANSACTION_OUTCOME_UNKNOWN'&&
     error.items.length===2&&error.inFlightIndex===null);
+});
+
+
+live('native pooled batches enforce the shared budget before finishing an oversized result',async()=>{
+ const pool=createDatabasePool({
+  engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
+  user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
+  database:'nublox_test',security:'isolated-local'
+ },{maxConnections:1});
+ let originalId;
+ try{
+  await pool.withConnection(async db=>{
+   originalId=(await db.query('SELECT CONNECTION_ID()')).rowValues[0][0];
+   // Each execution fits the single-command limit. The cumulative estimate
+   // overruns the 64 MiB batch budget during the third response.
+   const sql="SELECT REPEAT('x', ?) FROM (SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4) AS sample";
+   const bytes=3*1024*1024;
+   await assert.rejects(executeMysqlBatch(db,sql,[[bytes],[bytes],[bytes],[bytes]],{mode:'non-atomic'}),error=>{
+    assert.ok(error instanceof MysqlBatchError);
+    assert.equal(error.code,'RESOURCE_LIMIT');
+    assert.equal(error.inFlightIndex,2);
+    assert.deepEqual(error.items.map(item=>item.index),[0,1]);
+    assert.deepEqual(error.items.map(item=>item.results[0].rowValues.length),[4,4]);
+    return true;
+   });
+   assert.equal(db.closed,true,'the unread response must retire the leased socket');
+  });
+  await pool.withConnection(async db=>{
+   assert.notEqual((await db.query('SELECT CONNECTION_ID()')).rowValues[0][0],originalId);
+  });
+ }finally{await pool.close();}
 });

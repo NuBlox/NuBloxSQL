@@ -107,10 +107,23 @@ function readOkHeader(c:Cursor,allowMultiple:boolean,marker:0|0xfe=0){
   return {rows:[],columns:[],affectedRows,insertId,status,warnings};
 }
 
+interface TrackedTransactionState {
+  readonly mode: 'none' | 'implicit' | 'explicit';
+  readonly readNontransactional: boolean;
+  readonly readTransactional: boolean;
+  readonly wroteNontransactional: boolean;
+  readonly wroteTransactional: boolean;
+  readonly unsafeStatement: boolean;
+  readonly sentResultSet: boolean;
+  readonly lockedTables: boolean;
+}
+
 export type SessionTrackRecord=
   | {kind:'system-variable';name:Buffer;value:Buffer}
   | {kind:'schema';name:Buffer}
   | {kind:'state-change';changed:boolean}
+  | {kind:'transaction-characteristics';text:Buffer}
+  | {kind:'transaction-state';state:TrackedTransactionState}
   | {kind:'opaque';type:number;data:Buffer};
 const SESSION_STATE_CHANGED=0x4000;
 // Local resource policy, independent of the maximum logical packet size.
@@ -123,10 +136,28 @@ function requiredBytes(c:Cursor):Buffer{
   return bytes;
 }
 
+function transactionState(bytes:Buffer):TrackedTransactionState {
+  // Positions and ASCII markers are fixed by SESSION_TRACK_TRANSACTION_STATE.
+  // Latin-1 decoding preserves high bits so they cannot alias valid markers.
+  const flags=bytes.toString('latin1');
+  if(bytes.length!==8||!/^[TI_][r_][R_][w_][W_][s_][S_][L_]$/.test(flags))
+    throw fail('PROTOCOL_ERROR','Malformed MySQL transaction state tracker');
+  return {
+    mode:flags[0]==='T'?'explicit':flags[0]==='I'?'implicit':'none',
+    readNontransactional:flags[1]==='r',
+    readTransactional:flags[2]==='R',
+    wroteNontransactional:flags[3]==='w',
+    wroteTransactional:flags[4]==='W',
+    unsafeStatement:flags[5]==='s',
+    sentResultSet:flags[6]==='S',
+    lockedTables:flags[7]==='L'
+  };
+}
+
 /** Parse a command OK only when CLIENT_SESSION_TRACK was negotiated.
  * The live handshake selects this layout only on advertised support.
  * Keep names/values as original bytes until session encoding is known.
- * Other tracker kinds remain explicitly opaque, never replayed as SQL.
+ * Unrecognized trackers stay opaque. Characteristics text is never replayed as SQL.
  * EOF-replacement OK (0xfe) is a separate negotiation/lifecycle change.
  */
 interface OkEnvelope{
@@ -171,6 +202,12 @@ function parseTrackedEnvelope(
           if(data.length!==1||(data[0]!==0x30&&data[0]!==0x31))
             throw fail('PROTOCOL_ERROR','Malformed MySQL state-change tracker');
           records.push({kind:'state-change',changed:data[0]===0x31});
+        }else if(type===4||type===5){
+          const text=requiredBytes(item);
+          if(item.remaining())
+            throw fail('PROTOCOL_ERROR','Trailing MySQL transaction tracker bytes');
+          if(type===4)records.push({kind:'transaction-characteristics',text});
+          else records.push({kind:'transaction-state',state:transactionState(text)});
         }else{
           records.push({kind:'opaque',type,data});
         }

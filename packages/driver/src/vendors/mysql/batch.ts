@@ -3,7 +3,7 @@ import {DriverError,fail} from '../../core/errors.js';
 import type {PooledRelationalSession} from '../../core/pooling.js';
 import {operationOptions,type OperationOptions} from '../../core/resources.js';
 import type {RelationalSession} from '../../models/relational.js';
-import {MysqlMaterializationBudget} from './materialization.js';
+import {MysqlMaterializationBudget,mysqlBatchBudget} from './materialization.js';
 import {validateExecuteParameters} from './protocol/commands.js';
 
 const MAX_BATCH_ITEMS=64;
@@ -82,21 +82,26 @@ export async function executeMysqlBatch(
   const deadline=new AbortController();
   const signal=callerSignal?AbortSignal.any([callerSignal,deadline.signal]):deadline.signal;
   const timer=setTimeout(()=>deadline.abort(timeout),timeoutMs);
-  const op={signal,timeoutMs};
-  const items:MysqlBatchItem[]=[];
   const budget=new MysqlMaterializationBudget();
+  const op={signal,timeoutMs,[mysqlBatchBudget]:budget};
+  const items:MysqlBatchItem[]=[];
   let inFlightIndex:number|null=null;
   const executeItems=async(run:(values:readonly BindValue[])=>Promise<QueryResult[]>):Promise<boolean>=>{
     for(let index=0;index<parameters.length;index++){
       if(signal.aborted)throw signal.reason===timeout?timeout:fail('CANCELLED','MySQL batch cancelled');
       inFlightIndex=index;
       try{
+        const previousBytes=budget.estimatedBytes;
         const results=await run(parameters[index]);
-        for(const result of results){
-          budget.columns(result.columns,result.columnKeys??[]);
-          for(const row of result.rowValues??[]){
-            budget.beforeRow(result.columns.length);
-            budget.decoded(row);
+        // Structurally compatible session wrappers may supply their own
+        // result objects. Account for those when native decoding charged none.
+        if(budget.estimatedBytes===previousBytes){
+          for(const result of results){
+            budget.columns(result.columns,result.columnKeys??[]);
+            for(const row of result.rowValues??[]){
+              budget.beforeRow(result.columns.length);
+              budget.decoded(row);
+            }
           }
         }
         items.push(Object.freeze({index,status:'acknowledged',results:Object.freeze(results)}));
