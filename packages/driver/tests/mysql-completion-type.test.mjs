@@ -80,3 +80,16 @@ test('missing transaction-control acknowledgement is never a success',async()=>{
   await session.close();
   assert.equal(socket.destroyed,true);
 });
+
+test('failed start after a next-transaction isolation change revokes the session without callback or replay',async()=>{
+  const {session,socket,commands}=fixture([2,2]);
+  await assert.rejects(session.transaction(async()=>assert.fail('callback entered'),{
+    isolationLevel:'read-committed',accessMode:'read-only'
+  }),error=>error.code==='PROTOCOL_ERROR');
+  assert.deepEqual(commands.map(statement),[
+    'SET TRANSACTION ISOLATION LEVEL READ COMMITTED','START TRANSACTION READ ONLY'
+  ]);
+  assert.ok(commands.every(command=>command[0]===3));
+  assert.equal(session.closed,true);
+  assert.equal(socket.destroyed,true);
+});
