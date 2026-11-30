@@ -33,3 +33,5 @@ export type {MysqlSavepointAction} from './vendors/mysql/transaction.js';
 export {readMysqlSessionState} from './vendors/mysql/session-state.js';
 export type {MysqlSessionState} from './vendors/mysql/session-state.js';
 export {MysqlDecimal} from './vendors/mysql/decimal.js';
+export {insertMysqlRows} from './vendors/mysql/bulk-insert.js';
+export type {MysqlInsertTarget} from './vendors/mysql/bulk-insert.js';

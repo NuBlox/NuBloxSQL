@@ -10,7 +10,7 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 const consumer=`
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,insertMysqlRows} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
@@ -42,6 +42,13 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
       await mysqlSavepoint(tx,'packaged_savepoint');
       await mysqlSavepoint(tx,'packaged_savepoint','release');
     },{isolationLevel:'read-committed',accessMode:'read-only'});
+    await session.queryText('CREATE TEMPORARY TABLE nbx_package_bulk (id INT PRIMARY KEY, amount DECIMAL(30,3))');
+    const exactAmount='12345678901234567890.001';
+    const inserted=await insertMysqlRows(session,{table:'nbx_package_bulk',columns:['id','amount']},
+      [[1,new MysqlDecimal(exactAmount)],[2,null]]);
+    assert.equal(inserted.affectedRows,2);
+    const bulkRows=await session.query('SELECT amount FROM nbx_package_bulk ORDER BY id');
+    assert.deepEqual(bulkRows.rowValues,[[exactAmount],[null]]);
     const result=await session.query('SELECT ? AS consumer_value',[41]);
     assert.equal(result.rows[0].consumer_value,41n);
     const decimal=await session.query('SELECT CAST(? AS DECIMAL(30,3)) AS value',
