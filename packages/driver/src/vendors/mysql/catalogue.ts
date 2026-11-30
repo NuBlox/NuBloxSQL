@@ -1037,3 +1037,75 @@ export async function listMysqlStorageEngines(
     nextOffset: catalogueNextOffset(engines.length, limit, offset)
   });
 }
+
+export interface MysqlInnoDbTablespace {
+  readonly id: number;
+  /** MySQL's logical tablespace name. */
+  readonly name: string;
+  readonly type: string;
+  readonly rowFormat: string | null;
+  readonly pageSizeBytes: number;
+  /** Zero when the tablespace has no compressed row-format page size. */
+  readonly compressedPageSizeBytes: number;
+  readonly fileSizeBytes: bigint | null;
+  readonly allocatedSizeBytes: bigint | null;
+  readonly encrypted: boolean | null;
+  readonly state: string | null;
+}
+
+export interface MysqlInnoDbTablespacePage {
+  readonly tablespaces: readonly MysqlInnoDbTablespace[];
+  readonly nextOffset: number | null;
+}
+
+const INNODB_TABLESPACES_SQL = 'SELECT SPACE, ' +
+  ['NAME','SPACE_TYPE','ROW_FORMAT','ENCRYPTION','STATE'].map(catalogueUtf8Field).join(', ') +
+  ', PAGE_SIZE, ZIP_PAGE_SIZE, FILE_SIZE, ALLOCATED_SIZE' +
+  ' FROM INFORMATION_SCHEMA.INNODB_TABLESPACES ORDER BY SPACE LIMIT ? OFFSET ?';
+
+function tablespaceUnsigned(value: unknown): bigint {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return BigInt(value);
+  if (typeof value === 'bigint' && value >= 0n && value <= 0xffff_ffff_ffff_ffffn) return value;
+  throw fail('PROTOCOL_ERROR','Invalid MySQL tablespace numeric metadata');
+}
+
+function tablespaceUint32(value: unknown): number {
+  const number = tablespaceUnsigned(value);
+  if (number > 0xffff_ffffn) throw fail('PROTOCOL_ERROR','Invalid MySQL tablespace numeric metadata');
+  return Number(number);
+}
+
+/** List native InnoDB tablespace metadata using the caller's PROCESS privilege. */
+export async function listMysqlInnoDbTablespaces(
+  session: RelationalSession | PooledRelationalSession,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlInnoDbTablespacePage> {
+  const {rows, limit, offset} = await readMysqlCatalogue(session, [], options, INNODB_TABLESPACES_SQL);
+  const tablespaces: MysqlInnoDbTablespace[] = [];
+  let previousId = -1;
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 10)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL InnoDB tablespace row');
+
+    const id = tablespaceUint32(row[0]);
+    const [name, type, rowFormat, encryption, state] = row.slice(1, 6).map(decodeCatalogueUtf8);
+    const pageSizeBytes = tablespaceUint32(row[6]);
+    const compressedPageSizeBytes = tablespaceUint32(row[7]);
+    if (id <= previousId || !catalogueText(name) || !catalogueText(type) || pageSizeBytes === 0 ||
+        (rowFormat !== null && !catalogueText(rowFormat)) || (state !== null && !catalogueText(state)) ||
+        (encryption !== null && encryption !== 'Y' && encryption !== 'N'))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL InnoDB tablespace row');
+
+    previousId = id;
+    tablespaces.push(Object.freeze({
+      id, name, type, rowFormat, pageSizeBytes, compressedPageSizeBytes,
+      fileSizeBytes: row[8] === null ? null : tablespaceUnsigned(row[8]),
+      allocatedSizeBytes: row[9] === null ? null : tablespaceUnsigned(row[9]),
+      encrypted: encryption === null ? null : encryption === 'Y', state
+    }));
+  }
+  return Object.freeze({
+    tablespaces: Object.freeze(tablespaces.slice(0, limit)),
+    nextOffset: catalogueNextOffset(tablespaces.length, limit, offset)
+  });
+}

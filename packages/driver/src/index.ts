@@ -56,3 +56,6 @@ export type {MysqlObjectIdentity,MysqlObjectDefinition} from './vendors/mysql/de
 
 export {listMysqlStorageEngines} from './vendors/mysql/catalogue.js';
 export type {MysqlStorageEngine,MysqlStorageEnginePage} from './vendors/mysql/catalogue.js';
+
+export {listMysqlInnoDbTablespaces} from './vendors/mysql/catalogue.js';
+export type {MysqlInnoDbTablespace,MysqlInnoDbTablespacePage} from './vendors/mysql/catalogue.js';
