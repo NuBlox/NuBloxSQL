@@ -10,7 +10,7 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 const consumer=`
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
@@ -31,6 +31,8 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
     assert.equal(catalogue.schemas.length,1);
     assert.ok((await listMysqlTables(session,'nublox_test',{limit:1})).tables.length<=1);
     assert.equal((await readMysqlSessionState(session)).schema,'nublox_test');
+    assert.deepEqual(await listMysqlTriggers(session,'nbx_absent_consumer_trigger_fixture'),
+      {triggers:[],nextOffset:null});
     assert.deepEqual(await listMysqlKeys(session,'nublox_test','nbx_absent_consumer_key_fixture'),
       {components:[],nextOffset:null});
     await session.queryText("SET SESSION session_track_transaction_info='CHARACTERISTICS'");

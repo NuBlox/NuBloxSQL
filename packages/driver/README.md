@@ -782,3 +782,7 @@ import {listMysqlRoutineParameters} from '@nublox/driver';
 const page = await listMysqlRoutineParameters(session, 'app', 'refresh_cache', 'PROCEDURE', {limit: 32});
 for (const parameter of page.parameters) console.log(parameter.mode, parameter.name, parameter.parameterType);
 ```
+
+### Native MySQL trigger discovery
+
+`listMysqlTriggers(session, schema, options?)` lists the visible trigger declarations in an exact schema. Each row includes the trigger name, the triggering table, event, timing and the server-reported activation order for that table, event and timing. The same page bounds and operation options apply as for schema discovery. MySQL applies the caller's `TRIGGER` privileges to visibility. See [MySQL INFORMATION_SCHEMA.TRIGGERS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-triggers-table.html).

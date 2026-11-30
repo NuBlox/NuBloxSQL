@@ -41,3 +41,6 @@ export type {MysqlRoutine,MysqlRoutineDefinition,MysqlRoutineKind,MysqlRoutinePa
 
 export {executeMysqlBatch,MysqlBatchError} from './vendors/mysql/batch.js';
 export type {MysqlBatchOptions,MysqlBatchItem,MysqlBatchResult} from './vendors/mysql/batch.js';
+
+export {listMysqlTriggers} from './vendors/mysql/catalogue.js';
+export type {MysqlTrigger,MysqlTriggerPage} from './vendors/mysql/catalogue.js';

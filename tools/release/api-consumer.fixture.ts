@@ -326,3 +326,15 @@ async function batchUsage(session:RelationalSession){
  await executeMysqlBatch(session,'SELECT ?',[[1]],timeout);
 }
 void batchUsage;
+
+import {listMysqlTriggers,type MysqlTrigger,type MysqlTriggerPage} from '@nublox/driver';
+async function triggerCatalogueUsage(lease:PooledRelationalSession){
+ const page:MysqlTriggerPage=await listMysqlTriggers(lease,'app',{limit:4,...timeout});
+ for(const trigger of page.triggers){
+  const declared:MysqlTrigger=trigger;
+  void declared;
+  // @ts-expect-error immutable trigger metadata
+  trigger.actionOrder=4;
+ }
+}
+void triggerCatalogueUsage;
