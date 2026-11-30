@@ -256,3 +256,12 @@ async function transactionControlsUsage(session:RelationalSession,lease:PooledRe
   await session.transaction(async()=>{}, {isolationLevel:'snapshot'});
 }
 void transactionControlsUsage;
+
+import {readMysqlSessionState,type MysqlSessionState} from '@nublox/driver';
+async function sessionStateUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const snapshot:MysqlSessionState=await readMysqlSessionState(session,timeout);
+  await readMysqlSessionState(lease);
+  // @ts-expect-error immutable session snapshot
+  snapshot.timeZone='SYSTEM';
+}
+void sessionStateUsage;
