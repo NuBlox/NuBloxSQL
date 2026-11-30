@@ -571,8 +571,8 @@ export interface MysqlRoutineDefinition extends MysqlRoutine {
 }
 
 // Normalize MySQL's catalogue text before binary transfer so session result
-// charset conversion cannot alter routine names, types, or source text.
-function routineUtf8Field(expression: string): string {
+// charset conversion cannot alter catalogue names, types, or source text.
+function catalogueUtf8Field(expression: string): string {
   return 'CAST(CONVERT(' + expression + ' USING utf8mb4) AS BINARY)';
 }
 
@@ -580,35 +580,35 @@ const ROUTINE_FIELDS = [
   'ROUTINE_SCHEMA', 'ROUTINE_NAME', 'ROUTINE_TYPE',
   "CASE WHEN ROUTINE_TYPE='FUNCTION' THEN DTD_IDENTIFIER ELSE NULL END",
   'SECURITY_TYPE', 'IS_DETERMINISTIC'
-].map(routineUtf8Field).join(', ');
+].map(catalogueUtf8Field).join(', ');
 const ROUTINE_SCOPE = ' FROM INFORMATION_SCHEMA.ROUTINES WHERE CAST(ROUTINE_SCHEMA AS BINARY)=CAST(? AS BINARY)';
 const ROUTINE_LIST_SQL = 'SELECT ' + ROUTINE_FIELDS + ROUTINE_SCOPE +
   ' ORDER BY CAST(ROUTINE_NAME AS BINARY), CAST(ROUTINE_TYPE AS BINARY) LIMIT ? OFFSET ?';
 
 const MAX_ROUTINE_BODY_BYTES = 1_048_576;
-const ROUTINE_BODY = routineUtf8Field('ROUTINE_DEFINITION');
+const ROUTINE_BODY = catalogueUtf8Field('ROUTINE_DEFINITION');
 const ROUTINE_BODY_LENGTH = 'OCTET_LENGTH(' + ROUTINE_BODY + ')';
 const ROUTINE_BODY_SQL = 'SELECT ' + ROUTINE_FIELDS +
   ', CASE WHEN ' + ROUTINE_BODY_LENGTH + '<=' + MAX_ROUTINE_BODY_BYTES +
   ' THEN ' + ROUTINE_BODY + ' ELSE NULL END, ' + ROUTINE_BODY_LENGTH + ROUTINE_SCOPE +
   ' AND CAST(ROUTINE_NAME AS BINARY)=CAST(? AS BINARY) AND ROUTINE_TYPE=? LIMIT ? OFFSET ?';
 
-const routineUtf8 = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
+const catalogueUtf8 = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 
-function decodeRoutineText(value: unknown): string | null {
+function decodeCatalogueUtf8(value: unknown): string | null {
   if (value === null) return null;
   if (!Buffer.isBuffer(value))
-    throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine text field');
+    throw fail('PROTOCOL_ERROR','Invalid MySQL catalogue text field');
   try {
-    return routineUtf8.decode(value);
+    return catalogueUtf8.decode(value);
   } catch {
-    throw fail('PROTOCOL_ERROR','Invalid UTF-8 in MySQL stored routine field');
+    throw fail('PROTOCOL_ERROR','Invalid UTF-8 in MySQL catalogue text field');
   }
 }
 
 function decodeRoutine(row: readonly unknown[], schema: string): MysqlRoutine {
   const [owner, name, kind, returnType, securityType, deterministic] =
-    row.slice(0, 6).map(decodeRoutineText);
+    row.slice(0, 6).map(decodeCatalogueUtf8);
   if (owner !== schema || !catalogueText(name) || (kind !== 'PROCEDURE' && kind !== 'FUNCTION') ||
       (securityType !== 'DEFINER' && securityType !== 'INVOKER') ||
       (deterministic !== 'YES' && deterministic !== 'NO') ||
@@ -671,7 +671,7 @@ export async function getMysqlRoutineDefinition(
     throw fail('RESOURCE_LIMIT','MySQL stored routine body exceeds the discovery limit');
   if (!Buffer.isBuffer(rawBody) || rawBody.length !== length)
     throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine body');
-  const body = decodeRoutineText(rawBody);
+  const body = decodeCatalogueUtf8(rawBody);
   return Object.freeze({...routine, body});
 }
 
@@ -695,10 +695,10 @@ export interface MysqlRoutineParameterPage {
 }
 
 const ROUTINE_PARAMETER_FIELDS = [
-  ...['SPECIFIC_SCHEMA', 'SPECIFIC_NAME', 'ROUTINE_TYPE'].map(routineUtf8Field),
+  ...['SPECIFIC_SCHEMA', 'SPECIFIC_NAME', 'ROUTINE_TYPE'].map(catalogueUtf8Field),
   'ORDINAL_POSITION',
   ...['PARAMETER_MODE', 'PARAMETER_NAME', 'DATA_TYPE', 'DTD_IDENTIFIER',
-    'CHARACTER_SET_NAME', 'COLLATION_NAME'].map(routineUtf8Field)
+    'CHARACTER_SET_NAME', 'COLLATION_NAME'].map(catalogueUtf8Field)
 ].join(', ');
 const ROUTINE_PARAMETERS_SQL = 'SELECT ' + ROUTINE_PARAMETER_FIELDS +
   ' FROM INFORMATION_SCHEMA.PARAMETERS WHERE CAST(SPECIFIC_SCHEMA AS BINARY)=CAST(? AS BINARY)' +
@@ -724,9 +724,9 @@ export async function listMysqlRoutineParameters(
   for (const row of rows) {
     if (!Array.isArray(row) || row.length !== 10)
       throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine parameter row');
-    const [owner, routine, reportedKind] = row.slice(0, 3).map(decodeRoutineText);
+    const [owner, routine, reportedKind] = row.slice(0, 3).map(decodeCatalogueUtf8);
     const [rawMode, name, dataType, parameterType, characterSet, collation] =
-      row.slice(4).map(decodeRoutineText);
+      row.slice(4).map(decodeCatalogueUtf8);
     const position = typeof row[3] === 'bigint' ? Number(row[3]) : row[3];
 
     if (owner !== schema || routine !== routineName || reportedKind !== kind ||
@@ -755,5 +755,60 @@ export async function listMysqlRoutineParameters(
   return Object.freeze({
     parameters: Object.freeze(parameters.slice(0, limit)),
     nextOffset: catalogueNextOffset(parameters.length, limit, offset)
+  });
+}
+
+/** One trigger and its declared activation order for an event and timing. */
+export interface MysqlTrigger {
+  readonly schema: string;
+  readonly name: string;
+  readonly tableSchema: string;
+  readonly tableName: string;
+  readonly event: 'INSERT' | 'UPDATE' | 'DELETE';
+  readonly timing: 'BEFORE' | 'AFTER';
+  readonly actionOrder: number;
+}
+
+export interface MysqlTriggerPage {
+  readonly triggers: readonly MysqlTrigger[];
+  readonly nextOffset: number | null;
+}
+
+const TRIGGER_FIELDS = [
+  ...['TRIGGER_SCHEMA', 'TRIGGER_NAME', 'EVENT_OBJECT_SCHEMA', 'EVENT_OBJECT_TABLE',
+    'EVENT_MANIPULATION', 'ACTION_TIMING'].map(catalogueUtf8Field),
+  'ACTION_ORDER'
+].join(', ');
+const TRIGGERS_SQL = 'SELECT ' + TRIGGER_FIELDS +
+  ' FROM INFORMATION_SCHEMA.TRIGGERS WHERE CAST(TRIGGER_SCHEMA AS BINARY)=CAST(? AS BINARY)' +
+  ' ORDER BY CAST(TRIGGER_NAME AS BINARY) LIMIT ? OFFSET ?';
+
+/** List visible trigger declarations for the exact schema, in binary name order. */
+export async function listMysqlTriggers(
+  session: RelationalSession | PooledRelationalSession,
+  schema: string,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlTriggerPage> {
+  const {rows, limit, offset} = await readMysqlCatalogue(session, [schema], options, TRIGGERS_SQL);
+  const triggers: MysqlTrigger[] = [];
+  const names = new Set<string>();
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 7)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL trigger catalogue row');
+    const [owner, name, tableSchema, tableName, event, timing] =
+      row.slice(0, 6).map(decodeCatalogueUtf8);
+    const actionOrder = positiveCatalogueInteger(row[6]);
+    if (owner !== schema || !catalogueText(name) || names.has(name) ||
+        !catalogueText(tableSchema) || !catalogueText(tableName) ||
+        (event !== 'INSERT' && event !== 'UPDATE' && event !== 'DELETE') ||
+        (timing !== 'BEFORE' && timing !== 'AFTER') || actionOrder === null)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL trigger catalogue row');
+
+    names.add(name);
+    triggers.push(Object.freeze({schema, name, tableSchema, tableName, event, timing, actionOrder}));
+  }
+  return Object.freeze({
+    triggers: Object.freeze(triggers.slice(0, limit)),
+    nextOffset: catalogueNextOffset(triggers.length, limit, offset)
   });
 }

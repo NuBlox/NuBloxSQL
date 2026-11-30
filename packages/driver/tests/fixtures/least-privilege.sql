@@ -8,6 +8,9 @@ CREATE TABLE IF NOT EXISTS nublox_test.nublox_least_privilege_fixture (
 INSERT INTO nublox_test.nublox_least_privilege_fixture (id, value)
 VALUES (1, 'approved-read-only-test-row')
 ON DUPLICATE KEY UPDATE value=VALUES(value);
+CREATE TRIGGER nublox_test.nbx_restricted_fixture_trigger
+  BEFORE INSERT ON nublox_test.nublox_least_privilege_fixture
+  FOR EACH ROW SET NEW.value=NEW.value;
 CREATE USER 'nubloxsql_readonly'@'%' IDENTIFIED WITH caching_sha2_password
   BY 'nublox-test-readonly-credential';
 GRANT SELECT ON nublox_test.* TO 'nubloxsql_readonly'@'%';

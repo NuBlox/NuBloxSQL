@@ -119,6 +119,12 @@
       "imported": "listMysqlTables"
     },
     {
+      "name": "listMysqlTriggers",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlTriggers"
+    },
+    {
       "name": "MysqlBatchError",
       "kind": "value",
       "from": "./vendors/mysql/batch.js",
@@ -333,6 +339,18 @@
       "kind": "type",
       "from": "./core/contracts.js",
       "imported": "MysqlTarget"
+    },
+    {
+      "name": "MysqlTrigger",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlTrigger"
+    },
+    {
+      "name": "MysqlTriggerPage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlTriggerPage"
     },
     {
       "name": "OperationOptions",
