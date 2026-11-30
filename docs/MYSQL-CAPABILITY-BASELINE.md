@@ -188,3 +188,32 @@ routine body retrieval, with parameter discovery and complete DDL retrieval
 still pending. See the [MySQL ROUTINES view](https://dev.mysql.com/doc/refman/8.4/en/information-schema-routines-table.html).
 
 Routine names, types and visible definitions are transferred as UTF-8 binary fields so session result charset conversion preserves catalogue text. The 1 MiB limit applies to the normalized body bytes.
+
+### WP20 / NBX-022 prepared statement batches
+
+`executeMysqlBatch(session, sql, bindings, {mode, signal, timeoutMs})`
+submits at most 64 ordered parameter sets and stops at the first rejection.
+Input is bounded to 16 MiB and retained results share the existing 64 MiB
+estimated materialization limit. The remaining budget applies while each
+native response is decoded. Exceeding it during a response retires that
+connection and preserves earlier receipts. The batch deadline defaults to
+15 seconds and includes preparation and managed transaction execution.
+Prepared-handle cleanup follows the session's own deadline.
+
+In non-atomic mode the driver reuses one existing native prepared handle.
+Use the session or lease exclusively during the call. Prior acknowledged
+items retain the physical session's normal commit semantics. Atomic mode
+uses the existing managed transaction and accepts INSERT, UPDATE, DELETE
+or REPLACE with that keyword first. Use rollback-capable tables and side
+effects, including those of triggers. Retained results are statement
+acknowledgements and the batch outcome records the confirmed transaction
+boundary. Atomic mode uses the existing scoped prepared path and its
+configured cache policy.
+
+A server SQL error is reported at its item index. An interrupted batch can
+throw `MysqlBatchError` with earlier statement receipts and the index of
+the operation that was in progress. In-progress status alone does not
+establish transmission or durability. Native transaction outcome errors
+retain their error code. The driver never automatically replays any item.
+See [COM_STMT_EXECUTE](https://dev.mysql.com/doc/dev/mysql-server/8.4.11/page_protocol_com_stmt_execute.html)
+and [MySQL implicit commits](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html).

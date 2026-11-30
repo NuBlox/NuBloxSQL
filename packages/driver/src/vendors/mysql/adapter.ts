@@ -8,7 +8,7 @@ import {assertSupportedAuthPlugin,token} from './auth/plugins.js';
 import {execute,fetchRows,validateExecuteParameters} from './protocol/commands.js';
 import {MysqlCursor} from './cursor.js';
 import {cursorRowStream} from '../../core/row-stream.js';
-import {MysqlMaterializationBudget} from './materialization.js';
+import {MysqlMaterializationBudget,getMysqlBatchBudget} from './materialization.js';
 import {MysqlPreparedStatement} from './prepared.js';
 import {MysqlStatementCache,cacheableMysqlSql,type CachedMysqlStatement} from './statement-cache.js';
 import {ok,parseTrackedOk,prepareOk,eofStatus,assertSingleResult,binaryResultColumnCount,isReplacementEof,parseReplacementEof} from './protocol/results.js';
@@ -316,7 +316,7 @@ export class MysqlSession implements RelationalSession {
   /** One COM_STMT_EXECUTE can return multiple binary result sets and a final
    * stored-procedure OK. Always drain each result to preserve packet framing. */
   private async executeNativeResults(
-    id:number,expected:number,params:readonly BindValue[]
+    id:number,expected:number,params:readonly BindValue[],budget?:MysqlMaterializationBudget
   ):Promise<QueryResult[]>{
     this.assertOpen();
     if(!Array.isArray(params)||params.length!==expected)
@@ -331,7 +331,7 @@ export class MysqlSession implements RelationalSession {
     this.stream.reset();
     await this.send(command);
     const results:QueryResult[]=[];
-    const materialization=new MysqlMaterializationBudget();
+    const materialization=budget??new MysqlMaterializationBudget();
     let totalRows=0,totalCells=0,responseBytes=0;
     let responseStarted=false;
     // An ERR as the *first* response is a normal recoverable SQL failure.
@@ -460,7 +460,7 @@ export class MysqlSession implements RelationalSession {
   }
 
   private async executeCachedResults(
-    sql:string,params:readonly BindValue[],cached?:CachedMysqlStatement
+    sql:string,params:readonly BindValue[],cached?:CachedMysqlStatement,budget?:MysqlMaterializationBudget
   ):Promise<QueryResult[]>{
     let prepared=cached;
     if(!prepared){
@@ -478,7 +478,7 @@ export class MysqlSession implements RelationalSession {
     let executionFailed=false,executionError:unknown,successful=false;
     try{
       const result=await this.executeNativeResults(
-        prepared.id,prepared.parameterCount,params);
+        prepared.id,prepared.parameterCount,params,budget);
       successful=true;
       return result;
     }catch(error){
@@ -531,7 +531,7 @@ export class MysqlSession implements RelationalSession {
   }
 
   private async executeResults(
-    sql:string,params:readonly BindValue[]
+    sql:string,params:readonly BindValue[],budget?:MysqlMaterializationBudget
   ):Promise<QueryResult[]>{
     if(this.statementCache.capacity>0){
       // Exact cache hits were already validated and sized on admission.
@@ -539,13 +539,13 @@ export class MysqlSession implements RelationalSession {
       // hits unpromoted until executeCachedResults confirms success.
       const cached=this.statementCache.get(sql);
       if(cached||cacheableMysqlSql(sql))
-        return this.executeCachedResults(sql,params,cached);
+        return this.executeCachedResults(sql,params,cached,budget);
     }
     const prepared=await this.prepareNative(sql);
     let executionFailed=false;
     let executionError:unknown;
     try{
-      return await this.executeNativeResults(prepared.id,prepared.parameterCount,params);
+      return await this.executeNativeResults(prepared.id,prepared.parameterCount,params,budget);
     }catch(error){
       executionFailed=true;
       executionError=error;
@@ -1032,10 +1032,13 @@ export class MysqlSession implements RelationalSession {
             }
           },
           ()=>this.assertNotInsideExclusiveCallback(),
-          (params,opts)=>this.serial(()=>{
-            statement.assertSessionOwned();
-            return this.executeNativeResults(id,parameterCount,params);
-          },opts)
+          (params,opts)=>{
+            const budget=getMysqlBatchBudget(opts);
+            return this.serial(()=>{
+              statement.assertSessionOwned();
+              return this.executeNativeResults(id,parameterCount,params,budget);
+            },opts);
+          }
         );
         this.statements.add(statement);
         return statement;
@@ -1080,6 +1083,7 @@ export class MysqlSession implements RelationalSession {
     if(!options||typeof options!=='object'||Array.isArray(options))
       throw fail('INVALID_INPUT','Invalid MySQL transaction options');
     const {isolationLevel,accessMode}=options;
+    const batchBudget=getMysqlBatchBudget(options);
     const isolationSql=isolationLevel===undefined?undefined:TRANSACTION_ISOLATION.get(isolationLevel);
     if(isolationLevel!==undefined&&isolationSql===undefined)
       throw fail('INVALID_INPUT','Invalid MySQL transaction isolation level');
@@ -1174,7 +1178,7 @@ export class MysqlSession implements RelationalSession {
           try{
             results=textProtocol
               ?await this.executeTextResults(sql)
-              :await this.executeResults(sql,values);
+              :await this.executeResults(sql,values,batchBudget);
           }catch(error){
             if(!(error instanceof DriverError&&error.code==='DATABASE_ERROR')||this.closed)
               throw error;

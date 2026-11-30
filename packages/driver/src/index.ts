@@ -38,3 +38,6 @@ export type {MysqlInsertTarget} from './vendors/mysql/bulk-insert.js';
 
 export {getMysqlRoutineDefinition,listMysqlRoutines} from './vendors/mysql/catalogue.js';
 export type {MysqlRoutine,MysqlRoutineDefinition,MysqlRoutineKind,MysqlRoutinePage} from './vendors/mysql/catalogue.js';
+
+export {executeMysqlBatch,MysqlBatchError} from './vendors/mysql/batch.js';
+export type {MysqlBatchOptions,MysqlBatchItem,MysqlBatchResult} from './vendors/mysql/batch.js';

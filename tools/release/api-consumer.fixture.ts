@@ -304,3 +304,18 @@ async function routineCatalogueUsage(session:RelationalSession,lease:PooledRelat
   }
 }
 void routineCatalogueUsage;
+
+import {executeMysqlBatch,MysqlBatchError,type MysqlBatchOptions,type MysqlBatchResult} from '@nublox/driver';
+async function batchUsage(session:RelationalSession){
+ const options:MysqlBatchOptions={mode:'non-atomic',...timeout};
+ try{
+  const result:MysqlBatchResult=await executeMysqlBatch(session,'SELECT ?',[[1],[2]],options);
+  for(const item of result.items){
+   if(item.status==='acknowledged') item.results[0].rowValues;
+   else item.error.vendorCode;
+  }
+ }catch(error){if(error instanceof MysqlBatchError)error.inFlightIndex;}
+ // @ts-expect-error explicit atomicity is required
+ await executeMysqlBatch(session,'SELECT ?',[[1]],timeout);
+}
+void batchUsage;

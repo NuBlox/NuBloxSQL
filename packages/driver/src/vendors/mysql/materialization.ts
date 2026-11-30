@@ -63,3 +63,10 @@ export class MysqlMaterializationBudget {
     this.add(estimate);
   }
 }
+
+/** Internal option forwarded by the normal lease and statement wrappers. */
+export const mysqlBatchBudget = Symbol('MySQL batch materialization budget');
+
+export function getMysqlBatchBudget(options: object): MysqlMaterializationBudget | undefined {
+  return (options as {[mysqlBatchBudget]?: MysqlMaterializationBudget})?.[mysqlBatchBudget];
+}
