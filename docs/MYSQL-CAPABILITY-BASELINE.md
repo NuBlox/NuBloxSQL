@@ -249,3 +249,11 @@ and [MySQL implicit commits](https://dev.mysql.com/doc/refman/8.4/en/implicit-co
 ### WP20 / NBX-019 InnoDB tablespaces
 
 `listMysqlInnoDbTablespaces` is a bounded instance inventory for MySQL callers with `PROCESS`. It reports logical names, row formats, native and compressed page sizes, exact unsigned file and allocation byte counts, encryption and state. A compressed page size of zero means InnoDB reports no compressed row-format page size. File and allocated sizes can differ for sparse files. File paths and non-InnoDB mappings are outside this contract. See [MySQL INFORMATION_SCHEMA.INNODB_TABLESPACES](https://dev.mysql.com/doc/refman/8.4/en/information-schema-innodb-tablespaces-table.html).
+
+### WP20 / NBX-020 MySQL account identity and role visibility
+
+`readMysqlAccountIdentity` reads the client account, effective privilege account, authenticating proxy account when applicable and current role text in one bound read. `listMysqlRoles` pages through roles currently active or applicable to the caller. Applicable rows preserve each server-reported grant route. These reads use the same authenticated session and need no administrative account. See [MySQL Information Functions](https://dev.mysql.com/doc/refman/8.4/en/information-functions.html), [ENABLED_ROLES](https://dev.mysql.com/doc/refman/8.4/en/information-schema-enabled-roles-table.html), and [APPLICABLE_ROLES](https://dev.mysql.com/doc/refman/8.4/en/information-schema-applicable-roles-table.html).
+
+### WP20 / NBX-020 current effective MySQL grants
+
+`readMysqlEffectiveGrants` returns immutable native grant and partial-revoke statements for the caller, expanded through the roles currently enabled on that connection. It asks MySQL to resolve inherited privileges. Role discovery, UTF-8 normalization, `SHOW GRANTS` and restoration share a serial operation and deadline. The API limits enabled roles and returned statements and exposes no account authentication metadata. See [MySQL SHOW GRANTS](https://dev.mysql.com/doc/refman/8.4/en/show-grants.html).

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlInnoDbTablespaces} from '../dist/index.js';
+import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlInnoDbTablespaces,readMysqlAccountIdentity,listMysqlRoles} from '../dist/index.js';
 
 // This test must never use a production database or privileged account.
 // The dedicated disposable fixture is installed explicitly by CI.
@@ -248,5 +248,15 @@ secured('InnoDB tablespace privileges preserve the native permission error',asyn
   await assert.rejects(listMysqlInnoDbTablespaces(db),e=>e.code==='DATABASE_ERROR'&&e.vendorCode===1227);
   // MySQL can emit this denial after starting a result set.
   if(!db.closed) await readValue(db);
+ }finally{await db.close();}
+});
+
+secured('account identity and active roles require only the caller account',async()=>{
+ const db=await connectDatabase(target());
+ try{
+  const identity=await readMysqlAccountIdentity(db);
+  assert.match(identity.effectiveAccount,/^nubloxsql_readonly@/);
+  assert.equal(identity.proxyAccount,null);
+  assert.deepEqual(await listMysqlRoles(db,'active'),{roles:[],nextOffset:null});
  }finally{await db.close();}
 });

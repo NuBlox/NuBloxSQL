@@ -810,3 +810,9 @@ for (const parameter of page.parameters) console.log(parameter.mode, parameter.n
 ### Native MySQL InnoDB tablespaces
 
 `listMysqlInnoDbTablespaces(session, options?)` pages through logical InnoDB tablespaces in ID order. MySQL requires `PROCESS`; callers without it receive the native permission error. Sizes that MySQL reports as unsigned byte counts use `bigint`. Page sizes and compressed page sizes use numbers, with zero indicating no compressed row-format page size. See [MySQL INFORMATION_SCHEMA.INNODB_TABLESPACES](https://dev.mysql.com/doc/refman/8.4/en/information-schema-innodb-tablespaces-table.html).
+
+### Native MySQL account identity and roles
+
+`readMysqlAccountIdentity(session, options?)` reports the calling connection's client account, effective privilege account, proxy account when applicable and MySQL's current role text. Use `listMysqlRoles(session, 'active', options?)` for currently enabled roles and `listMysqlRoles(session, 'applicable', options?)` for roles MySQL reports as applicable to the caller. Applicable records preserve grant routes. See [MySQL roles](https://dev.mysql.com/doc/refman/8.4/en/roles.html).
+
+`readMysqlEffectiveGrants(session, options?)` returns MySQL's canonical grants for the current account with enabled roles expanded. Statements can represent server, schema, table, column and routine privileges, role assignments, dynamic privileges and partial revokes. This diagnostic is subject to the server's current grant state. It accepts the normal deadline and abort options and caps the result at 1,024 statements. See [MySQL SHOW GRANTS](https://dev.mysql.com/doc/refman/8.4/en/show-grants.html).

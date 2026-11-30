@@ -1109,3 +1109,101 @@ export async function listMysqlInnoDbTablespaces(
     nextOffset: catalogueNextOffset(tablespaces.length, limit, offset)
   });
 }
+
+export interface MysqlAccountIdentity {
+  /** Account name and client host reported by USER(). */
+  readonly clientAccount: string;
+  /** Account that MySQL applies to this session's privilege checks. */
+  readonly effectiveAccount: string;
+  /** Authenticating account when MySQL has proxied the session. */
+  readonly proxyAccount: string | null;
+  /** The server's CURRENT_ROLE() text. Use listMysqlRoles for structured roles. */
+  readonly activeRoleText: string;
+}
+
+const ACCOUNT_IDENTITY_SQL = 'SELECT ' +
+  ['USER()', 'CURRENT_USER()', '@@session.proxy_user', 'CURRENT_ROLE()'].map(catalogueUtf8Field).join(', ');
+
+/** Observe the identity of the caller's actual MySQL session. */
+export async function readMysqlAccountIdentity(
+  session: RelationalSession | PooledRelationalSession,
+  options: OperationOptions = {}
+): Promise<MysqlAccountIdentity> {
+  if (session?.info?.engine !== 'mysql')
+    throw fail('UNSUPPORTED_ENGINE','Account identity discovery requires a MySQL session');
+  const result = await session.query(ACCOUNT_IDENTITY_SQL, [], options);
+  const row = result.rowValues?.[0];
+  if (result.rowValues?.length !== 1 || !Array.isArray(row) || row.length !== 4)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL account identity result');
+  const [clientAccount, effectiveAccount, proxyAccount, activeRoleText] = row.map(decodeCatalogueUtf8);
+  if (!catalogueText(clientAccount) || !catalogueText(effectiveAccount) || !catalogueText(activeRoleText) ||
+      (proxyAccount !== null && !catalogueText(proxyAccount)))
+    throw fail('PROTOCOL_ERROR','Invalid MySQL account identity result');
+  return Object.freeze({clientAccount, effectiveAccount, proxyAccount, activeRoleText});
+}
+
+export type MysqlRoleScope = 'active' | 'applicable';
+
+export interface MysqlRole {
+  readonly name: string;
+  readonly host: string;
+  readonly isDefault: boolean | null;
+  readonly isMandatory: boolean;
+  /** MySQL reports grant-route details for applicable roles. */
+  readonly grant: {
+    readonly grantee: string | null;
+    readonly granteeHost: string | null;
+    readonly grantable: boolean;
+  } | null;
+}
+
+export interface MysqlRolePage {
+  readonly roles: readonly MysqlRole[];
+  readonly nextOffset: number | null;
+}
+
+const ROLE_FIELDS = ['ROLE_NAME','ROLE_HOST','IS_DEFAULT','IS_MANDATORY']
+  .map(catalogueUtf8Field).join(', ');
+const ROLE_ORDER = ' ORDER BY CAST(ROLE_NAME AS BINARY), CAST(ROLE_HOST AS BINARY)';
+const ACTIVE_ROLES_SQL = 'SELECT ' + ROLE_FIELDS +
+  ' FROM INFORMATION_SCHEMA.ENABLED_ROLES' + ROLE_ORDER + ' LIMIT ? OFFSET ?';
+const APPLICABLE_ROLES_SQL = 'SELECT ' + ROLE_FIELDS + ', ' +
+  ['GRANTEE','GRANTEE_HOST','IS_GRANTABLE'].map(catalogueUtf8Field).join(', ') +
+  ' FROM INFORMATION_SCHEMA.APPLICABLE_ROLES' + ROLE_ORDER +
+  ', CAST(GRANTEE AS BINARY), CAST(GRANTEE_HOST AS BINARY), IS_GRANTABLE LIMIT ? OFFSET ?';
+
+/** Read roles currently enabled or applicable to the MySQL caller. */
+export async function listMysqlRoles(
+  session: RelationalSession | PooledRelationalSession,
+  scope: MysqlRoleScope,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlRolePage> {
+  if (scope !== 'active' && scope !== 'applicable')
+    throw fail('INVALID_INPUT','Invalid MySQL role discovery scope');
+  const active = scope === 'active';
+  const {rows, limit, offset} = await readMysqlCatalogue(session, [], options,
+    active ? ACTIVE_ROLES_SQL : APPLICABLE_ROLES_SQL);
+  const roles: MysqlRole[] = [];
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== (active ? 4 : 7))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL role catalogue row');
+    const [name, host, defaultFlag, mandatoryFlag, grantee, granteeHost, grantableFlag] =
+      row.map(decodeCatalogueUtf8);
+    if (name === null || host === null ||
+        (defaultFlag !== 'YES' && defaultFlag !== 'NO' && defaultFlag !== null) ||
+        (mandatoryFlag !== 'YES' && mandatoryFlag !== 'NO'))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL role catalogue row');
+    let grant: MysqlRole['grant'] = null;
+    if (!active) {
+      if (grantableFlag !== 'YES' && grantableFlag !== 'NO')
+        throw fail('PROTOCOL_ERROR','Invalid MySQL role grant catalogue row');
+      grant = Object.freeze({grantee, granteeHost, grantable: grantableFlag === 'YES'});
+    }
+    roles.push(Object.freeze({name, host, isDefault: defaultFlag === null ? null : defaultFlag === 'YES',
+      isMandatory: mandatoryFlag === 'YES', grant}));
+  }
+  return Object.freeze({
+    roles: Object.freeze(roles.slice(0, limit)),
+    nextOffset: catalogueNextOffset(roles.length, limit, offset)
+  });
+}
