@@ -1,4 +1,4 @@
-import {fail} from './errors.js';
+import {DriverError,fail} from './errors.js';
 
 /** An operation deadline starts when its command obtains the session, not while queued. */
 export interface OperationOptions {
@@ -37,6 +37,13 @@ export function operationOptions(options:OperationOptions,defaultTimeout:number)
     typeof signal.removeEventListener!=='function'))
     throw fail('INVALID_INPUT','Invalid cancellation signal');
   return {signal,timeoutMs};
+}
+
+/** Internal marker for a deadline reached before any command runs. */
+export class OperationQueueTimeoutError extends DriverError {
+  constructor(){
+    super('TIMEOUT','MySQL session queue wait timed out');
+  }
 }
 
 /** A single active operation. Interruption closes the underlying connection to prevent

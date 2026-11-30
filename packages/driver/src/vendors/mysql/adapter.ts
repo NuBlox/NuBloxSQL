@@ -19,7 +19,7 @@ import {validate} from './configuration.js';
 import {negotiatedMysqlCapabilities} from './capabilities.js';
 import {readMetadata,readMetadataWithStatus,readColumnDefinitions,readReplacementCursorMetadata} from './metadata.js';
 import {DriverError,fail} from '../../core/errors.js';
-import {MAX_RESULT_ROWS,MAX_RESULT_CELLS,MAX_RESULT_SETS,MAX_PARAMETERS,MAX_COLUMNS,MAX_PREPARED_STATEMENTS,operationOptions,OperationGuard,type OperationOptions} from '../../core/resources.js';
+import {MAX_RESULT_ROWS,MAX_RESULT_CELLS,MAX_RESULT_SETS,MAX_PARAMETERS,MAX_COLUMNS,MAX_PREPARED_STATEMENTS,operationOptions,OperationGuard,OperationQueueTimeoutError,type OperationOptions} from '../../core/resources.js';
 import type {BindValue,MysqlTarget,QueryResult,SessionInfo} from '../../core/contracts.js';
 import type {RelationalSession,RelationalTransaction,RelationalCursorRow,CursorOptions,RelationalRowStream,RowStreamOptions,TransactionIsolationLevel,TransactionOptions} from '../../models/relational.js';
 
@@ -137,25 +137,37 @@ export class MysqlSession implements RelationalSession {
       return Promise.reject(fail('RESOURCE_LIMIT','Too many pending MySQL commands'));
     return new Promise<T>((resolve,reject)=>{
       let state:'queued'|'active'|'done'='queued';
-      const cancelQueued=():void=>{
+      let queueTimer:NodeJS.Timeout|undefined;
+      let queueDeadline:number|undefined;
+      const stopWaiting=():void=>{
+        clearTimeout(queueTimer);
+        signal?.removeEventListener('abort',cancelQueued);
+      };
+      const removeQueued=(error:DriverError):void=>{
         if(state!=='queued')return;
         const i=this.queue.indexOf(job);
         if(i>=0)this.queue.splice(i,1);
-        state='done';
-        signal?.removeEventListener('abort',cancelQueued);
-        reject(fail('CANCELLED','Queued database operation cancelled'));
+        job.reject(error);
       };
+      const cancelQueued=():void=>
+        removeQueued(fail('CANCELLED','Queued database operation cancelled'));
       const job:QueuedJob={
         reject:(error)=>{
           if(state!=='queued')return;
           state='done';
-          signal?.removeEventListener('abort',cancelQueued);
+          stopWaiting();
           reject(error);
         },
         start:()=>{
-          signal?.removeEventListener('abort',cancelQueued);
           if(this.closed){job.reject(fail('CONNECTION_CLOSED','Session is closed'));return;}
           if(signal?.aborted){job.reject(fail('CANCELLED','Queued database operation cancelled'));this.drain();return;}
+          // Promise continuations can drain the queue before a due timer runs.
+          if(queueDeadline!==undefined&&performance.now()>=queueDeadline){
+            job.reject(new OperationQueueTimeoutError());
+            this.drain();
+            return;
+          }
+          stopWaiting();
           state='active';
           this.busy=true;
           const guard=new OperationGuard(timeoutMs,signal,()=>this.destroy());
@@ -202,7 +214,14 @@ export class MysqlSession implements RelationalSession {
       // of allocating an array slot and immediately shifting it away.
       // Contending callers still use the same bounded FIFO queue.
       const uncontended=!this.busy&&this.queue.length===0;
-      if(!uncontended)this.queue.push(job);
+      if(!uncontended){
+        this.queue.push(job);
+        const timeout=this.target.queueTimeoutMs;
+        if(timeout!==undefined){
+          queueDeadline=performance.now()+timeout;
+          queueTimer=setTimeout(()=>removeQueued(new OperationQueueTimeoutError()),timeout);
+        }
+      }
       signal?.addEventListener('abort',cancelQueued,{once:true});
       // Recheck after subscription: a signal can abort during registration.
       if(signal?.aborted)cancelQueued();
@@ -1004,7 +1023,7 @@ export class MysqlSession implements RelationalSession {
                  error.code==='CONNECTION_CLOSED')released=true;
               else throw error;
             }finally{
-              // A RESOURCE_LIMIT before enqueue did not transmit the close.
+              // Queue saturation or expiry did not transmit the close.
               // Keep the native ID counted until a later close can succeed.
               if(released||this.closed)this.statements.delete(statement);
             }

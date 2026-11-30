@@ -41,7 +41,7 @@ type _ErrorSqlState=Assert<Equal<DriverError['sqlState'],string|null>>;
 const target:MysqlTarget={
   engine:'mysql',host:'localhost',port:3306,user:'app',password:'redacted',
   security:'verified-tls',ca:'test-only-cert',serverName:'localhost',
-  timeoutMs:3000,statementCacheSize:8
+  timeoutMs:3000,queueTimeoutMs:500,statementCacheSize:8
 };
 const alsoTarget:DatabaseTarget=target;
 const timeout:OperationOptions={signal:new AbortController().signal,timeoutMs:5000};

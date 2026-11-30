@@ -24,7 +24,7 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
   const session=await connectDatabase({
     engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
     user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
-    database:'nublox_test',security:'isolated-local'
+    database:'nublox_test',security:'isolated-local',queueTimeoutMs:100
   });
   try{
     const catalogue=await listMysqlSchemas(session,{limit:1});
@@ -51,6 +51,20 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
     assert.deepEqual(bulkRows.rowValues,[[exactAmount],[null]]);
     const result=await session.query('SELECT ? AS consumer_value',[41]);
     assert.equal(result.rows[0].consumer_value,41n);
+    const held=Promise.withResolvers();
+    const entered=Promise.withResolvers();
+    const transaction=session.transaction(async()=>{
+      entered.resolve();
+      await held.promise;
+    });
+    try{
+      await Promise.race([entered.promise,transaction]);
+      await assert.rejects(session.query('SELECT 1'),e=>e.code==='TIMEOUT');
+      assert.equal(session.closed,false);
+    }finally{
+      held.resolve();
+      await transaction;
+    }
     const decimal=await session.query('SELECT CAST(? AS DECIMAL(30,3)) AS value',
       [new MysqlDecimal('12345678901234567890.001')]);
     assert.equal(decimal.rows[0].value,'12345678901234567890.001');
