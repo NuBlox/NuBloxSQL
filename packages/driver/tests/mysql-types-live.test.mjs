@@ -207,3 +207,11 @@ live('UTF-8 column aliases and physical identifiers retain exact identity in bot
   }
  }finally{await db.close();}
 });
+
+live('prepared rows preserve decimal and NULL values across bitmap bytes',async()=>{
+ const db=await connectDatabase(target);
+ try{
+  const result=await db.query('SELECT CAST(-1.20 AS DECIMAL(5,2)), NULL, NULL, NULL, NULL, NULL, NULL, CAST(9.10 AS DECIMAL(5,2))');
+  assert.deepEqual(result.rowValues,[['-1.20',null,null,null,null,null,null,'9.10']]);
+ }finally{await db.close();}
+});
