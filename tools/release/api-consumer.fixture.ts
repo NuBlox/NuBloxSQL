@@ -411,3 +411,24 @@ async function tablespaceUsage(lease:PooledRelationalSession){
  }
 }
 void tablespaceUsage;
+
+import {listMysqlRoles,readMysqlAccountIdentity,type MysqlAccountIdentity,type MysqlRole,type MysqlRolePage,type MysqlRoleScope} from '@nublox/driver';
+async function accountCatalogueUsage(lease:PooledRelationalSession){
+ const identity:MysqlAccountIdentity=await readMysqlAccountIdentity(lease,timeout);
+ const scope:MysqlRoleScope='applicable';
+ const page:MysqlRolePage=await listMysqlRoles(lease,scope,{limit:4,...timeout});
+ for(const role of page.roles){
+  const declared:MysqlRole=role;
+  void declared.grant?.grantable;
+ }
+ // @ts-expect-error identity metadata is immutable
+ identity.effectiveAccount='other';
+}
+void accountCatalogueUsage;
+
+import {readMysqlEffectiveGrants} from '@nublox/driver';
+async function effectiveGrantsUsage(lease:PooledRelationalSession){
+ const grants:readonly string[]=await readMysqlEffectiveGrants(lease,timeout);
+ void grants;
+}
+void effectiveGrantsUsage;

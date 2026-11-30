@@ -1,3 +1,4 @@
+import {maxMysqlGrantRoles,mysqlGrantRead} from './grants.js';
 import {mysqlDefinitionRead} from './definition.js';
 import net, {type Socket} from 'node:net';
 import {AsyncLocalStorage} from 'node:async_hooks';
@@ -697,7 +698,7 @@ export class MysqlSession implements RelationalSession {
     }
   }
 
-  private async executeDefinitionText(sql:string):Promise<QueryResult[]>{
+  private async withCatalogueUtf8(run:()=>Promise<QueryResult[]>):Promise<QueryResult[]>{
     const [settings]=await this.executeTextResults(
       'SELECT CAST(@@session.character_set_client AS BINARY), ' +
       'CAST(@@session.collation_connection AS BINARY), ' +
@@ -706,21 +707,21 @@ export class MysqlSession implements RelationalSession {
     if(settings?.rowValues?.length!==1||row?.length!==3||
        !Buffer.isBuffer(row[0])||!Buffer.isBuffer(row[1])||
        (row[2]!==null&&!Buffer.isBuffer(row[2])))
-      throw fail('PROTOCOL_ERROR','Invalid MySQL definition charset settings');
+      throw fail('PROTOCOL_ERROR','Invalid MySQL catalogue charset settings');
     const client=row[0].toString('latin1'),collation=row[1].toString('latin1');
     const results=row[2]===null?null:row[2].toString('latin1');
     if(!client||!collation||[client,collation,results].some(value=>
       value!==null&&(value.length===0||value.length>64||/[^a-zA-Z0-9_]/.test(value))))
-      throw fail('PROTOCOL_ERROR','Invalid MySQL definition character set or collation');
+      throw fail('PROTOCOL_ERROR','Invalid MySQL catalogue character set or collation');
     const unicodeRequest=client==='utf8mb4'&&collation.startsWith('utf8mb4_');
-    if(unicodeRequest&&results==='utf8mb4')return this.executeTextResults(sql);
+    if(unicodeRequest&&results==='utf8mb4')return run();
 
     const restoreResults='SESSION character_set_results='+(results??'NULL');
     const restore=unicodeRequest?'SET '+restoreResults:
       'SET SESSION character_set_client='+client+', SESSION collation_connection='+collation+', '+restoreResults;
     await this.executeTextResults(unicodeRequest?'SET SESSION character_set_results=utf8mb4':'SET NAMES utf8mb4');
     try{
-      return await this.executeTextResults(sql);
+      return await run();
     }finally{
       if(!this.closed){
         try{
@@ -733,12 +734,36 @@ export class MysqlSession implements RelationalSession {
     }
   }
 
+  private async executeEffectiveGrants(sql:string):Promise<QueryResult[]>{
+    const [result]=await this.executeTextResults(
+      'SELECT ROLE_NAME, ROLE_HOST FROM INFORMATION_SCHEMA.ENABLED_ROLES '+
+      'ORDER BY CAST(ROLE_NAME AS BINARY), CAST(ROLE_HOST AS BINARY) LIMIT '+(maxMysqlGrantRoles+1));
+    const rows=result?.rowValues;
+    if(!Array.isArray(rows)||result.columns.length!==2)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL enabled-role result');
+    if(rows.length>maxMysqlGrantRoles)
+      throw fail('RESOURCE_LIMIT','MySQL enabled roles exceed the grant discovery limit');
+    const quote=(value:unknown,limit:number):string=>{
+      if(typeof value!=='string'||value.length>limit*2||
+         [...value].length>limit||value.includes('\0')||!wellFormedUtf16(value))
+        throw fail('PROTOCOL_ERROR','Invalid MySQL enabled role account name');
+      return '`'+value.replaceAll('`','``')+'`';
+    };
+    const roles=rows.map(row=>{
+      if(!Array.isArray(row)||row.length!==2)
+        throw fail('PROTOCOL_ERROR','Invalid MySQL enabled role row');
+      return quote(row[0],32)+'@'+quote(row[1],255);
+    });
+    return this.executeTextResults(sql+(roles.length?' USING '+roles.join(', '):''));
+  }
+
   /** Literal SQL Text Protocol; no interpolated or bound parameters. */
   async queryText(sql:string,options:OperationOptions={}):Promise<QueryResult>{
     this.validateLiteralOptions(options);
-    const definition=(options as {[mysqlDefinitionRead]?:boolean})[mysqlDefinitionRead];
-    const sets=await this.serial(
-      ()=>definition?this.executeDefinitionText(sql):this.executeTextResults(sql),options);
+    const internal=options as {[mysqlDefinitionRead]?:boolean;[mysqlGrantRead]?:boolean};
+    const run=internal[mysqlGrantRead]?()=>this.executeEffectiveGrants(sql):()=>this.executeTextResults(sql);
+    const normalize=internal[mysqlDefinitionRead]||internal[mysqlGrantRead];
+    const sets=await this.serial(()=>normalize?this.withCatalogueUtf8(run):run(),options);
     if(sets.length!==1)
       throw fail('UNSUPPORTED_FEATURE','Text query returned multiple results; use queryTextResults');
     return sets[0];

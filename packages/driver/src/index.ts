@@ -59,3 +59,8 @@ export type {MysqlStorageEngine,MysqlStorageEnginePage} from './vendors/mysql/ca
 
 export {listMysqlInnoDbTablespaces} from './vendors/mysql/catalogue.js';
 export type {MysqlInnoDbTablespace,MysqlInnoDbTablespacePage} from './vendors/mysql/catalogue.js';
+
+export {listMysqlRoles,readMysqlAccountIdentity} from './vendors/mysql/catalogue.js';
+export type {MysqlAccountIdentity,MysqlRole,MysqlRolePage,MysqlRoleScope} from './vendors/mysql/catalogue.js';
+
+export {readMysqlEffectiveGrants} from './vendors/mysql/grants.js';
