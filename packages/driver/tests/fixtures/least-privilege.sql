@@ -17,3 +17,9 @@ GRANT SELECT ON nublox_test.* TO 'nubloxsql_readonly'@'%';
 CREATE DATABASE nbx_catalogue_private;
 CREATE TABLE nbx_catalogue_private.protected_fixture (id INT PRIMARY KEY);
 INSERT INTO nbx_catalogue_private.protected_fixture VALUES (1);
+
+-- EXECUTE grants visibility to metadata for this read-only invoker routine.
+-- The principal still has no SHOW_ROUTINE privilege or definition access.
+CREATE PROCEDURE nublox_test.nbx_visible_routine() SQL SECURITY INVOKER SELECT 1;
+GRANT EXECUTE ON PROCEDURE nublox_test.nbx_visible_routine TO 'nubloxsql_readonly'@'%';
+CREATE PROCEDURE nbx_catalogue_private.nbx_hidden_routine() SQL SECURITY INVOKER SELECT 1;

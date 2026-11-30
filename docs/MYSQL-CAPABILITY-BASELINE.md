@@ -49,7 +49,7 @@ Source paths are relative to packages/driver/src; test paths are relative to pac
 | C22 | Protocol fault handling and parser mutation | P | vendors/mysql/protocol/*, adapter.ts | mysql-parser-mutation.test.mjs, mysql-fault-matrix.test.mjs, mysql-wire-fault-live.test.mjs | S1 / E1,E6 | WP10 coverage-guided fuzzing; existing deterministic corpus not replaced |
 | C23 | Native error taxonomy and redaction | P | core/errors.ts, vendors/mysql/errors.ts, protocol/results.ts | mysql-decoder-classification.test.mjs, mysql-session-fatal-live.test.mjs | S1 / E1,E3 | WP10 redaction and classification audit |
 | C24 | Server identity and capability discovery | P | core/contracts.ts, core/capabilities.ts, vendors/mysql/capabilities.ts | mysql-connection-identity.test.mjs | S4 / E1,E2 | Four static capability identifiers; negotiated feature/deployment matrix |
-| C25 | Schema/catalogue discovery API | N | vendors/mysql/metadata.ts, models/relational.ts (no dedicated catalogue API) | Dedicated contract not observed | S4 / none | WP20 bound INFORMATION_SCHEMA queries; privilege visibility |
+| C25 | Schema/catalogue discovery API | P | vendors/mysql/catalogue.ts | mysql-catalogue.test.mjs, mysql-routines.test.mjs, mysql-least-privilege-live.test.mjs | S4 / WP20 sections below | Bound schema, table/view, column, index, constraint, direct foreign-key dependency and routine discovery. Parameters, triggers, events, partitions, tablespaces and additional definitions remain open. |
 | C26 | Batch execution and large-value upload API | N | models/relational.ts, protocol/commands.ts (existing per-command bound execution) | Dedicated contract not observed | S2 / none | WP20 semantics and limits; no unsafe interpolation |
 | C27 | Unix socket / managed-cloud identity / compression | N | core/contracts.ts, vendors/mysql/configuration.ts (TCP target only) | Dedicated contract not observed | S4,S6 / none | WP20/WP60 prioritise after security and demand analysis |
 | C28 | Package installation and public API | P | index.ts, package.json, core/contracts.ts | package-consumer.test.mjs | DRIVER / E8 | WP50 stable version, compatibility, docs |
@@ -175,3 +175,16 @@ local fixture. This increment treats observed records as per-response
 notifications and leaves transaction ownership with the existing native
 status checks. See the [MySQL C API tracker contract](https://dev.mysql.com/doc/c-api/8.4/en/mysql-session-track-get-first.html)
 and [server tracker configuration](https://dev.mysql.com/doc/refman/8.4/en/session-state-tracking.html).
+
+### WP20 / NBX-019–020 stored routine catalogue
+
+`listMysqlRoutines` pages through the stored procedures and functions visible
+to the current session in an exact schema. Definitions stay out of inventory
+pages. `getMysqlRoutineDefinition` accepts the exact schema, name and kind,
+and returns the server's body when visible. A null result means no matching
+visible row. A null body on a returned row means MySQL withheld the body.
+Bodies above 1 MiB are rejected without returning their contents. This is
+routine body retrieval, with parameter discovery and complete DDL retrieval
+still pending. See the [MySQL ROUTINES view](https://dev.mysql.com/doc/refman/8.4/en/information-schema-routines-table.html).
+
+Routine names, types and visible definitions are transferred as UTF-8 binary fields so session result charset conversion preserves catalogue text. The 1 MiB limit applies to the normalized body bytes.

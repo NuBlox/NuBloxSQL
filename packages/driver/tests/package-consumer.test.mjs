@@ -10,7 +10,7 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 const consumer=`
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,insertMysqlRows} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
@@ -53,6 +53,10 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
     assert.equal(inserted.affectedRows,2);
     const bulkRows=await session.query('SELECT amount FROM nbx_package_bulk ORDER BY id');
     assert.deepEqual(bulkRows.rowValues,[[exactAmount],[null]]);
+    const routines=await listMysqlRoutines(session,'nublox_test');
+    assert.ok(routines.routines.some(r=>r.name==='nublox_multi_result'&&r.kind==='PROCEDURE'));
+    const routine=await getMysqlRoutineDefinition(session,'nublox_test','nublox_multi_result','PROCEDURE');
+    assert.match(routine.body,/SELECT/i);
     const result=await session.query('SELECT ? AS consumer_value',[41]);
     assert.equal(result.rows[0].consumer_value,41n);
     const negativeDecimal=await session.query('SELECT CAST(-1.20 AS DECIMAL(5,2)) AS exact_value');

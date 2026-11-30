@@ -47,6 +47,12 @@
       "imported": "DriverError"
     },
     {
+      "name": "getMysqlRoutineDefinition",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "getMysqlRoutineDefinition"
+    },
+    {
       "name": "insertMysqlRows",
       "kind": "value",
       "from": "./vendors/mysql/bulk-insert.js",
@@ -81,6 +87,12 @@
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "listMysqlKeys"
+    },
+    {
+      "name": "listMysqlRoutines",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlRoutines"
     },
     {
       "name": "listMysqlSchemas",
@@ -189,6 +201,30 @@
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "MysqlReferentialAction"
+    },
+    {
+      "name": "MysqlRoutine",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlRoutine"
+    },
+    {
+      "name": "MysqlRoutineDefinition",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlRoutineDefinition"
+    },
+    {
+      "name": "MysqlRoutineKind",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlRoutineKind"
+    },
+    {
+      "name": "MysqlRoutinePage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlRoutinePage"
     },
     {
       "name": "mysqlSavepoint",
