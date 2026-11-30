@@ -190,6 +190,82 @@ async function indexCatalogueUsage(session:RelationalSession,lease:PooledRelatio
 }
 void indexCatalogueUsage;
 
+import {listMysqlKeys,type MysqlKeyComponent,type MysqlKeyPage} from '@nublox/driver';
+async function keyCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const page:MysqlKeyPage=await listMysqlKeys(session,'app','items',{limit:32,...timeout});
+  await listMysqlKeys(lease,'app','items',{offset:page.nextOffset??0});
+  for(const component of page.components){
+    const key:MysqlKeyComponent=component;
+    if(key.type==='FOREIGN KEY'){
+      const schema:string=key.reference.schema;
+      void schema;
+      // @ts-expect-error immutable referenced column
+      key.reference.column='other';
+    }else{
+      const reference:null=key.reference;
+      void reference;
+    }
+  }
+}
+void keyCatalogueUsage;
+
+import {listMysqlConstraints,type MysqlConstraint,type MysqlConstraintType,type MysqlConstraintPage,type MysqlReferentialAction} from '@nublox/driver';
+async function constraintCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const page:MysqlConstraintPage=await listMysqlConstraints(session,'app','items',{limit:32,...timeout});
+  await listMysqlConstraints(lease,'app','items',{offset:page.nextOffset??0});
+  for(const constraint of page.constraints){
+    const row:MysqlConstraint=constraint;
+    const kind:MysqlConstraintType=row.type;
+    void kind;
+    if(row.type==='FOREIGN KEY'&&row.actions){
+      const action:MysqlReferentialAction=row.actions.delete;
+      void action;
+      // @ts-expect-error immutable referential action
+      row.actions.update='NO ACTION';
+    }
+  }
+}
+void constraintCatalogueUsage;
+
+import {listMysqlDependencies,type MysqlDependency,type MysqlDependencyDirection,type MysqlDependencyPage} from '@nublox/driver';
+async function dependencyCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const direction:MysqlDependencyDirection='incoming';
+  const page:MysqlDependencyPage=await listMysqlDependencies(session,'app','items',direction,{...timeout});
+  await listMysqlDependencies(lease,'app','items','outgoing',{offset:page.nextOffset??0});
+  for(const edge of page.dependencies){
+    const dependency:MysqlDependency=edge;
+    const target:string=dependency.reference.table;
+    void target;
+    // @ts-expect-error immutable endpoint
+    dependency.reference.table='other';
+  }
+}
+void dependencyCatalogueUsage;
+
+import {mysqlSavepoint,type MysqlSavepointAction,type TransactionIsolationLevel,type TransactionOptions} from '@nublox/driver';
+async function transactionControlsUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const isolationLevel:TransactionIsolationLevel='read-committed';
+  const options:TransactionOptions={...timeout,isolationLevel,accessMode:'read-only'};
+  const release:MysqlSavepointAction='release';
+  await session.transaction(async tx=>{
+    await mysqlSavepoint(tx,'before_work');
+    await mysqlSavepoint(tx,'before_work',release);
+  },options);
+  await lease.transaction(async tx=>tx.query('SELECT 1'),options);
+  // @ts-expect-error isolation levels are closed
+  await session.transaction(async()=>{}, {isolationLevel:'snapshot'});
+}
+void transactionControlsUsage;
+
+import {readMysqlSessionState,type MysqlSessionState} from '@nublox/driver';
+async function sessionStateUsage(session:RelationalSession,lease:PooledRelationalSession){
+  const snapshot:MysqlSessionState=await readMysqlSessionState(session,timeout);
+  await readMysqlSessionState(lease);
+  // @ts-expect-error immutable session snapshot
+  snapshot.timeZone='SYSTEM';
+}
+void sessionStateUsage;
+
 import {MysqlDecimal} from '@nublox/driver';
 async function decimalBindingUsage(session:RelationalSession){
   const value:BindValue=new MysqlDecimal('12345678901234567890.001');

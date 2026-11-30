@@ -2,7 +2,7 @@ export {connectDatabase} from './core/connection.js';
 export {DriverError} from './core/errors.js';
 export {MysqlSession} from './vendors/mysql/adapter.js';
 export type {BindValue,MysqlTarget,DatabaseTarget,MysqlColumn,QueryResult,SessionInfo} from './core/contracts.js';
-export type {RelationalSession,RelationalTransaction,RelationalPreparedStatement,RelationalCursor,RelationalCursorRow,CursorOptions,RelationalRowStream,RowStreamOptions} from './models/relational.js';
+export type {RelationalSession,RelationalTransaction,RelationalPreparedStatement,RelationalCursor,RelationalCursorRow,CursorOptions,RelationalRowStream,RowStreamOptions,TransactionIsolationLevel,TransactionOptions} from './models/relational.js';
 
 export type {OperationOptions} from './core/resources.js';
 
@@ -18,4 +18,18 @@ export type {MysqlDeclaredColumn,MysqlColumnPage} from './vendors/mysql/catalogu
 export {listMysqlIndexes} from './vendors/mysql/catalogue.js';
 export type {MysqlIndexComponent,MysqlIndexPage} from './vendors/mysql/catalogue.js';
 
+export {listMysqlKeys} from './vendors/mysql/catalogue.js';
+export type {MysqlKeyComponent,MysqlKeyPage} from './vendors/mysql/catalogue.js';
+
+export {listMysqlConstraints} from './vendors/mysql/catalogue.js';
+export type {MysqlConstraint,MysqlConstraintType,MysqlConstraintPage,MysqlReferentialAction} from './vendors/mysql/catalogue.js';
+
+export {listMysqlDependencies} from './vendors/mysql/catalogue.js';
+export type {MysqlDependency,MysqlDependencyDirection,MysqlDependencyPage} from './vendors/mysql/catalogue.js';
+
+export {mysqlSavepoint} from './vendors/mysql/transaction.js';
+export type {MysqlSavepointAction} from './vendors/mysql/transaction.js';
+
+export {readMysqlSessionState} from './vendors/mysql/session-state.js';
+export type {MysqlSessionState} from './vendors/mysql/session-state.js';
 export {MysqlDecimal} from './vendors/mysql/decimal.js';
