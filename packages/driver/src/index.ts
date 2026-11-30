@@ -47,3 +47,6 @@ export type {MysqlTrigger,MysqlTriggerPage} from './vendors/mysql/catalogue.js';
 
 export {listMysqlEvents} from './vendors/mysql/catalogue.js';
 export type {MysqlEvent,MysqlEventPage,MysqlEventSchedule} from './vendors/mysql/catalogue.js';
+
+export {listMysqlPartitions} from './vendors/mysql/catalogue.js';
+export type {MysqlPartition,MysqlPartitionPage} from './vendors/mysql/catalogue.js';

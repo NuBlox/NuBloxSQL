@@ -357,3 +357,15 @@ async function eventCatalogueUsage(lease:PooledRelationalSession){
  }
 }
 void eventCatalogueUsage;
+
+import {listMysqlPartitions,type MysqlPartition,type MysqlPartitionPage} from '@nublox/driver';
+async function partitionCatalogueUsage(lease:PooledRelationalSession){
+ const page:MysqlPartitionPage=await listMysqlPartitions(lease,'app','items',{limit:4,...timeout});
+ for(const partition of page.partitions){
+  const declared:MysqlPartition=partition;
+  void declared.subpartition?.ordinalPosition;
+  // @ts-expect-error immutable partition metadata
+  partition.ordinalPosition=4;
+ }
+}
+void partitionCatalogueUsage;

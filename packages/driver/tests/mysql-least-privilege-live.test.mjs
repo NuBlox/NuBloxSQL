@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents} from '../dist/index.js';
+import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions} from '../dist/index.js';
 
 // This test must never use a production database or privileged account.
 // The dedicated disposable fixture is installed explicitly by CI.
@@ -225,5 +225,16 @@ secured('a schema SELECT grant does not expose event declarations',async()=>{
  try{
   await readValue(db);
   assert.deepEqual(await listMysqlEvents(db,'nublox_test'),{events:[],nextOffset:null});
+ }finally{await db.close();}
+});
+
+secured('partition catalogue respects table visibility',async()=>{
+ const db=await connectDatabase(target());
+ try{
+  const {partitions}=await listMysqlPartitions(db,'nublox_test','nbx_partition_fixture');
+  assert.deepEqual(partitions.map(p=>[p.ordinalPosition,p.method,p.subpartition]),
+   [[1,'HASH',null],[2,'HASH',null]]);
+  assert.deepEqual(await listMysqlPartitions(db,'nbx_catalogue_private','nbx_partition_fixture'),
+   {partitions:[],nextOffset:null});
  }finally{await db.close();}
 });

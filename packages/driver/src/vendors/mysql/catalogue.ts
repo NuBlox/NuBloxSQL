@@ -885,3 +885,84 @@ export async function listMysqlEvents(
     nextOffset: catalogueNextOffset(events.length, limit, offset)
   });
 }
+
+/** One partition, or one subpartition of a table with composite partitioning. */
+export interface MysqlPartition {
+  readonly schema: string;
+  readonly table: string;
+  readonly name: string;
+  readonly ordinalPosition: number;
+  readonly method: string;
+  readonly expression: string | null;
+  readonly description: string | null;
+  readonly subpartition: {
+    readonly name: string;
+    readonly ordinalPosition: number;
+    readonly method: string;
+    readonly expression: string | null;
+  } | null;
+}
+
+export interface MysqlPartitionPage {
+  readonly partitions: readonly MysqlPartition[];
+  readonly nextOffset: number | null;
+}
+
+const PARTITION_FIELDS = [
+  ...['TABLE_SCHEMA', 'TABLE_NAME', 'PARTITION_NAME', 'PARTITION_METHOD',
+    'PARTITION_EXPRESSION', 'PARTITION_DESCRIPTION', 'SUBPARTITION_NAME',
+    'SUBPARTITION_METHOD', 'SUBPARTITION_EXPRESSION'].map(catalogueUtf8Field),
+  'PARTITION_ORDINAL_POSITION', 'SUBPARTITION_ORDINAL_POSITION'
+].join(', ');
+const PARTITIONS_SQL = 'SELECT ' + PARTITION_FIELDS +
+  ' FROM INFORMATION_SCHEMA.PARTITIONS WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY)' +
+  ' AND CAST(TABLE_NAME AS BINARY)=CAST(? AS BINARY) AND PARTITION_NAME IS NOT NULL' +
+  ' ORDER BY PARTITION_ORDINAL_POSITION, SUBPARTITION_ORDINAL_POSITION LIMIT ? OFFSET ?';
+
+/** List visible partition declarations for one exact persistent table. */
+export async function listMysqlPartitions(
+  session: RelationalSession | PooledRelationalSession,
+  schema: string,
+  table: string,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlPartitionPage> {
+  const {rows, limit, offset} = await readMysqlTableCatalogue(session, schema, table, options, PARTITIONS_SQL);
+  const partitions: MysqlPartition[] = [];
+  let previousPosition = 0;
+  let previousName: string | undefined;
+  let previousSubposition = 0;
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 11)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL partition catalogue row');
+    const [owner, object, name, method, expression, description, subname, submethod, subexpression] =
+      row.slice(0, 9).map(decodeCatalogueUtf8);
+    const position = positiveCatalogueInteger(row[9]);
+    const subposition = positiveCatalogueInteger(row[10]);
+    if (owner !== schema || object !== table || !catalogueText(name) || !catalogueText(method) ||
+        position === null || position < previousPosition)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL partition catalogue row');
+
+    let subpartition: MysqlPartition['subpartition'];
+    if (subname === null && submethod === null && subexpression === null && row[10] === null) {
+      subpartition = null;
+    } else if (catalogueText(subname) && catalogueText(submethod) && subposition !== null) {
+      subpartition = Object.freeze({name: subname, ordinalPosition: subposition,
+        method: submethod, expression: subexpression});
+    } else {
+      throw fail('PROTOCOL_ERROR','Invalid MySQL subpartition catalogue row');
+    }
+
+    if (position === previousPosition && (name !== previousName || previousSubposition === 0 ||
+        !subpartition || subpartition.ordinalPosition <= previousSubposition))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL partition catalogue order');
+    previousPosition = position;
+    previousName = name;
+    previousSubposition = subpartition?.ordinalPosition ?? 0;
+    partitions.push(Object.freeze({schema, table, name, method, ordinalPosition: position,
+      expression, description, subpartition}));
+  }
+  return Object.freeze({
+    partitions: Object.freeze(partitions.slice(0, limit)),
+    nextOffset: catalogueNextOffset(partitions.length, limit, offset)
+  });
+}

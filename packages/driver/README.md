@@ -790,3 +790,7 @@ for (const parameter of page.parameters) console.log(parameter.mode, parameter.n
 ### Native MySQL event discovery
 
 `listMysqlEvents(session, schema, options?)` lists the visible scheduled events in an exact schema. Each row carries the event status, completion policy, defining time zone and one-time or recurring schedule. The API preserves schedule timestamps as strings in that time zone and retains MySQL's interval value and unit. The same page bounds and operation options apply as for schema discovery. MySQL applies the caller's `EVENT` privileges to visibility. See [MySQL INFORMATION_SCHEMA.EVENTS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-events-table.html).
+
+### Native MySQL partition discovery
+
+`listMysqlPartitions(session, schema, table, options?)` lists declared partitions for an exact persistent table. A partition with subpartitions returns one row per subpartition in server ordinal order. Rows preserve partition methods, expressions and any range or list descriptions. Use the same page bounds and operation options as schema discovery. An empty page can represent an unpartitioned, missing or inaccessible table. See [MySQL INFORMATION_SCHEMA.PARTITIONS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-partitions-table.html).

@@ -30,3 +30,8 @@ CREATE PROCEDURE nbx_catalogue_private.nbx_hidden_routine(IN input_value INT) SQ
 -- Keep the event inert so the fixture tests only catalogue visibility.
 CREATE EVENT nublox_test.nbx_restricted_fixture_event
   ON SCHEDULE AT CURRENT_TIMESTAMP + INTERVAL 1 DAY DISABLE DO SELECT 1;
+
+CREATE TABLE nublox_test.nbx_partition_fixture (id INT PRIMARY KEY)
+  PARTITION BY HASH (id) PARTITIONS 2;
+CREATE TABLE nbx_catalogue_private.nbx_partition_fixture (id INT PRIMARY KEY)
+  PARTITION BY HASH (id) PARTITIONS 2;

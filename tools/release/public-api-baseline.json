@@ -101,6 +101,12 @@
       "imported": "listMysqlKeys"
     },
     {
+      "name": "listMysqlPartitions",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlPartitions"
+    },
+    {
       "name": "listMysqlRoutineParameters",
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
@@ -261,6 +267,18 @@
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "MysqlKeyPage"
+    },
+    {
+      "name": "MysqlPartition",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlPartition"
+    },
+    {
+      "name": "MysqlPartitionPage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlPartitionPage"
     },
     {
       "name": "MysqlReferentialAction",
