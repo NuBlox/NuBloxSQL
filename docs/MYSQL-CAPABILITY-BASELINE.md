@@ -237,3 +237,7 @@ and [MySQL implicit commits](https://dev.mysql.com/doc/refman/8.4/en/implicit-co
 ### WP20 / NBX-019 declared column attributes
 
 `listMysqlColumns` reports `visible` for implicit column-list visibility and `generation` for virtual or stored generated columns. Generation includes the declared expression and storage mode. Ordinary columns, including those with a generated default, report a null generation. Current results include both attributes. Their declaration permits older consumer-created metadata objects. See [MySQL INFORMATION_SCHEMA.COLUMNS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-columns-table.html).
+
+### WP20 / NBX-020 native object definitions
+
+`getMysqlObjectDefinition` runs the native `SHOW CREATE` form for a database, table, view, procedure, function, trigger or event. Definition text comes directly from the server under the caller's privileges and SQL mode. A server-withheld routine definition is null. Server errors for missing objects and denied privileges preserve the driver error contract. The operation serializes UTF-8 normalization and restoration on one connection under a single deadline. See [MySQL SHOW Statements](https://dev.mysql.com/doc/refman/8.4/en/show.html).

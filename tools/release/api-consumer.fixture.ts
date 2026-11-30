@@ -375,3 +375,14 @@ async function partitionCatalogueUsage(lease:PooledRelationalSession){
  }
 }
 void partitionCatalogueUsage;
+
+import {getMysqlObjectDefinition,type MysqlObjectDefinition,type MysqlObjectIdentity} from '@nublox/driver';
+async function objectDefinitionUsage(lease:PooledRelationalSession){
+ const object:MysqlObjectIdentity={kind:'view',schema:'app',name:'summary'};
+ const result:MysqlObjectDefinition=await getMysqlObjectDefinition(lease,object,timeout);
+ const ddl:string|null=result.definition;
+ void ddl;
+ // @ts-expect-error an object name is required for a view
+ await getMysqlObjectDefinition(lease,{kind:'view',schema:'app'});
+}
+void objectDefinitionUsage;

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions} from '../dist/index.js';
+import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition} from '../dist/index.js';
 
 // This test must never use a production database or privileged account.
 // The dedicated disposable fixture is installed explicitly by CI.
@@ -203,6 +203,8 @@ secured('routine catalogue preserves withheld bodies and hides inaccessible rout
   assert.ok(visible.routines.some(r=>r.name==='nbx_visible_routine'&&r.kind==='PROCEDURE'));
   const granted=await getMysqlRoutineDefinition(db,'nublox_test','nbx_visible_routine','PROCEDURE');
   assert.equal(granted.body,null);
+  const ddl=await getMysqlObjectDefinition(db,{kind:'procedure',schema:'nublox_test',name:'nbx_visible_routine'});
+  assert.equal(ddl.definition,null);
   const parameters=await listMysqlRoutineParameters(db,'nublox_test','nbx_visible_routine','PROCEDURE');
   assert.deepEqual(parameters.parameters.map(p=>[p.ordinalPosition,p.mode,p.name,p.dataType]),
    [[1,'IN','input_value','int']]);
