@@ -332,10 +332,14 @@ export interface MysqlKeyPage {
   readonly nextOffset: number | null;
 }
 
-const KEY_SQL = [
+const KEY_SELECT = [
   'SELECT TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION, COLUMN_NAME,',
   'REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME, POSITION_IN_UNIQUE_CONSTRAINT',
   'FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE',
+].join(' ');
+
+const KEY_SQL = [
+  KEY_SELECT,
   'WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY)',
   'AND CAST(TABLE_NAME AS BINARY)=CAST(? AS BINARY)',
   "AND (CAST(CONSTRAINT_NAME AS BINARY)=CAST('PRIMARY' AS BINARY) OR REFERENCED_TABLE_NAME IS NOT NULL)",
@@ -354,35 +358,42 @@ export async function listMysqlKeys(
   const components: MysqlKeyComponent[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
-    if (!Array.isArray(row) || row.length !== 9)
-      throw fail('PROTOCOL_ERROR', 'Invalid MySQL key catalogue row');
-    const [owner, object, name, ordinal, column, targetSchema, targetTable, targetColumn, targetOrdinal] = row;
-    const position = positiveCatalogueInteger(ordinal);
-    if (owner !== schema || object !== table || !catalogueText(name) || !catalogueText(column) || position === null)
-      throw fail('PROTOCOL_ERROR', 'Invalid MySQL key catalogue row');
-
-    const source = {schema, table, name, position, column};
-    let component: MysqlKeyComponent;
-    if (targetSchema === null && targetTable === null && targetColumn === null && targetOrdinal === null && name === 'PRIMARY') {
-      component = {...source, type: 'PRIMARY KEY', reference: null};
-    } else {
-      const targetPosition = positiveCatalogueInteger(targetOrdinal);
-      if (!catalogueText(targetSchema) || !catalogueText(targetTable) || !catalogueText(targetColumn) ||
-          (targetOrdinal !== null && targetPosition === null))
-        throw fail('PROTOCOL_ERROR', 'Invalid MySQL foreign key reference');
-      component = {...source, type: 'FOREIGN KEY', reference: Object.freeze({
-        schema: targetSchema, table: targetTable, column: targetColumn, position: targetPosition
-      })};
-    }
-    const identity = JSON.stringify([component.type, name, position]);
+    const component = parseMysqlKeyComponent(row);
+    if (component.schema !== schema || component.table !== table)
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL key catalogue identity');
+    const identity = JSON.stringify([component.type, component.name, component.position]);
     if (seen.has(identity)) throw fail('PROTOCOL_ERROR', 'Duplicate MySQL key component');
     seen.add(identity);
-    components.push(Object.freeze(component));
+    components.push(component);
   }
   return Object.freeze({
     components: Object.freeze(components.slice(0, limit)),
     nextOffset: catalogueNextOffset(components.length, limit, offset)
   });
+}
+
+function parseMysqlKeyComponent(row: unknown): MysqlKeyComponent {
+  if (!Array.isArray(row) || row.length !== 9)
+    throw fail('PROTOCOL_ERROR', 'Invalid MySQL key catalogue row');
+  const [owner, object, name, ordinal, column, targetSchema, targetTable, targetColumn, targetOrdinal] = row;
+  const position = positiveCatalogueInteger(ordinal);
+  if (!catalogueText(owner) || !catalogueText(object) || !catalogueText(name) || !catalogueText(column) || position === null)
+    throw fail('PROTOCOL_ERROR', 'Invalid MySQL key catalogue row');
+
+  const source = {schema: owner, table: object, name, position, column};
+  let component: MysqlKeyComponent;
+  if (targetSchema === null && targetTable === null && targetColumn === null && targetOrdinal === null && name === 'PRIMARY') {
+    component = {...source, type: 'PRIMARY KEY', reference: null};
+  } else {
+    const targetPosition = positiveCatalogueInteger(targetOrdinal);
+    if (!catalogueText(targetSchema) || !catalogueText(targetTable) || !catalogueText(targetColumn) ||
+        (targetOrdinal !== null && targetPosition === null))
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL foreign key reference');
+    component = {...source, type: 'FOREIGN KEY', reference: Object.freeze({
+      schema: targetSchema, table: targetTable, column: targetColumn, position: targetPosition
+    })};
+  }
+  return Object.freeze(component);
 }
 
 export type MysqlConstraintType = 'PRIMARY KEY' | 'FOREIGN KEY' | 'UNIQUE' | 'CHECK';
@@ -483,6 +494,61 @@ export async function listMysqlConstraints(
   });
 }
 
+export type MysqlDependencyDirection = 'incoming' | 'outgoing';
+export type MysqlDependency = Extract<MysqlKeyComponent, {type: 'FOREIGN KEY'}>;
+
+export interface MysqlDependencyPage {
+  readonly dependencies: readonly MysqlDependency[];
+  readonly nextOffset: number | null;
+}
+
+const DEPENDENCY_SQL: Readonly<Record<MysqlDependencyDirection, string>> = {
+  incoming: [
+    KEY_SELECT,
+    'WHERE CAST(REFERENCED_TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY)',
+    'AND CAST(REFERENCED_TABLE_NAME AS BINARY)=CAST(? AS BINARY)',
+    'ORDER BY CAST(TABLE_SCHEMA AS BINARY), CAST(TABLE_NAME AS BINARY),',
+    'CAST(CONSTRAINT_NAME AS BINARY), ORDINAL_POSITION LIMIT ? OFFSET ?'
+  ].join(' '),
+  outgoing: [
+    KEY_SELECT,
+    'WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY)',
+    'AND CAST(TABLE_NAME AS BINARY)=CAST(? AS BINARY) AND REFERENCED_TABLE_NAME IS NOT NULL',
+    'ORDER BY CAST(CONSTRAINT_NAME AS BINARY), ORDINAL_POSITION LIMIT ? OFFSET ?'
+  ].join(' ')
+};
+
+/** Read direct foreign key edges incident to an exact table, one row per column pair. */
+export async function listMysqlDependencies(
+  session: RelationalSession | PooledRelationalSession,
+  schema: string,
+  table: string,
+  direction: MysqlDependencyDirection,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlDependencyPage> {
+  if (direction !== 'incoming' && direction !== 'outgoing')
+    throw fail('INVALID_INPUT', 'Invalid MySQL dependency direction');
+  const {rows, limit, offset} = await readMysqlTableCatalogue(session, schema, table, options, DEPENDENCY_SQL[direction]);
+  const dependencies: MysqlDependency[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const key = parseMysqlKeyComponent(row);
+    if (key.type !== 'FOREIGN KEY')
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL dependency key type');
+    const endpoint = direction === 'incoming' ? key.reference : key;
+    if (endpoint.schema !== schema || endpoint.table !== table)
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL dependency endpoint');
+    const identity = JSON.stringify([key.schema, key.table, key.name, key.position]);
+    if (seen.has(identity)) throw fail('PROTOCOL_ERROR', 'Duplicate MySQL dependency component');
+    seen.add(identity);
+    dependencies.push(key);
+  }
+  return Object.freeze({
+    dependencies: Object.freeze(dependencies.slice(0, limit)),
+    nextOffset: catalogueNextOffset(dependencies.length, limit, offset)
+  });
+}
+
 export type MysqlRoutineKind = 'PROCEDURE' | 'FUNCTION';
 
 export interface MysqlRoutine {
@@ -504,20 +570,45 @@ export interface MysqlRoutineDefinition extends MysqlRoutine {
   readonly body: string | null;
 }
 
-const ROUTINE_FIELDS = 'ROUTINE_SCHEMA, ROUTINE_NAME, ROUTINE_TYPE, ' +
-  "CASE WHEN ROUTINE_TYPE='FUNCTION' THEN DTD_IDENTIFIER ELSE NULL END, SECURITY_TYPE, IS_DETERMINISTIC";
+// Normalize MySQL's catalogue text before binary transfer so session result
+// charset conversion cannot alter routine names, types, or source text.
+function routineUtf8Field(expression: string): string {
+  return 'CAST(CONVERT(' + expression + ' USING utf8mb4) AS BINARY)';
+}
+
+const ROUTINE_FIELDS = [
+  'ROUTINE_SCHEMA', 'ROUTINE_NAME', 'ROUTINE_TYPE',
+  "CASE WHEN ROUTINE_TYPE='FUNCTION' THEN DTD_IDENTIFIER ELSE NULL END",
+  'SECURITY_TYPE', 'IS_DETERMINISTIC'
+].map(routineUtf8Field).join(', ');
 const ROUTINE_SCOPE = ' FROM INFORMATION_SCHEMA.ROUTINES WHERE CAST(ROUTINE_SCHEMA AS BINARY)=CAST(? AS BINARY)';
 const ROUTINE_LIST_SQL = 'SELECT ' + ROUTINE_FIELDS + ROUTINE_SCOPE +
   ' ORDER BY CAST(ROUTINE_NAME AS BINARY), CAST(ROUTINE_TYPE AS BINARY) LIMIT ? OFFSET ?';
 
 const MAX_ROUTINE_BODY_BYTES = 1_048_576;
+const ROUTINE_BODY = routineUtf8Field('ROUTINE_DEFINITION');
+const ROUTINE_BODY_LENGTH = 'OCTET_LENGTH(' + ROUTINE_BODY + ')';
 const ROUTINE_BODY_SQL = 'SELECT ' + ROUTINE_FIELDS +
-  ', CASE WHEN OCTET_LENGTH(ROUTINE_DEFINITION)<=' + MAX_ROUTINE_BODY_BYTES +
-  ' THEN ROUTINE_DEFINITION ELSE NULL END, OCTET_LENGTH(ROUTINE_DEFINITION)' + ROUTINE_SCOPE +
+  ', CASE WHEN ' + ROUTINE_BODY_LENGTH + '<=' + MAX_ROUTINE_BODY_BYTES +
+  ' THEN ' + ROUTINE_BODY + ' ELSE NULL END, ' + ROUTINE_BODY_LENGTH + ROUTINE_SCOPE +
   ' AND CAST(ROUTINE_NAME AS BINARY)=CAST(? AS BINARY) AND ROUTINE_TYPE=? LIMIT ? OFFSET ?';
 
+const routineUtf8 = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
+
+function decodeRoutineText(value: unknown): string | null {
+  if (value === null) return null;
+  if (!Buffer.isBuffer(value))
+    throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine text field');
+  try {
+    return routineUtf8.decode(value);
+  } catch {
+    throw fail('PROTOCOL_ERROR','Invalid UTF-8 in MySQL stored routine field');
+  }
+}
+
 function decodeRoutine(row: readonly unknown[], schema: string): MysqlRoutine {
-  const [owner, name, kind, returnType, securityType, deterministic] = row;
+  const [owner, name, kind, returnType, securityType, deterministic] =
+    row.slice(0, 6).map(decodeRoutineText);
   if (owner !== schema || !catalogueText(name) || (kind !== 'PROCEDURE' && kind !== 'FUNCTION') ||
       (securityType !== 'DEFINER' && securityType !== 'INVOKER') ||
       (deterministic !== 'YES' && deterministic !== 'NO') ||
@@ -570,14 +661,16 @@ export async function getMysqlRoutineDefinition(
   const routine = decodeRoutine(row, schema);
   if (routine.name !== name || routine.kind !== kind)
     throw fail('PROTOCOL_ERROR','Unexpected MySQL stored routine identity');
-  const body = row[6];
+  const rawBody = row[6];
   const rawLength = row[7];
-  if (rawLength === null && body === null) return Object.freeze({...routine, body: null});
+  if (rawLength === null && rawBody === null) return Object.freeze({...routine, body: null});
   const length = typeof rawLength === 'bigint' ? Number(rawLength) : rawLength;
   if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0)
     throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine body length');
   if (length > MAX_ROUTINE_BODY_BYTES)
     throw fail('RESOURCE_LIMIT','MySQL stored routine body exceeds the discovery limit');
-  if (typeof body !== 'string') throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine body');
+  if (!Buffer.isBuffer(rawBody) || rawBody.length !== length)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL stored routine body');
+  const body = decodeRoutineText(rawBody);
   return Object.freeze({...routine, body});
 }

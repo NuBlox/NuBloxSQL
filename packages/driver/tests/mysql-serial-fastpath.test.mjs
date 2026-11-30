@@ -42,7 +42,8 @@ function open(options){
   const stream=new PacketStream(socket);
   const session=new MysqlSession(stream,socket,{
     engine:'mysql',host:'127.0.0.1',port:3306,user:'fixture',
-    password:'',database:'',security:'isolated-local',timeoutMs:5000
+    password:'',database:'',security:'isolated-local',timeoutMs:5000,
+    queueTimeoutMs:options?.queueTimeoutMs
   },{
     version:'8.4.11-fixture',plugin:'caching_sha2_password',
     seed:Buffer.alloc(20),id:1,flags:0
@@ -125,4 +126,35 @@ test('shutdown interrupts active command and rejects FIFO backlog without late w
     x.reason.code==='CONNECTION_CLOSED'));
   assert.equal(socket.commands,1);
   assert.equal(socket.destroyed,true);
+});
+
+test('queue deadline expires without transmitting or interrupting the active command',{timeout:5000},async()=>{
+  const {socket,session}=open({holdFirst:true,queueTimeoutMs:100});
+  try{
+    const active=session.healthCheckForPool(5000);
+    await microtasks();
+    await assert.rejects(session.healthCheckForPool(5000),e=>e.code==='TIMEOUT');
+    assert.equal(socket.commands,1);
+    assert.equal(session.closed,false);
+    socket.release();
+    await active;
+    await session.healthCheckForPool(5000);
+    assert.equal(socket.commands,2);
+  }finally{await session.close();}
+});
+
+test('queue drain rejects an expired command before a due timeout callback runs',{timeout:5000},async()=>{
+  const {socket,session}=open({holdFirst:true,queueTimeoutMs:100});
+  try{
+    const active=session.healthCheckForPool(5000);
+    await microtasks();
+    const expired=assert.rejects(session.healthCheckForPool(5000),e=>e.code==='TIMEOUT');
+    // Force the deadline to pass without letting the event loop run timers.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,125);
+    socket.release();
+    await active;
+    await expired;
+    assert.equal(socket.commands,1);
+    assert.equal(session.closed,false);
+  }finally{await session.close();}
 });

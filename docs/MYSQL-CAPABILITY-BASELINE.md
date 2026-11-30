@@ -49,7 +49,7 @@ Source paths are relative to packages/driver/src; test paths are relative to pac
 | C22 | Protocol fault handling and parser mutation | P | vendors/mysql/protocol/*, adapter.ts | mysql-parser-mutation.test.mjs, mysql-fault-matrix.test.mjs, mysql-wire-fault-live.test.mjs | S1 / E1,E6 | WP10 coverage-guided fuzzing; existing deterministic corpus not replaced |
 | C23 | Native error taxonomy and redaction | P | core/errors.ts, vendors/mysql/errors.ts, protocol/results.ts | mysql-decoder-classification.test.mjs, mysql-session-fatal-live.test.mjs | S1 / E1,E3 | WP10 redaction and classification audit |
 | C24 | Server identity and capability discovery | P | core/contracts.ts, core/capabilities.ts, vendors/mysql/capabilities.ts | mysql-connection-identity.test.mjs | S4 / E1,E2 | Four static capability identifiers; negotiated feature/deployment matrix |
-| C25 | Schema/catalogue discovery API | N | vendors/mysql/metadata.ts, models/relational.ts (no dedicated catalogue API) | Dedicated contract not observed | S4 / none | WP20 bound INFORMATION_SCHEMA queries; privilege visibility |
+| C25 | Schema/catalogue discovery API | P | vendors/mysql/catalogue.ts | mysql-catalogue.test.mjs, mysql-routines.test.mjs, mysql-least-privilege-live.test.mjs | S4 / WP20 sections below | Bound schema, table/view, column, index, constraint, direct foreign-key dependency and routine discovery. Parameters, triggers, events, partitions, tablespaces and additional definitions remain open. |
 | C26 | Batch execution and large-value upload API | N | models/relational.ts, protocol/commands.ts (existing per-command bound execution) | Dedicated contract not observed | S2 / none | WP20 semantics and limits; no unsafe interpolation |
 | C27 | Unix socket / managed-cloud identity / compression | N | core/contracts.ts, vendors/mysql/configuration.ts (TCP target only) | Dedicated contract not observed | S4,S6 / none | WP20/WP60 prioritise after security and demand analysis |
 | C28 | Package installation and public API | P | index.ts, package.json, core/contracts.ts | package-consumer.test.mjs | DRIVER / E8 | WP50 stable version, compatibility, docs |
@@ -127,6 +127,55 @@ Add bounded native prepared STATISTICS reads using exact bound schema/table name
 
 `listMysqlConstraints(session, schema, table, options?)` returns visible primary, foreign, unique and check constraints, one immutable row per constraint. CHECK rows include server-reported enforcement and the expression when visible. Foreign key rows include server-reported update and delete actions when visible. Use `listMysqlKeys` for foreign and primary key columns and `listMysqlIndexes` for unique index components. The enforcement field describes the catalogue declaration. Runtime session settings can affect statement enforcement. See [TABLE_CONSTRAINTS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-table-constraints-table.html), [CHECK_CONSTRAINTS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-check-constraints-table.html), and [REFERENTIAL_CONSTRAINTS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-referential-constraints-table.html).
 
+### WP20 / C25 direct foreign key dependencies
+
+`listMysqlDependencies(session, schema, table, direction, options?)` pages through incoming or outgoing foreign key column pairs for a visible catalogue table. Each pair identifies the referencing table and column and the referenced table and column, including cross-schema and self-referential edges. Group components by referencing schema, table and constraint name to assemble composite edges. A self-reference appears in both directions. The API reads direct declared relationships from the caller's privilege-scoped catalogue. Transitive closure, view dependency analysis, and a consistent schema snapshot are outside this contract. See [KEY_COLUMN_USAGE](https://dev.mysql.com/doc/refman/8.4/en/information-schema-key-column-usage-table.html) and [MySQL foreign key constraints](https://dev.mysql.com/doc/refman/8.4/en/create-table-foreign-keys.html).
+
+### WP20 managed transaction controls
+
+Pass `isolationLevel` and optionally `accessMode` to `session.transaction(work, options)` on a direct session or pooled lease. The isolation override uses the server's next-transaction scope. Access mode applies to the current managed transaction. An uncertain start after configuring isolation discards the connection to prevent state leakage. For partial rollback, use `mysqlSavepoint(tx, name)`, `mysqlSavepoint(tx, name, 'rollback')` or `mysqlSavepoint(tx, name, 'release')` inside the callback. Savepoint names accept 1–64 ASCII letters, digits and underscores and must begin with a letter or underscore. MySQL owns reuse, rollback and release semantics. See [SET TRANSACTION](https://dev.mysql.com/doc/refman/8.4/en/set-transaction.html) and [SAVEPOINT](https://dev.mysql.com/doc/refman/8.4/en/savepoint.html).
+
+### WP20 MySQL session state observation
+
+`readMysqlSessionState(session, options?)` returns an immutable point-in-time snapshot of the active schema, autocommit, native transaction status, session transaction defaults, time zone, SQL mode, and character-set settings. It runs one prepared read on the direct or leased connection. The transaction defaults can differ from an active transaction's overrides. The snapshot describes the server response to the read. Subsequent operations may change state, and the driver does not cache this result or use it to change decoding. The read works independently of the server's configurable notification trackers. See [MySQL server system variables](https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html) and [server tracking of client session state](https://dev.mysql.com/doc/refman/8.4/en/session-state-tracking.html).
+
+The session snapshot normalizes textual fields inside MySQL before transfer. This preserves Unicode schema names when the caller sets `character_set_results` to binary or a more limited character set.
+
+### WP20 native exact DECIMAL binding
+
+Use `new MysqlDecimal('12345678901234567890.001')` where a prepared query, statement or cursor accepts a `BindValue`. The driver sends the exact fixed-point text as native `MYSQL_TYPE_NEWDECIMAL`. The input accepts an optional minus sign, an integer part and an optional fractional part, up to 65 total digits and 30 fractional digits. Use a leading zero for fractions smaller than one. MySQL applies the target expression and column's rounding or range rules. Both result protocols continue to expose DECIMAL values as lossless strings that can be supplied to the constructor. See [MySQL fixed-point types](https://dev.mysql.com/doc/refman/8.4/en/fixed-point-types.html), [COM_STMT_EXECUTE](https://dev.mysql.com/doc/dev/mysql-server/8.4.11/page_protocol_com_stmt_execute.html), and [binary protocol values](https://dev.mysql.com/doc/dev/mysql-server/8.4.11/page_protocol_binary_resultset.html).
+
+### WP20 native bulk INSERT batch
+
+`insertMysqlRows(executor, {schema, table, columns}, rows, options?)` sends one prepared multi-row INSERT. Every value is bound and each identifier is quoted. The batch shares the existing prepared limit of 64 total values, so divide 64 by the column count to determine the largest batch. The returned acknowledgement preserves the native affected-row count, insert ID and warnings. For multiple batches on InnoDB, call the helper with the transaction callback's executor and pass operation options to the enclosing transaction. MySQL determines statement failure and durability from the storage engine and transaction context. The helper sends each batch once, with no file transfer or automatic subdivision. See [MySQL INSERT syntax](https://dev.mysql.com/doc/refman/8.4/en/insert.html) and [INSERT optimisation](https://dev.mysql.com/doc/refman/8.4/en/insert-optimization.html).
+
+### WP30 binary result decoding
+
+A CPU profile of eight 2,000-sample internal rounds identified binary row decoding as the largest named driver frame (198 ms self time in the sampled profile). The decoder now reads the NULL bitmap and DECIMAL directly from the packet buffer. It keeps the same reserved-bit, length, decimal grammar and trailing-byte checks. See the [MySQL 8.4 binary resultset specification](https://dev.mysql.com/doc/dev/mysql-server/8.4.11/page_protocol_binary_resultset.html).
+
+Baseline commit `053b1cf`. Paired runs used Node 24.22.3 on the same Linux x64 environment, alternating baseline and candidate across eight rounds, with a warm-up and an explicit GC before each sample. The synthetic sample decoded and materialized 256,000 mixed integer, character and DECIMAL rows per round. The isolated MySQL 8.4.13 sample used 75 cached prepared reads per round, each returning 1,000 rows of the same types.
+
+| Workload | Baseline rows/s by round | Candidate rows/s by round | Median baseline → candidate |
+| --- | --- | --- | --- |
+| Synthetic decoder | 1842729, 1714189, 1708692, 1880860, 1861132, 2020843, 1875124, 1933980 | 2011853, 2027201, 2101310, 2203286, 2028476, 2327053, 1883225, 2169318 | 1,868,128 → 2,064,893 |
+| Isolated live cached mixed rows | 291986, 401455, 244080, 400657, 444264, 425901, 508556, 478058 | 462270, 329550, 546892, 473839, 527057, 579590, 505021, 604906 | 413,678 → 516,039 |
+
+Median client CPU time per live sample was 208 ms baseline and 152 ms candidate. The general isolated live smoke profile passed on both revisions and returned lower throughput in its candidate run. The smoke runs were unpaired. Results describe the measured workloads on this host. The matched competitor, verified-TLS and release hardware programme measurements remain outstanding.
+
+### WP20 / NBX-015 native transaction tracker decoding
+
+Negotiated command OK and replacement EOF packets now decode the eight
+position flags of the transaction state tracker. The transaction
+characteristics tracker preserves the server's length-encoded text, including
+an empty payload. The driver never executes characteristics received from
+the server. Absence of a notification conveys no authoritative state.
+On MySQL 8.4.13, a connection which switched from CHARACTERISTICS to OFF
+still emitted state records for a subsequent explicit transaction in the
+local fixture. This increment treats observed records as per-response
+notifications and leaves transaction ownership with the existing native
+status checks. See the [MySQL C API tracker contract](https://dev.mysql.com/doc/c-api/8.4/en/mysql-session-track-get-first.html)
+and [server tracker configuration](https://dev.mysql.com/doc/refman/8.4/en/session-state-tracking.html).
+
 ### WP20 / NBX-019–020 stored routine catalogue
 
 `listMysqlRoutines` pages through the stored procedures and functions visible
@@ -137,3 +186,5 @@ visible row. A null body on a returned row means MySQL withheld the body.
 Bodies above 1 MiB are rejected without returning their contents. This is
 routine body retrieval, with parameter discovery and complete DDL retrieval
 still pending. See the [MySQL ROUTINES view](https://dev.mysql.com/doc/refman/8.4/en/information-schema-routines-table.html).
+
+Routine names, types and visible definitions are transferred as UTF-8 binary fields so session result charset conversion preserves catalogue text. The 1 MiB limit applies to the normalized body bytes.

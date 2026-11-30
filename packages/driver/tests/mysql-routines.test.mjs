@@ -2,8 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {connectDatabase,getMysqlRoutineDefinition,listMysqlRoutines} from '../dist/index.js';
 
-const procedure=['app','same','PROCEDURE',null,'DEFINER','NO'];
-const fn=['app','same','FUNCTION','decimal(16,2)','INVOKER','YES'];
+const binary=value=>typeof value==='string'?Buffer.from(value):value;
+const procedure=['app','same','PROCEDURE',null,'DEFINER','NO'].map(binary);
+const fn=['app','same','FUNCTION','decimal(16,2)','INVOKER','YES'].map(binary);
 
 test('routine discovery binds exact identity, preserves privileges and bounds body retrieval',async()=>{
  const calls=[];
@@ -20,10 +21,14 @@ test('routine discovery binds exact identity, preserves privileges and bounds bo
  rows=[[...procedure,null,null]];
  assert.equal((await getMysqlRoutineDefinition(session,'app','same','PROCEDURE')).body,null);
  assert.deepEqual(calls[1][1],['app','same','PROCEDURE',2,0]);
- rows=[[...procedure,'BEGIN END',9n]];
+ rows=[[...procedure,Buffer.from('BEGIN END'),9n]];
  assert.equal((await getMysqlRoutineDefinition(session,'app','same','PROCEDURE')).body,'BEGIN END');
  rows=[[...procedure,null,1_048_577n]];
  await assert.rejects(getMysqlRoutineDefinition(session,'app','same','PROCEDURE'),e=>e.code==='RESOURCE_LIMIT');
+ rows=[[...procedure,Buffer.from([0xc0]),1n]];
+ await assert.rejects(getMysqlRoutineDefinition(session,'app','same','PROCEDURE'),e=>e.code==='PROTOCOL_ERROR');
+ rows=[[...procedure,Buffer.from('BEGIN END'),8n]];
+ await assert.rejects(getMysqlRoutineDefinition(session,'app','same','PROCEDURE'),e=>e.code==='PROTOCOL_ERROR');
  rows=[fn,fn];
  await assert.rejects(listMysqlRoutines(session,'app'),e=>e.code==='PROTOCOL_ERROR');
  rows=[];
@@ -52,6 +57,14 @@ live('MySQL routine discovery reads procedures, functions and their source under
   const definition=await getMysqlRoutineDefinition(db,'nbx_catalogue_routines','a_function','FUNCTION');
   assert.match(definition.body,/RETURN 12\.50/i);
   assert.equal(await getMysqlRoutineDefinition(db,'nbx_catalogue_routines','missing','PROCEDURE'),null);
+  await db.queryText("CREATE PROCEDURE nbx_catalogue_routines.`会話`() SELECT '会話'");
+  for(const encoding of ['binary','latin1']){
+   await db.queryText(`SET SESSION character_set_results='${encoding}'`);
+   const {routines}=await listMysqlRoutines(db,'nbx_catalogue_routines');
+   assert.ok(routines.some(routine=>routine.name==='会話'));
+   const unicode=await getMysqlRoutineDefinition(db,'nbx_catalogue_routines','会話','PROCEDURE');
+   assert.match(unicode.body,/会話/u);
+  }
  }finally{
   try{if(schema)await db.queryText('DROP DATABASE nbx_catalogue_routines');}
   finally{await db.close();}

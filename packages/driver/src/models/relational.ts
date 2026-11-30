@@ -41,6 +41,15 @@ export interface RowStreamOptions extends CursorOptions {
   /** Max queued Readable row objects, integer 1–32 (default 8). */
   readonly highWaterMark?:number;
 }
+export type TransactionIsolationLevel = 'read-uncommitted' | 'read-committed' | 'repeatable-read' | 'serializable';
+
+export interface TransactionOptions extends OperationOptions {
+  /** Isolation override for this transaction only. */
+  readonly isolationLevel?: TransactionIsolationLevel;
+  /** Access mode override for this transaction only. */
+  readonly accessMode?: 'read-only' | 'read-write';
+}
+
 export interface RelationalTransaction {
   query(sql:string,parameters?:readonly BindValue[]):Promise<QueryResult>;
   queryResults(sql:string,parameters?:readonly BindValue[]):Promise<QueryResult[]>;
@@ -68,7 +77,7 @@ export interface RelationalSession {
     work:(rows:RelationalRowStream)=>Promise<T>,
     options?:RowStreamOptions
   ):Promise<T>;
-  transaction<T>(work:(transaction:RelationalTransaction)=>Promise<T>,options?:OperationOptions):Promise<T>;
+  transaction<T>(work:(transaction:RelationalTransaction)=>Promise<T>,options?:TransactionOptions):Promise<T>;
   /** Immediately closes the connection; interrupts any active operation. */
   close():Promise<void>;
 }

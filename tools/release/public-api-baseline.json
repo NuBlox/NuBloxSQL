@@ -53,6 +53,12 @@
       "imported": "getMysqlRoutineDefinition"
     },
     {
+      "name": "insertMysqlRows",
+      "kind": "value",
+      "from": "./vendors/mysql/bulk-insert.js",
+      "imported": "insertMysqlRows"
+    },
+    {
       "name": "listMysqlColumns",
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
@@ -63,6 +69,12 @@
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "listMysqlConstraints"
+    },
+    {
+      "name": "listMysqlDependencies",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlDependencies"
     },
     {
       "name": "listMysqlIndexes",
@@ -125,10 +137,34 @@
       "imported": "MysqlConstraintType"
     },
     {
+      "name": "MysqlDecimal",
+      "kind": "value",
+      "from": "./vendors/mysql/decimal.js",
+      "imported": "MysqlDecimal"
+    },
+    {
       "name": "MysqlDeclaredColumn",
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "MysqlDeclaredColumn"
+    },
+    {
+      "name": "MysqlDependency",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlDependency"
+    },
+    {
+      "name": "MysqlDependencyDirection",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlDependencyDirection"
+    },
+    {
+      "name": "MysqlDependencyPage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlDependencyPage"
     },
     {
       "name": "MysqlIndexComponent",
@@ -141,6 +177,12 @@
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "MysqlIndexPage"
+    },
+    {
+      "name": "MysqlInsertTarget",
+      "kind": "type",
+      "from": "./vendors/mysql/bulk-insert.js",
+      "imported": "MysqlInsertTarget"
     },
     {
       "name": "MysqlKeyComponent",
@@ -185,6 +227,18 @@
       "imported": "MysqlRoutinePage"
     },
     {
+      "name": "mysqlSavepoint",
+      "kind": "value",
+      "from": "./vendors/mysql/transaction.js",
+      "imported": "mysqlSavepoint"
+    },
+    {
+      "name": "MysqlSavepointAction",
+      "kind": "type",
+      "from": "./vendors/mysql/transaction.js",
+      "imported": "MysqlSavepointAction"
+    },
+    {
       "name": "MysqlSchema",
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
@@ -207,6 +261,12 @@
       "kind": "value",
       "from": "./vendors/mysql/adapter.js",
       "imported": "MysqlSession"
+    },
+    {
+      "name": "MysqlSessionState",
+      "kind": "type",
+      "from": "./vendors/mysql/session-state.js",
+      "imported": "MysqlSessionState"
     },
     {
       "name": "MysqlTable",
@@ -257,6 +317,12 @@
       "imported": "QueryResult"
     },
     {
+      "name": "readMysqlSessionState",
+      "kind": "value",
+      "from": "./vendors/mysql/session-state.js",
+      "imported": "readMysqlSessionState"
+    },
+    {
       "name": "RelationalCursor",
       "kind": "type",
       "from": "./models/relational.js",
@@ -303,6 +369,18 @@
       "kind": "type",
       "from": "./core/contracts.js",
       "imported": "SessionInfo"
+    },
+    {
+      "name": "TransactionIsolationLevel",
+      "kind": "type",
+      "from": "./models/relational.js",
+      "imported": "TransactionIsolationLevel"
+    },
+    {
+      "name": "TransactionOptions",
+      "kind": "type",
+      "from": "./models/relational.js",
+      "imported": "TransactionOptions"
     }
   ]
 }
