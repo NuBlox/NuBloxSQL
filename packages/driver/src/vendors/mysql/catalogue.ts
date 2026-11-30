@@ -136,13 +136,25 @@ export interface MysqlDeclaredColumn {
   readonly nullable:boolean;
   readonly characterSet:string|null;
   readonly collation:string|null;
+  /** Whether MySQL includes the column in implicit column lists. */
+  readonly visible?:boolean;
+  /** Generated-column storage and expression, or null for an ordinary column. */
+  readonly generation?:{
+    readonly storage:'VIRTUAL'|'STORED';
+    readonly expression:string;
+  }|null;
 }
 export interface MysqlColumnPage {
   readonly columns:readonly MysqlDeclaredColumn[];
   readonly nextOffset:number|null;
 }
-const COLUMN_SQL='SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE, CHARACTER_SET_NAME, COLLATION_NAME '+
-  'FROM INFORMATION_SCHEMA.COLUMNS WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
+const COLUMN_FIELDS=[
+  ...['TABLE_SCHEMA','TABLE_NAME','COLUMN_NAME','DATA_TYPE','COLUMN_TYPE','IS_NULLABLE',
+    'CHARACTER_SET_NAME','COLLATION_NAME','EXTRA','GENERATION_EXPRESSION'].map(catalogueUtf8Field),
+  'ORDINAL_POSITION'
+].join(', ');
+const COLUMN_SQL='SELECT '+COLUMN_FIELDS+
+  ' FROM INFORMATION_SCHEMA.COLUMNS WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
   'AND CAST(TABLE_NAME AS BINARY)=CAST(? AS BINARY) ORDER BY ORDINAL_POSITION LIMIT ? OFFSET ?';
 
 /** Exact catalogue names, privilege-scoped, no snapshot or temporary-table claim. */
@@ -175,20 +187,28 @@ export async function listMysqlColumns(
   const nonempty=(v:unknown):v is string=>typeof v==='string'&&v.length>0;
   const nullableText=(v:unknown):v is string|null=>v===null||nonempty(v);
   for(const row of rows){
-    if(!Array.isArray(row)||row.length!==9)
+    if(!Array.isArray(row)||row.length!==11)
       throw fail('PROTOCOL_ERROR','Invalid MySQL column catalogue row');
-    const [owner,object,name,position,dataType,columnType,nullable,characterSet,collation]=row;
-    const ordinal=typeof position==='bigint'&&position<=BigInt(Number.MAX_SAFE_INTEGER)
-      ?Number(position):position;
-    if(owner!==schema||object!==table||!nonempty(name)||typeof ordinal!=='number'||
-       !Number.isSafeInteger(ordinal)||ordinal<=previous||!nonempty(dataType)||
-       !nonempty(columnType)||(nullable!=='YES'&&nullable!=='NO')||
-       !nullableText(characterSet)||!nullableText(collation)||names.has(name))
+    const [owner,object,name,dataType,columnType,nullable,characterSet,collation,extra,expression]=
+      row.slice(0,10).map(decodeCatalogueUtf8);
+    const ordinal=positiveCatalogueInteger(row[10]);
+    if(owner!==schema||object!==table||!nonempty(name)||ordinal===null||
+       ordinal<=previous||!nonempty(dataType)||!nonempty(columnType)||
+       (nullable!=='YES'&&nullable!=='NO')||!nullableText(characterSet)||
+       !nullableText(collation)||extra===null||expression===null||names.has(name))
       throw fail('PROTOCOL_ERROR','Invalid MySQL column catalogue row');
+    const virtual=/(?:^| )VIRTUAL GENERATED(?: |$)/.test(extra);
+    const stored=/(?:^| )STORED GENERATED(?: |$)/.test(extra);
+    if((virtual&&stored)||((virtual||stored)!==(expression.length>0)))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL column generation metadata');
+    const generation=virtual||stored
+      ?Object.freeze({storage:virtual?'VIRTUAL' as const:'STORED' as const,expression})
+      :null;
     previous=ordinal;
     names.add(name);
     columns.push(Object.freeze({schema:owner,table:object,name,ordinalPosition:ordinal,
-      dataType,columnType,nullable:nullable==='YES',characterSet,collation}));
+      dataType,columnType,nullable:nullable==='YES',characterSet,collation,
+      visible:!/(?:^| )INVISIBLE(?: |$)/.test(extra),generation}));
   }
   const hasMore=columns.length>limit;
   if(hasMore&&offset+limit>1_000_000)

@@ -794,3 +794,7 @@ for (const parameter of page.parameters) console.log(parameter.mode, parameter.n
 ### Native MySQL partition discovery
 
 `listMysqlPartitions(session, schema, table, options?)` lists declared partitions for an exact persistent table. A partition with subpartitions returns one row per subpartition in server ordinal order. Rows preserve partition methods, expressions and any range or list descriptions. Use the same page bounds and operation options as schema discovery. An empty page can represent an unpartitioned, missing or inaccessible table. See [MySQL INFORMATION_SCHEMA.PARTITIONS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-partitions-table.html).
+
+### Native MySQL declared column attributes
+
+`listMysqlColumns(session, schema, table, options?)` includes `visible` and `generation` alongside the existing type, collation and ordinal metadata. Invisible columns report `visible: false`. Generated columns report their `VIRTUAL` or `STORED` storage mode and SQL expression. Ordinary columns report `generation: null`. See [MySQL INFORMATION_SCHEMA.COLUMNS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-columns-table.html).

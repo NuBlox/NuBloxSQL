@@ -189,7 +189,8 @@ secured('column catalogue respects restricted principal visibility',async()=>{
  const db=await connectDatabase(target());
  try{
   const page=await listMysqlColumns(db,'nublox_test',fixture);
-  assert.deepEqual(page.columns.map(c=>c.name),['id','value']);
+  assert.deepEqual(page.columns.map(c=>[c.name,c.visible,c.generation]),
+   [['id',true,null],['value',true,null]]);
   assert.deepEqual(await listMysqlColumns(db,'nbx_catalogue_private','protected_fixture'),{columns:[],nextOffset:null});
   await readValue(db);
  }finally{await db.close();}
