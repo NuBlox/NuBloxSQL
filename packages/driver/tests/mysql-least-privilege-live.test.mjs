@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers} from '../dist/index.js';
+import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents} from '../dist/index.js';
 
 // This test must never use a production database or privileged account.
 // The dedicated disposable fixture is installed explicitly by CI.
@@ -217,5 +217,13 @@ secured('a table SELECT grant does not expose trigger declarations',async()=>{
  try{
   await readValue(db);
   assert.deepEqual(await listMysqlTriggers(db,'nublox_test'),{triggers:[],nextOffset:null});
+ }finally{await db.close();}
+});
+
+secured('a schema SELECT grant does not expose event declarations',async()=>{
+ const db=await connectDatabase(target());
+ try{
+  await readValue(db);
+  assert.deepEqual(await listMysqlEvents(db,'nublox_test'),{events:[],nextOffset:null});
  }finally{await db.close();}
 });

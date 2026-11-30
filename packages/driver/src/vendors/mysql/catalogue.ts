@@ -812,3 +812,76 @@ export async function listMysqlTriggers(
     nextOffset: catalogueNextOffset(triggers.length, limit, offset)
   });
 }
+
+/** MySQL's schedule timestamps are wall-clock strings in the event's time zone. */
+export type MysqlEventSchedule =
+  | {readonly kind: 'ONE TIME'; readonly executeAt: string}
+  | {readonly kind: 'RECURRING'; readonly intervalValue: string; readonly intervalField: string;
+     readonly starts: string | null; readonly ends: string | null};
+
+export interface MysqlEvent {
+  readonly schema: string;
+  readonly name: string;
+  readonly timeZone: string;
+  readonly status: 'ENABLED' | 'DISABLED' | 'REPLICA_SIDE_DISABLED';
+  readonly onCompletion: 'PRESERVE' | 'NOT PRESERVE';
+  readonly schedule: MysqlEventSchedule;
+}
+
+export interface MysqlEventPage {
+  readonly events: readonly MysqlEvent[];
+  readonly nextOffset: number | null;
+}
+
+const EVENT_FIELDS = [
+  'EVENT_SCHEMA', 'EVENT_NAME', 'TIME_ZONE', 'EVENT_TYPE', 'EXECUTE_AT',
+  'INTERVAL_VALUE', 'INTERVAL_FIELD', 'STARTS', 'ENDS', 'STATUS', 'ON_COMPLETION'
+].map(catalogueUtf8Field).join(', ');
+const EVENTS_SQL = 'SELECT ' + EVENT_FIELDS +
+  ' FROM INFORMATION_SCHEMA.EVENTS WHERE CAST(EVENT_SCHEMA AS BINARY)=CAST(? AS BINARY)' +
+  ' ORDER BY CAST(EVENT_NAME AS BINARY) LIMIT ? OFFSET ?';
+
+function eventTimestamp(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value);
+}
+
+/** List caller-visible scheduled events for one exact schema. */
+export async function listMysqlEvents(
+  session: RelationalSession | PooledRelationalSession,
+  schema: string,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlEventPage> {
+  const {rows, limit, offset} = await readMysqlCatalogue(session, [schema], options, EVENTS_SQL);
+  const events: MysqlEvent[] = [];
+  const names = new Set<string>();
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 11)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL event catalogue row');
+    const [owner, name, timeZone, kind, executeAt, intervalValue, intervalField,
+      starts, ends, rawStatus, onCompletion] = row.map(decodeCatalogueUtf8);
+    const status = rawStatus === 'SLAVESIDE_DISABLED' ? 'REPLICA_SIDE_DISABLED' : rawStatus;
+    if (owner !== schema || !catalogueText(name) || names.has(name) || !catalogueText(timeZone) ||
+        (status !== 'ENABLED' && status !== 'DISABLED' && status !== 'REPLICA_SIDE_DISABLED') ||
+        (onCompletion !== 'PRESERVE' && onCompletion !== 'NOT PRESERVE'))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL event catalogue row');
+
+    let schedule: MysqlEventSchedule;
+    if (kind === 'ONE TIME' && executeAt !== null && eventTimestamp(executeAt) &&
+        intervalValue === null && intervalField === null && starts === null && ends === null) {
+      schedule = {kind, executeAt};
+    } else if (kind === 'RECURRING' && executeAt === null &&
+        catalogueText(intervalValue) && catalogueText(intervalField) &&
+        (starts === null || eventTimestamp(starts)) && (ends === null || eventTimestamp(ends))) {
+      schedule = {kind, intervalValue, intervalField, starts, ends};
+    } else {
+      throw fail('PROTOCOL_ERROR','Invalid MySQL event schedule');
+    }
+
+    names.add(name);
+    events.push(Object.freeze({schema, name, timeZone, status, onCompletion, schedule: Object.freeze(schedule)}));
+  }
+  return Object.freeze({
+    events: Object.freeze(events.slice(0, limit)),
+    nextOffset: catalogueNextOffset(events.length, limit, offset)
+  });
+}
