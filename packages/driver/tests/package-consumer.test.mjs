@@ -51,6 +51,8 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
     assert.deepEqual(bulkRows.rowValues,[[exactAmount],[null]]);
     const result=await session.query('SELECT ? AS consumer_value',[41]);
     assert.equal(result.rows[0].consumer_value,41n);
+    const negativeDecimal=await session.query('SELECT CAST(-1.20 AS DECIMAL(5,2)) AS exact_value');
+    assert.equal(negativeDecimal.rowValues[0][0],'-1.20');
     const held=Promise.withResolvers();
     const entered=Promise.withResolvers();
     const transaction=session.transaction(async()=>{
