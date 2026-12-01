@@ -463,3 +463,10 @@ async function serverConfigurationUsage(lease:PooledRelationalSession) {
  void tableNameMode;
 }
 void serverConfigurationUsage;
+
+import {listMysqlViewDependencies,type MysqlViewDependencyPage} from '@nublox/driver';
+async function viewDependencyUsage(lease:PooledRelationalSession) {
+ const page:MysqlViewDependencyPage=await listMysqlViewDependencies(lease,'app','reports','outgoing',timeout);
+ void page.dependencies;
+}
+void viewDependencyUsage;

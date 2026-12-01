@@ -1422,3 +1422,73 @@ export async function readMysqlServerConfiguration(
     sessionRequiresPrimaryKeys: configurationFlag(row[5]), innodbFilePerTable: configurationFlag(row[6])
   });
 }
+
+export interface MysqlViewDependency {
+  readonly viewSchema: string;
+  readonly viewName: string;
+  readonly referencedSchema: string;
+  readonly referencedName: string;
+  /** The table usage view includes both base tables and nested views. */
+  readonly referenceKind: 'table-or-view' | 'function';
+}
+
+export interface MysqlViewDependencyPage {
+  readonly dependencies: readonly MysqlViewDependency[];
+  readonly nextOffset: number | null;
+}
+
+function viewDependencyQuery(direction: MysqlDependencyDirection): string {
+  const usage = [
+    {source:'VIEW_TABLE_USAGE', view:['VIEW_SCHEMA','VIEW_NAME'], reference:['TABLE_SCHEMA','TABLE_NAME']},
+    {source:'VIEW_ROUTINE_USAGE', view:['TABLE_SCHEMA','TABLE_NAME'], reference:['SPECIFIC_SCHEMA','SPECIFIC_NAME']}
+  ];
+  const names = ['viewSchema','viewName','referencedSchema','referencedName'];
+  const queries = usage.map(({source,view,reference},kind) => {
+    const fields = [...view,...reference].map((field,index) => catalogueUtf8Field(field)+' AS '+names[index]);
+    const endpoint = direction === 'incoming' ? reference : view;
+    const conditions = endpoint.map(field => 'CAST('+field+' AS BINARY)=CAST(? AS BINARY)');
+    return 'SELECT '+fields.join(', ')+', '+kind+' AS referenceKind FROM INFORMATION_SCHEMA.'+
+      source+' WHERE '+conditions.join(' AND ');
+  });
+  return queries.join(' UNION ALL ')+' ORDER BY '+names.join(', ')+', referenceKind LIMIT ? OFFSET ?';
+}
+
+const VIEW_DEPENDENCY_SQL = {
+  incoming: viewDependencyQuery('incoming'),
+  outgoing: viewDependencyQuery('outgoing')
+};
+
+/** Read direct table, view or stored function edges exposed by MySQL's caller-visible catalogue. */
+export async function listMysqlViewDependencies(
+  session: RelationalSession | PooledRelationalSession,
+  schema: string,
+  name: string,
+  direction: MysqlDependencyDirection,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlViewDependencyPage> {
+  if (direction !== 'incoming' && direction !== 'outgoing')
+    throw fail('INVALID_INPUT','Invalid MySQL dependency direction');
+  const {rows, limit, offset} = await readMysqlCatalogue(session, [schema,name,schema,name], options,
+    VIEW_DEPENDENCY_SQL[direction]);
+  const dependencies: MysqlViewDependency[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 5)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL view dependency row');
+    const [viewSchema,viewName,referencedSchema,referencedName] = row.slice(0,4).map(decodeCatalogueUtf8);
+    const kind = row[4];
+    const referenceKind = kind === 0n || kind === 0 ? 'table-or-view' : kind === 1n || kind === 1 ? 'function' : null;
+    if (!catalogueText(viewSchema) || !catalogueText(viewName) || !catalogueText(referencedSchema) ||
+        !catalogueText(referencedName) || referenceKind === null)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL view dependency row');
+    if (direction === 'incoming' ? referencedSchema !== schema || referencedName !== name :
+        viewSchema !== schema || viewName !== name)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL view dependency endpoint');
+    const key = JSON.stringify([viewSchema,viewName,referencedSchema,referencedName,referenceKind]);
+    if (seen.has(key)) throw fail('PROTOCOL_ERROR','Duplicate MySQL view dependency');
+    seen.add(key);
+    dependencies.push(Object.freeze({viewSchema,viewName,referencedSchema,referencedName,referenceKind}));
+  }
+  return Object.freeze({dependencies:Object.freeze(dependencies.slice(0,limit)),
+    nextOffset:catalogueNextOffset(dependencies.length,limit,offset)});
+}
