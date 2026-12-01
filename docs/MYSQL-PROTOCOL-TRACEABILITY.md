@@ -22,7 +22,7 @@ Paths abbreviated: source root packages/driver/src/vendors/mysql; test root pack
 |---|---|---|---|---|
 | P001 / C05 | I: unsigned little-endian scalar reads (1, 2, 3, 4, 8 bytes) | protocol/primitives.ts Cursor | mysql-cursor-scalar-read.test.mjs: fixed-width and length-coded fields decode without allocating buffer views; exact 8-byte max and 24-bit 65536 case | Covered for these widths; 6-byte generic reader not exposed |
 | P002 / C05 | I: scalar truncation rejects before consuming incomplete value | protocol/primitives.ts Cursor.advance | same file: every truncated scalar and length prefix fails at the field boundary; checks cursor position | Covered |
-| P003 / C05 | I: length-coded integer boundaries including 250/251, 65535/65536, 16777215/16777216 and max uint64 | protocol/primitives.ts Cursor.len, size | same scalar test: 250,251,65536,MAX_SAFE_INTEGER; codec.test.mjs existing prepared binding assertions | Partial: exhaustive transition encode/decode tests needed; integer decoder currently limits to safe number |
+| P003 / C05 | I: length-coded integer boundaries including 250/251, 65535/65536, 16777215/16777216 and max uint64 | protocol/primitives.ts Cursor.len, size | same scalar test: 250,251,65536,MAX_SAFE_INTEGER; codec.test.mjs existing prepared binding assertions | Every prefix transition and the last safe integer are tested. The length API rejects unsigned values above the JavaScript safe-integer range. |
 | P004 / C05,C15 | I: 0xFE integer prefix requires eight following bytes; distinguish response markers in command context | protocol/primitives.ts Cursor.len; protocol/results.ts eofStatus | scalar truncation test includes all 0xFE prefix lengths; result-boundaries.test.mjs EOF flags test rejects short/extra EOF | Covered at parser level |
 | P005 / C14 | Length-prefixed variable fields retain empty bytes versus NULL; no read beyond packet | protocol/primitives.ts Cursor.lbytes; text-results.ts | mysql-cursor-scalar-read.test.mjs: length-coded payloads retain zero-copy and NULL semantics; mysql-text-results.test.mjs: NULL markers and empty byte strings are different text values | Covered at selected primitive and text-row level |
 | P006 / C15 | O: command OK includes two length-coded counts plus status and warnings for Protocol 4.1 | protocol/results.ts parseOkPacket | result-boundaries.test.mjs: critical command acknowledgements require complete Classic protocol 4.1 OK fields; all short prefixes, NULL counts, status, warning checks | Covered except full uint64 fidelity (P007) |
@@ -222,3 +222,11 @@ their CP932 and GBK counterparts. The SJIS decoder rejects CP932 lead
 bytes outside the JIS range. Regression tests cover the byte sequences
 and verified TLS fixtures compare server conversion with both native
 result protocols.
+
+The Classic frame reader pauses socket delivery when its existing 1,024
+message queue reaches capacity. It retains the unconsumed portion of the
+current delivery within the existing byte bound and resumes below the
+low-water mark. Sequence checks, logical packet limits, row and cell limits
+continue to apply. Synthetic framing tests cover coalesced response order
+and the zero-byte flood bound. The live receive-pressure test verifies
+10,000 ordered rows and connection reuse in both result protocols.
