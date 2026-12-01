@@ -43,6 +43,13 @@ owner and has permission to restart dependent services.
 
 ## Classify the failure
 
+`DATABASE_ERROR` exposes the MySQL vendor code and SQLSTATE. Its message
+uses fixed driver text because native diagnostics may include a bound
+value, parts of SQL or account details. Use the structured fields for
+application logs and deliberately authorized server-side diagnostics for
+deeper investigation.
+
+
 | Symptom / code | Immediate handling | Conditions to resume |
 | --- | --- | --- |
 | `DATABASE_ERROR` while session remains healthy | Preserve vendor error code and SQLSTATE in secure logs (not secrets or raw parameter values); correct invalid SQL or insufficient privileges | The application may issue a **new, intentional** operation after correction |

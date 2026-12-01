@@ -355,7 +355,7 @@ live('server ERR during prepared metadata retires the socket and cannot expose a
    proxy.arm('prepare-metadata-error');
    await assert.rejects(db.prepare('SELECT ? AS parameter_metadata'),
      error=>error.code==='DATABASE_ERROR'&&
-       /metadata unavailable/.test(error.message));
+       error.vendorCode===1096&&error.sqlState==='HY000');
    assert.equal(proxy.injected,1);
    assert.equal(prepares,1,'unconfirmed prepare may not be replayed');
    assert.equal(closes,0,'COM_STMT_CLOSE must not enter an unfinished metadata exchange');
@@ -411,7 +411,7 @@ live('server ERR after prepared result header cannot preserve an unsafe native c
   try{
    proxy.arm('execute-metadata-error');
    await assert.rejects(statement.execute([117]),error=>
-     error.code==='DATABASE_ERROR'&&/partial result metadata error/.test(error.message));
+     error.code==='DATABASE_ERROR'&&error.vendorCode===1096&&error.sqlState==='HY000');
    assert.equal(proxy.injected,1);
    assert.equal(executions,1,'the application query cannot be replayed');
    assert.equal(closes,0,'do not send COM_STMT_CLOSE into unfinished result metadata');
@@ -484,7 +484,7 @@ live('cursor fetch error after one row retires native session without unsafe clo
      proxy.arm('cursor-mid-fetch-error');
      await cursor.next();
     },{fetchSize:3}),error=>
-      error.code==='DATABASE_ERROR'&&/partial cursor fetch error/.test(error.message));
+      error.code==='DATABASE_ERROR'&&error.vendorCode===1096&&error.sqlState==='HY000');
    assert.equal(proxy.injected,1);
    assert.equal(fetches,1,'a partially received cursor batch must not be replayed');
    assert.equal(closes,0,'no COM_STMT_CLOSE into incomplete fetch response');
@@ -544,7 +544,7 @@ live('cursor metadata ERR after result header retires socket before fetch or clo
   try{
    await assert.rejects(db.withCursor('SELECT ? AS cursor_metadata',[133],
      async cursor=>{await cursor.next();},{fetchSize:1}),error=>
-       error.code==='DATABASE_ERROR'&&/partial result metadata error/.test(error.message));
+       error.code==='DATABASE_ERROR'&&error.vendorCode===1096&&error.sqlState==='HY000');
    assert.equal(proxy.injected,1);
    assert.equal(executes,1,'cursor execute must not be replayed');
    assert.equal(fetches,0,'no cursor fetch after failed metadata');

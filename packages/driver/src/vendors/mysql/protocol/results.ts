@@ -7,7 +7,7 @@ import type {MysqlColumn,QueryResult} from '../../../core/contracts.js';
  * five ASCII SQLSTATE bytes + packet-terminated message. Reject an incomplete
  * or legacy-format ERR rather than mislabelling untrusted bytes as a normal
  * recoverable SQL error (which could allow the socket to be reused). */
-export function errorPacket(buf:Buffer):{code:number;state:string;message:string}{
+export function errorPacket(buf:Buffer):{code:number;state:string}{
   if(buf.length<9||buf[0]!==0xff||buf[3]!==0x23)
     throw fail('PROTOCOL_ERROR','Malformed MySQL Protocol 4.1 error packet');
   // Node's 'ascii' decoder drops each byte's high bit (0xC8 becomes H).
@@ -15,11 +15,7 @@ export function errorPacket(buf:Buffer):{code:number;state:string;message:string
   const state=buf.toString('latin1',4,9);
   if(!/^[0-9A-Z]{5}$/.test(state))
     throw fail('PROTOCOL_ERROR','Invalid MySQL error SQLSTATE');
-  return {
-    code:buf.readUInt16LE(1),
-    state,
-    message:buf.toString('utf8',9)
-  };
+  return {code:buf.readUInt16LE(1),state};
 }
 /** COM_STMT_EXECUTE binary result-set header when optional metadata has
  * not been negotiated: one non-NULL length-encoded column count, with no

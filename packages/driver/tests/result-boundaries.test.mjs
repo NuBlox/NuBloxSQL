@@ -223,14 +223,14 @@ test('Protocol 4.1 server errors require a complete marked five-byte SQLSTATE',(
     Buffer.from(message,'utf8')
   ]);
   assert.deepEqual(errorPacket(packet()),{
-    code:1045,state:'HY000',message:'Access denied'
+    code:1045,state:'HY000'
   });
   assert.deepEqual(errorPacket(packet('42000','')),{
-    code:1045,state:'42000',message:''
+    code:1045,state:'42000'
   });
   assert.throws(()=>serverPacket(packet()),error=>
     error.code==='DATABASE_ERROR'&&error.vendorCode===1045&&
-    error.sqlState==='HY000'&&error.message==='Access denied');
+    error.sqlState==='HY000'&&error.message==='MySQL rejected the command');
   const valid=packet();
   // ASCII decoding masks bit 7 in Node: a high-bit-corrupted SQLSTATE
   // must not be normalised into a valid-looking vendor error.
