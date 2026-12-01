@@ -177,3 +177,18 @@ when a source fails after a chunk has started transmission. The regression
 and live tests in `mysql-long-data.test.mjs` check byte framing, invalid
 length, multiple parameters, cached and explicit statements, a cancelled
 partial INSERT, and recoverable source start failure without native execution.
+
+### Text JSON, ENUM and SET decoding
+
+The text row decoder reuses one strict UTF-8 decoder across JSON and
+binary-collated ENUM and SET values. Stateless decode calls preserve the
+original BOM, exact JSON digit text and fatal handling of malformed data.
+The regression in `mysql-text-results.test.mjs` exercises successful decoding
+on both sides of a malformed value.
+
+Four alternating trials per variant on MySQL 8.4.13 and Node 24.22.3 raised
+median stored JSON throughput from 363,899 to 410,405 rows per second.
+Median p99 fell from 7.63 to 5.57 ms. The isolated parser workload gained
+11.9% in median throughput. Generated-JSON live workloads were mixed.
+The measurement covers the selected local fixtures and hardware.
+See the [paired trial data](evidence/mysql-text-json-decoder-c69501f.json).

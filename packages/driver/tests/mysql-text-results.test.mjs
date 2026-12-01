@@ -96,3 +96,13 @@ test('NULL markers and empty byte strings are different text values',()=>{
   assert.deepEqual(textValues(cells([null,Buffer.alloc(0),Buffer.alloc(0),
     string('{}')]),cols),[null,'',Buffer.alloc(0),'{}']);
 });
+
+test('JSON, ENUM and SET preserve exact UTF-8 across consecutive decoder calls and failures',()=>{
+  const columns=[column('json',T.JSON),column('enum',T.ENUM),column('set',T.SET)];
+  const data=['\uFEFF{"value":9007199254740993}','\uFEFFé','one,測'];
+  const row=cells(data.map(string));
+  assert.deepEqual(textValues(row,columns),data);
+  assert.throws(()=>textValues(cells([string(data[0]),Buffer.from([0xff]),string(data[2])]),columns),
+    error=>error.code==='PROTOCOL_ERROR');
+  assert.deepEqual(textValues(row,columns),data);
+});

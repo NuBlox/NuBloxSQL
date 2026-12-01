@@ -1,0 +1,421 @@
+{
+  "baselineRevision": "c69501fac7a4089fecc7094ef5095d44adeb27d3",
+  "server": "8.4.13",
+  "node": "24.22.3",
+  "platform": "linux-x64",
+  "transport": "isolated-local",
+  "candidate": "Reuse a fatal UTF-8 TextDecoder for text JSON and binary-collated ENUM and SET",
+  "scope": "One development host with four alternating trials per variant and workload",
+  "workloads": {
+    "inMemory": {
+      "trials": [
+        {
+          "variant": 0,
+          "iterations": 250000,
+          "elapsedMs": 152.621092,
+          "rowsPerSecond": 1638043.5805032765,
+          "userCpuMs": 153.079,
+          "systemCpuMs": 4.421
+        },
+        {
+          "variant": 1,
+          "iterations": 250000,
+          "elapsedMs": 141.053921,
+          "rowsPerSecond": 1772371.8577096486,
+          "userCpuMs": 145.798,
+          "systemCpuMs": 0.559
+        },
+        {
+          "variant": 1,
+          "iterations": 250000,
+          "elapsedMs": 136.475567,
+          "rowsPerSecond": 1831829.7223121263,
+          "userCpuMs": 135.909,
+          "systemCpuMs": 0
+        },
+        {
+          "variant": 0,
+          "iterations": 250000,
+          "elapsedMs": 166.603208,
+          "rowsPerSecond": 1500571.3455409575,
+          "userCpuMs": 162.092,
+          "systemCpuMs": 4.423
+        },
+        {
+          "variant": 0,
+          "iterations": 250000,
+          "elapsedMs": 152.50500699999998,
+          "rowsPerSecond": 1639290.4398214286,
+          "userCpuMs": 152.277,
+          "systemCpuMs": 0
+        },
+        {
+          "variant": 1,
+          "iterations": 250000,
+          "elapsedMs": 139.49457299999995,
+          "rowsPerSecond": 1792184.4170955676,
+          "userCpuMs": 139.269,
+          "systemCpuMs": 0.079
+        },
+        {
+          "variant": 1,
+          "iterations": 250000,
+          "elapsedMs": 142.06671699999993,
+          "rowsPerSecond": 1759736.5891125656,
+          "userCpuMs": 141.953,
+          "systemCpuMs": 0
+        },
+        {
+          "variant": 0,
+          "iterations": 250000,
+          "elapsedMs": 161.6735040000001,
+          "rowsPerSecond": 1546326.354131595,
+          "userCpuMs": 161.51,
+          "systemCpuMs": 0.006
+        }
+      ],
+      "medians": {
+        "baseline": {
+          "rowsPerSecond": 1592184.967317436,
+          "userCpuMs": 157.2945,
+          "systemCpuMs": 2.2135000000000002
+        },
+        "sharedDecoder": {
+          "rowsPerSecond": 1782278.137402608,
+          "userCpuMs": 140.611,
+          "systemCpuMs": 0.0395
+        }
+      }
+    },
+    "generatedJsonShort": {
+      "trials": [
+        {
+          "variant": 0,
+          "queries": 100,
+          "rows": 20000,
+          "rowsPerSecond": 155035.6794073928,
+          "p50Ms": 4.028694999999999,
+          "p95Ms": 11.853934000000038,
+          "p99Ms": 13.025661000000014,
+          "userCpuMs": 95.658,
+          "systemCpuMs": 74.683
+        },
+        {
+          "variant": 1,
+          "queries": 100,
+          "rows": 20000,
+          "rowsPerSecond": 135817.424059436,
+          "p50Ms": 4.305573000000038,
+          "p95Ms": 15.623807999999997,
+          "p99Ms": 17.06595200000004,
+          "userCpuMs": 114.004,
+          "systemCpuMs": 61.252
+        },
+        {
+          "variant": 1,
+          "queries": 100,
+          "rows": 20000,
+          "rowsPerSecond": 263404.5002685211,
+          "p50Ms": 2.5084020000000464,
+          "p95Ms": 5.247162000000003,
+          "p99Ms": 6.231286000000068,
+          "userCpuMs": 58.819,
+          "systemCpuMs": 14.063
+        },
+        {
+          "variant": 0,
+          "queries": 100,
+          "rows": 20000,
+          "rowsPerSecond": 220176.21274764327,
+          "p50Ms": 3.4178130000000237,
+          "p95Ms": 5.431330000000003,
+          "p99Ms": 6.447640999999976,
+          "userCpuMs": 52.603,
+          "systemCpuMs": 18.388
+        },
+        {
+          "variant": 0,
+          "queries": 100,
+          "rows": 20000,
+          "rowsPerSecond": 224131.996173798,
+          "p50Ms": 3.3566110000000435,
+          "p95Ms": 6.015028999999913,
+          "p99Ms": 8.491313999999988,
+          "userCpuMs": 82.964,
+          "systemCpuMs": 5.667
+        },
+        {
+          "variant": 1,
+          "queries": 100,
+          "rows": 20000,
+          "rowsPerSecond": 123358.64537601717,
+          "p50Ms": 3.3725809999999683,
+          "p95Ms": 14.866234000000077,
+          "p99Ms": 39.998733000000016,
+          "userCpuMs": 89.167,
+          "systemCpuMs": 60.879
+        },
+        {
+          "variant": 1,
+          "queries": 100,
+          "rows": 20000,
+          "rowsPerSecond": 245831.72943494373,
+          "p50Ms": 2.437561999999957,
+          "p95Ms": 7.795292000000018,
+          "p99Ms": 12.477245000000039,
+          "userCpuMs": 37.759,
+          "systemCpuMs": 30.953
+        },
+        {
+          "variant": 0,
+          "queries": 100,
+          "rows": 20000,
+          "rowsPerSecond": 313730.51480557845,
+          "p50Ms": 2.1869850000000497,
+          "p95Ms": 5.0250200000000405,
+          "p99Ms": 5.781669000000193,
+          "userCpuMs": 42.999,
+          "systemCpuMs": 5.316
+        }
+      ],
+      "medians": {
+        "baseline": {
+          "rowsPerSecond": 222154.1044607206,
+          "p50Ms": 3.3872120000000336,
+          "p95Ms": 5.723179499999958,
+          "p99Ms": 7.469477499999982,
+          "userCpuMs": 67.7835,
+          "systemCpuMs": 12.0275
+        },
+        "sharedDecoder": {
+          "rowsPerSecond": 190824.57674718986,
+          "p50Ms": 2.9404915000000074,
+          "p95Ms": 11.330763000000047,
+          "p99Ms": 14.771598500000039,
+          "userCpuMs": 73.993,
+          "systemCpuMs": 45.916
+        }
+      }
+    },
+    "generatedJsonSustained": {
+      "trials": [
+        {
+          "variant": 1,
+          "queries": 880,
+          "rows": 176000,
+          "rowsPerSecond": 249188.99177273098,
+          "p50Ms": 2.213043999999968,
+          "p95Ms": 9.189772000000005,
+          "p99Ms": 18.483951999999988,
+          "userCpuMs": 517.567,
+          "systemCpuMs": 167.521
+        },
+        {
+          "variant": 0,
+          "queries": 880,
+          "rows": 176000,
+          "rowsPerSecond": 262500.2127780489,
+          "p50Ms": 2.2129039999999804,
+          "p95Ms": 8.012850999999955,
+          "p99Ms": 14.735689000000093,
+          "userCpuMs": 444.831,
+          "systemCpuMs": 199.39
+        },
+        {
+          "variant": 0,
+          "queries": 880,
+          "rows": 176000,
+          "rowsPerSecond": 380872.8609644526,
+          "p50Ms": 1.666791000000103,
+          "p95Ms": 3.073340000000144,
+          "p99Ms": 14.495285000000194,
+          "userCpuMs": 292.564,
+          "systemCpuMs": 53.552
+        },
+        {
+          "variant": 1,
+          "queries": 880,
+          "rows": 176000,
+          "rowsPerSecond": 375055.50581748923,
+          "p50Ms": 1.750716999999895,
+          "p95Ms": 3.2951640000001134,
+          "p99Ms": 10.954021000000012,
+          "userCpuMs": 325.903,
+          "systemCpuMs": 26.604
+        },
+        {
+          "variant": 1,
+          "queries": 880,
+          "rows": 176000,
+          "rowsPerSecond": 283314.53662113484,
+          "p50Ms": 2.269318000000112,
+          "p95Ms": 5.855419999999867,
+          "p99Ms": 12.010091999999986,
+          "userCpuMs": 348.771,
+          "systemCpuMs": 140.668
+        },
+        {
+          "variant": 0,
+          "queries": 880,
+          "rows": 176000,
+          "rowsPerSecond": 294914.0100034864,
+          "p50Ms": 2.258552000000236,
+          "p95Ms": 6.347682999999961,
+          "p99Ms": 11.844482999999855,
+          "userCpuMs": 367.343,
+          "systemCpuMs": 101.44
+        },
+        {
+          "variant": 0,
+          "queries": 880,
+          "rows": 176000,
+          "rowsPerSecond": 357740.8985847279,
+          "p50Ms": 1.959390999999414,
+          "p95Ms": 3.676947999999811,
+          "p99Ms": 6.782877000000099,
+          "userCpuMs": 337.753,
+          "systemCpuMs": 30.991
+        },
+        {
+          "variant": 1,
+          "queries": 880,
+          "rows": 176000,
+          "rowsPerSecond": 390893.4668406869,
+          "p50Ms": 1.7158249999993131,
+          "p95Ms": 3.2703160000000935,
+          "p99Ms": 7.8522179999999935,
+          "userCpuMs": 305.566,
+          "systemCpuMs": 29.756
+        }
+      ],
+      "medians": {
+        "baseline": {
+          "rowsPerSecond": 326327.45429410716,
+          "p50Ms": 2.086147499999697,
+          "p95Ms": 5.012315499999886,
+          "p99Ms": 13.169884000000025,
+          "userCpuMs": 352.548,
+          "systemCpuMs": 77.496
+        },
+        "sharedDecoder": {
+          "rowsPerSecond": 329185.02121931204,
+          "p50Ms": 1.9818804999999315,
+          "p95Ms": 4.57529199999999,
+          "p99Ms": 11.482056499999999,
+          "userCpuMs": 337.337,
+          "systemCpuMs": 85.212
+        }
+      }
+    },
+    "storedJson": {
+      "trials": [
+        {
+          "variant": 1,
+          "queries": 1400,
+          "rows": 280000,
+          "rowsPerSecond": 313119.1886525365,
+          "p50Ms": 1.9208229999999276,
+          "p95Ms": 6.508944999999983,
+          "p99Ms": 11.432151000000033,
+          "userCpuMs": 727.542,
+          "systemCpuMs": 198.219
+        },
+        {
+          "variant": 0,
+          "queries": 1400,
+          "rows": 280000,
+          "rowsPerSecond": 312862.96573496197,
+          "p50Ms": 1.8328310000001693,
+          "p95Ms": 4.897637999999915,
+          "p99Ms": 10.324162000000115,
+          "userCpuMs": 801.159,
+          "systemCpuMs": 136.18
+        },
+        {
+          "variant": 0,
+          "queries": 1400,
+          "rows": 280000,
+          "rowsPerSecond": 312042.98414395377,
+          "p50Ms": 1.7986189999996895,
+          "p95Ms": 6.0809400000002825,
+          "p99Ms": 11.986465999999837,
+          "userCpuMs": 620.47,
+          "systemCpuMs": 249.754
+        },
+        {
+          "variant": 1,
+          "queries": 1400,
+          "rows": 280000,
+          "rowsPerSecond": 422252.75200101925,
+          "p50Ms": 1.4386669999998958,
+          "p95Ms": 3.999984999999924,
+          "p99Ms": 6.518198000000211,
+          "userCpuMs": 557.348,
+          "systemCpuMs": 83.528
+        },
+        {
+          "variant": 1,
+          "queries": 1400,
+          "rows": 280000,
+          "rowsPerSecond": 398557.6784067616,
+          "p50Ms": 1.7001710000004095,
+          "p95Ms": 3.5335829999999078,
+          "p99Ms": 4.494550000000345,
+          "userCpuMs": 596.488,
+          "systemCpuMs": 78.606
+        },
+        {
+          "variant": 0,
+          "queries": 1400,
+          "rows": 280000,
+          "rowsPerSecond": 414934.6762263385,
+          "p50Ms": 1.5389789999999266,
+          "p95Ms": 3.586742999999842,
+          "p99Ms": 4.513879000000088,
+          "userCpuMs": 506.357,
+          "systemCpuMs": 106.579
+        },
+        {
+          "variant": 0,
+          "queries": 1400,
+          "rows": 280000,
+          "rowsPerSecond": 443188.73528957466,
+          "p50Ms": 1.5652879999997822,
+          "p95Ms": 3.519592000000557,
+          "p99Ms": 4.9363460000004125,
+          "userCpuMs": 557.941,
+          "systemCpuMs": 68.688
+        },
+        {
+          "variant": 1,
+          "queries": 1400,
+          "rows": 280000,
+          "rowsPerSecond": 453797.6968668046,
+          "p50Ms": 1.4847369999997682,
+          "p95Ms": 3.1646670000000086,
+          "p99Ms": 4.627360999999837,
+          "userCpuMs": 539.328,
+          "systemCpuMs": 55.709
+        }
+      ],
+      "medians": {
+        "baseline": {
+          "rowsPerSecond": 363898.82098065026,
+          "p50Ms": 1.6819534999997359,
+          "p95Ms": 4.242190499999879,
+          "p99Ms": 7.630254000000264,
+          "userCpuMs": 589.2055,
+          "systemCpuMs": 121.37950000000001
+        },
+        "sharedDecoder": {
+          "rowsPerSecond": 410405.21520389046,
+          "p50Ms": 1.5924540000000889,
+          "p95Ms": 3.766783999999916,
+          "p99Ms": 5.572779500000024,
+          "userCpuMs": 576.918,
+          "systemCpuMs": 81.06700000000001
+        }
+      }
+    }
+  }
+}

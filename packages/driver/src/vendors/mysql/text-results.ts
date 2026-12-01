@@ -3,6 +3,8 @@ import type {MysqlColumn} from '../../core/contracts.js';
 import {decodeDecimal,textValue} from './types.js';
 import {DriverError,fail} from '../../core/errors.js';
 
+const utf8=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+
 /** Strict Classic Text Protocol row decoder.
  * The wire encodes every non-NULL value as a length-encoded byte string.
  * Conversion is driven by ColumnDefinition41, not guessed from row text.
@@ -87,14 +89,14 @@ function scalar(bytes:Buffer,column:MysqlColumn):unknown{
     // JSON column metadata can use a binary collation while payloads are
     // UTF-8 text. Preserve the serialized representation and exact digits,
     // including a leading U+FEFF if present in the wire bytes.
-    return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+    return utf8.decode(bytes);
   }
   if(type===T.VARCHAR||type===T.VAR_STRING||type===T.STRING||
      type===T.BLOB||type===T.TINY_BLOB||type===T.MEDIUM_BLOB||
      type===T.LONG_BLOB)
     return column.charset===63?bytes:textValue(bytes,column.charset);
   if(type===T.ENUM||type===T.SET)
-    return column.charset===63?new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes):
+    return column.charset===63?utf8.decode(bytes):
       textValue(bytes,column.charset);
   if(type===T.NULL)
     throw Error('Unexpected value for MySQL NULL column type');
