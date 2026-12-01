@@ -105,6 +105,22 @@ test('malformed cursor column metadata and EOF fail closed before statement clea
 const metadataEof=Buffer.from([0xfe,0,0,2,0]);
 const firstResultEof=Buffer.from([0xfe,0,0,8,0]);
 const lastResultEof=Buffer.from([0xfe,0,0,2,0]);
+test('invalid binary row encoding returns a redacted protocol error and retires the session',async()=>{
+  const textColumn=Buffer.concat([
+    ...['def','','','','value',''].map(value=>sized(Buffer.from(value))),
+    Buffer.from([12]),u16(45),u32(8),Buffer.from([T.VAR_STRING]),
+    u16(0),Buffer.from([0,0,0])
+  ]);
+  const f=fixture([Buffer.from([1]),textColumn,metadataEof,Buffer.from([0,0,1,0xff]),lastResultEof]);
+  await assert.rejects(f.session.query('SELECT 1'),
+    error=>error.code==='PROTOCOL_ERROR'&&error.message==='Malformed MySQL binary-protocol result row');
+  assert.equal(f.session.closed,true);
+  assert.equal(f.socket.destroyed,true);
+  assert.equal(f.remainingReplies,1);
+  assert.equal(f.preparedClosed,false);
+  assert.deepEqual(f.sent.map(packet=>packet[0]),[0x17]);
+});
+
 const binaryTinyRow=value=>Buffer.from([0,0,value]);
 const resultPackets=(column,row,end)=>[
   Buffer.from([1]),column,metadataEof,binaryTinyRow(row),end

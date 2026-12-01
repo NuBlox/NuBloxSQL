@@ -1,4 +1,4 @@
-import {Cursor,T} from './protocol/primitives.js';
+import {Cursor,T,vectorBytes} from './protocol/primitives.js';
 import type {MysqlColumn} from '../../core/contracts.js';
 import {decodeDecimal,textValue} from './types.js';
 import {DriverError,fail} from '../../core/errors.js';
@@ -81,6 +81,7 @@ function scalar(bytes:Buffer,column:MysqlColumn):unknown{
     // Preserve it as transmitted; do not pad/truncate based on metadata.
     return value;
   }
+  if(type===T.VECTOR)return vectorBytes(bytes);
   if(type===T.BIT||type===T.GEOMETRY)return bytes;
   if(type===T.JSON){
     // JSON column metadata can use a binary collation while payloads are
