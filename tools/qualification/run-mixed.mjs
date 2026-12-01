@@ -2,24 +2,34 @@
 /** Opt-in mixed native MySQL qualification against a disposable loopback fixture.
  * Reports numeric process observations only: no SQL, row data or credentials.
  */
-import {mkdirSync,writeFileSync} from 'node:fs';
+import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {platform,arch} from 'node:os';
 import {createDatabasePool} from '../../packages/driver/dist/index.js';
 import {parseMixedOptions,runMixedWorkloads} from './mixed-workloads.mjs';
 import {safeError} from './metrics.mjs';
+import {longSoakDurationsMs} from './soak-observations.mjs';
 
 const options=parseMixedOptions(process.argv.slice(2));
-if(process.env.NUBLOX_LIVE_MYSQL!=='1')
+const tls=process.env.NUBLOX_LIVE_MYSQL_TLS==='1';
+if(process.env.NUBLOX_LIVE_MYSQL!=='1'&&!tls)
   throw Error('Explicit disposable native MySQL fixture opt-in is required');
+const expectedServerVersion=process.env.NUBLOX_QUALIFICATION_MYSQL_VERSION??null;
+if(longSoakDurationsMs.includes(options.durationMs)&&
+  (!tls||!['8.4.13','9.7.4'].includes(expectedServerVersion)))
+  throw Error('Extended qualification requires a pinned verified TLS fixture');
 const target={
   engine:'mysql',host:'127.0.0.1',
-  port:Number(process.env.MYSQL_PORT??3306),
+  port:Number(process.env[tls?'MYSQL_TLS_PORT':'MYSQL_PORT']??(tls?3307:3306)),
   user:process.env.MYSQL_USER??'root',
   password:process.env.MYSQL_PASSWORD??'test-password',
   database:process.env.MYSQL_DATABASE??'nublox_test',
-  security:'isolated-local',timeoutMs:30000
+  security:tls?'verified-tls':'isolated-local',timeoutMs:30000
 };
+if(tls){
+  target.ca=readFileSync(process.env.NUBLOX_TLS_CA_FILE,'utf8');
+  target.serverName='localhost';
+}
 const report={
   schemaVersion:1,kind:'mysql-mixed-workload',status:'running',
   environment:{
@@ -27,7 +37,7 @@ const report={
     runId:process.env.GITHUB_RUN_ID??null,
     ci:Boolean(process.env.CI),node:process.version,
     platform:platform(),arch:arch(),serverVersion:null,
-    transport:'isolated-local'
+    transport:tls?'verified-tls':'isolated-local'
   },
   options,workloads:null,failure:null,errors:{unexpected:0,codes:[]},
   limitations:[
@@ -39,7 +49,7 @@ const report={
 try{
   const result=await runMixedWorkloads({
     createPool:createDatabasePool,target,options,
-    expectedServerVersion:process.env.NUBLOX_QUALIFICATION_MYSQL_VERSION??null,
+    expectedServerVersion,
     onFailure:diagnostic=>{report.failure=diagnostic;}
   });
   report.environment.serverVersion=result.serverVersion;

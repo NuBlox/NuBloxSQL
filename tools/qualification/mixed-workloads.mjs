@@ -6,7 +6,8 @@
 import {performance} from 'node:perf_hooks';
 import assert from 'node:assert/strict';
 import {integerOption} from './metrics.mjs';
-import {BoundedLatencySamples,BoundedMemoryTimeline,validateMemoryTimeline}
+import {BoundedLatencySamples,BoundedMemoryTimeline,BoundedProgressTimeline,
+  validateMemoryTimeline,validateProgressTimeline,longSoakDurationsMs,qualificationTimelineCapacity}
   from './soak-observations.mjs';
 
 export const mixedPhases=Object.freeze(['query','prepared','cursor','transaction']);
@@ -29,13 +30,16 @@ export function parseMixedOptions(args){
       fail('Unknown or repeated mixed qualification option');
     values[match[1]]=match[2];
   }
+  const durationMs=integerOption(values.durationMs??8000,
+    {name:'durationMs',min:400,max:longSoakDurationsMs.at(-1)});
+  const extended=longSoakDurationsMs.includes(durationMs);
+  if(durationMs>7_200_000&&!extended)fail('Unsupported extended mixed qualification duration');
   return Object.freeze({
-    durationMs:integerOption(values.durationMs??8000,
-      {name:'durationMs',min:400,max:7_200_000}),
+    durationMs,
     concurrency:integerOption(values.concurrency??4,
       {name:'concurrency',min:1,max:16}),
     maxOperations:integerOption(values.maxOperations??1_000_000,
-      {name:'maxOperations',min:100,max:100_000_000})
+      {name:'maxOperations',min:100,max:extended?5_000_000_000:100_000_000})
   });
 }
 async function oneOperation(lease,kind,index,rollback){
@@ -101,11 +105,16 @@ export async function runMixedWorkloads({
       requireValue(await lease.query('SELECT ? AS value',[0]),0);
     });
     const start=now();
-    sampler=new BoundedMemoryTimeline();
-    sampler.record(0,memoryUsage());
-    const timer=setInterval(()=>{
-      sampler.record(now()-start,memoryUsage());
-    },30000);
+    const capacity=qualificationTimelineCapacity(options.durationMs);
+    sampler=new BoundedMemoryTimeline({capacity});
+    const progress=longSoakDurationsMs.includes(options.durationMs)
+      ?new BoundedProgressTimeline({capacity}):null;
+    const record=elapsed=>{
+      sampler.record(elapsed,memoryUsage());
+      progress?.record(elapsed,completed);
+    };
+    record(0);
+    const timer=setInterval(()=>record(now()-start),30000);
     timer.unref();
     try{
       for(let phaseIndex=0;phaseIndex<mixedPhases.length;phaseIndex++){
@@ -146,7 +155,7 @@ export async function runMixedWorkloads({
           kind,...stats.summarize(elapsed),expectedRollbacks:phaseRollbacks,
           memoryBefore:phaseMemoryBefore,memoryAfter
         }));
-        sampler.record(now()-start,memoryUsage());
+        record(now()-start);
       }
     }finally{clearInterval(timer);}
     stage='duration';
@@ -161,6 +170,12 @@ export async function runMixedWorkloads({
     const memoryTimeline=sampler.summary();
     const memoryTrend=validateMemoryTimeline(memoryTimeline,
       {minDurationMs:options.durationMs});
+    const progressTimeline=progress?.summary();
+    if(progressTimeline){
+      stage='progress-validation';
+      validateProgressTimeline(progressTimeline,{minDurationMs:options.durationMs,
+        expectedCompleted:completed,memoryTimeline});
+    }
     stage='pool-close';
     await pool.close();
     const afterClose=pool.stats;
@@ -172,7 +187,7 @@ export async function runMixedWorkloads({
       observedDurationMs:durationObservedMs,completedOperations:completed,
       expectedRollbacks:rollbacks,phases,
       resources:{poolBeforeClose:beforeClose,poolAfterClose:afterClose,
-        memoryTimeline,memoryTrend}
+        memoryTimeline,memoryTrend,...(progressTimeline?{progressTimeline}:{})}
     });
   }catch(error){
     failedRun=true;

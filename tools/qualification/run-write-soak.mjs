@@ -6,6 +6,7 @@ import {resolve} from 'node:path';
 import {platform,arch} from 'node:os';
 import {connectDatabase,createDatabasePool} from '../../packages/driver/dist/index.js';
 import {safeError} from './metrics.mjs';
+import {longSoakDurationsMs} from './soak-observations.mjs';
 import {parseWriteSoakOptions,checkWriteSoakEnvironment,
   checkVerifiedTlsWriteSoakEnvironment,runWriteSoak} from './write-soak.mjs';
 
@@ -14,6 +15,9 @@ const profile=process.env.NUBLOX_WRITE_SOAK_PROFILE??'isolated-local';
 assert.ok(profile==='isolated-local'||profile==='verified-tls',
   'Only reviewed write-soak profiles are supported');
 const tls=profile==='verified-tls';
+if(longSoakDurationsMs.includes(options.durationMs))
+  assert.ok(tls&&process.env.GITHUB_EVENT_NAME==='workflow_dispatch',
+    'Extended write qualification requires a manually dispatched verified TLS fixture');
 const table=tls?checkVerifiedTlsWriteSoakEnvironment(process.env):
   checkWriteSoakEnvironment(process.env);
 const base={engine:'mysql',host:'127.0.0.1',database:'nublox_test',
