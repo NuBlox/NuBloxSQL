@@ -1376,3 +1376,49 @@ export async function readMysqlCharacterDefaults(
     throw fail('PROTOCOL_ERROR','Invalid MySQL character defaults result');
   return Object.freeze({schema, serverCharacterSet, serverCollation, databaseCharacterSet, databaseCollation});
 }
+
+export interface MysqlServerConfiguration {
+  readonly lowerCaseTableNames: 0 | 1 | 2;
+  readonly readOnly: boolean;
+  readonly superReadOnly: boolean;
+  readonly defaultStorageEngine: string;
+  /** The server's session limit. The driver may impose a lower wire limit. */
+  readonly sessionMaxAllowedPacketBytes: number;
+  readonly sessionRequiresPrimaryKeys: boolean;
+  readonly innodbFilePerTable: boolean;
+}
+
+const SERVER_CONFIGURATION_SQL = 'SELECT @@global.lower_case_table_names, @@global.read_only, '+
+  '@@global.super_read_only, '+catalogueUtf8Field('@@global.default_storage_engine')+
+  ', @@session.max_allowed_packet, @@session.sql_require_primary_key, @@global.innodb_file_per_table';
+
+function configurationFlag(value: unknown): boolean {
+  if (value === 0n || value === 0) return false;
+  if (value === 1n || value === 1) return true;
+  throw fail('PROTOCOL_ERROR','Invalid MySQL server configuration flag');
+}
+
+/** Read fixed, non-sensitive MySQL settings using the caller's native session. */
+export async function readMysqlServerConfiguration(
+  session: RelationalSession | PooledRelationalSession,
+  options: OperationOptions = {}
+): Promise<MysqlServerConfiguration> {
+  if (session?.info?.engine !== 'mysql')
+    throw fail('UNSUPPORTED_ENGINE','Server configuration discovery requires a MySQL session');
+  const result = await session.query(SERVER_CONFIGURATION_SQL, [], options);
+  const row = result.rowValues?.[0];
+  if (result.rowValues?.length !== 1 || !Array.isArray(row) || row.length !== 7)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL server configuration result');
+  const lowerCaseTableNames = row[0] === 0n || row[0] === 0 ? 0 : positiveCatalogueInteger(row[0]);
+  const defaultStorageEngine = decodeCatalogueUtf8(row[3]);
+  const sessionMaxAllowedPacketBytes = positiveCatalogueInteger(row[4]);
+  if ((lowerCaseTableNames !== 0 && lowerCaseTableNames !== 1 && lowerCaseTableNames !== 2) ||
+      !catalogueText(defaultStorageEngine) || sessionMaxAllowedPacketBytes === null ||
+      sessionMaxAllowedPacketBytes > 1024 ** 3)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL server configuration result');
+  return Object.freeze({
+    lowerCaseTableNames, defaultStorageEngine, sessionMaxAllowedPacketBytes,
+    readOnly: configurationFlag(row[1]), superReadOnly: configurationFlag(row[2]),
+    sessionRequiresPrimaryKeys: configurationFlag(row[5]), innodbFilePerTable: configurationFlag(row[6])
+  });
+}

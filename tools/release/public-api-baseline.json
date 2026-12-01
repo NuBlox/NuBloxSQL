@@ -503,6 +503,12 @@
       "imported": "MysqlSchemaPageOptions"
     },
     {
+      "name": "MysqlServerConfiguration",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlServerConfiguration"
+    },
+    {
       "name": "MysqlSession",
       "kind": "value",
       "from": "./vendors/mysql/adapter.js",
@@ -609,6 +615,12 @@
       "kind": "value",
       "from": "./vendors/mysql/grants.js",
       "imported": "readMysqlPrivilegeGrants"
+    },
+    {
+      "name": "readMysqlServerConfiguration",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "readMysqlServerConfiguration"
     },
     {
       "name": "readMysqlSessionState",

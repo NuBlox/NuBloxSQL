@@ -269,3 +269,7 @@ and [MySQL implicit commits](https://dev.mysql.com/doc/refman/8.4/en/implicit-co
 ### Native MySQL typed caller grants
 
 `readMysqlPrivilegeGrants` reports typed global, schema, table, column, procedure and function grant rows for the authenticated session, with active roles expanded by MySQL. Dynamic privileges retain their server keyword. Each row preserves whether it is a grant or partial revoke, plus the server's grant-option flag. Schema names retain MySQL's wildcard spelling. The API returns grant declarations in deterministic statement order, so callers should evaluate both grants and revokes when assessing a particular action. Account names, role assignments and proxy grants are excluded from the typed rows. Use `listMysqlRoles` and `readMysqlEffectiveGrants` for those native declarations. See [MySQL SHOW GRANTS](https://dev.mysql.com/doc/refman/8.4/en/show-grants.html).
+
+### Native MySQL server configuration
+
+`readMysqlServerConfiguration` reads a fixed set of settings using the caller's connection. It reports server table-name case handling, read-only flags, the global default storage engine, InnoDB file-per-table policy, the session packet limit and the session primary-key policy. The driver can impose a lower packet limit. Read-only settings describe current configuration, and write authorization still depends on grants and the operation. The query requests no paths, credentials or arbitrary system variables. See [MySQL server system variables](https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html).

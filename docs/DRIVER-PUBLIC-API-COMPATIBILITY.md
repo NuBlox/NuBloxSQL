@@ -4,9 +4,9 @@
 
 ## Protected surface
 
-The published `@nublox/driver` package exposes one documented root import.
+The `@nublox/driver` package exposes one documented root ES module import.
 The reviewed [public API baseline](../tools/release/public-api-baseline.json)
-lists its **23 explicit exports**, distinguishing runtime values from
+lists the reviewed exports, distinguishing runtime values from
 TypeScript-only types and identifying the module each originates from.
 Wildcard exports, default exports, alias changes, unexpected subpath
 exports and silent preview-version changes are prohibited by

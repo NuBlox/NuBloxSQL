@@ -69,3 +69,6 @@ export {listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} f
 export type {MysqlCharacterDefaults,MysqlCharacterSet,MysqlCharacterSetPage,MysqlCollation,MysqlCollationOptions,MysqlCollationPage} from './vendors/mysql/catalogue.js';
 
 export type {MysqlPrivilegeGrant,MysqlPrivilegeScope} from './vendors/mysql/grants.js';
+
+export {readMysqlServerConfiguration} from './vendors/mysql/catalogue.js';
+export type {MysqlServerConfiguration} from './vendors/mysql/catalogue.js';
