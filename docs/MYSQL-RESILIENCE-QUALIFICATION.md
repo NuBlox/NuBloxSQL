@@ -534,3 +534,40 @@ timing variation, multi-day memory/heap evidence, real network and
 cloud failover, operational recovery targets, external security review
 and sustained support arrangements are still required. Do not claim
 an uptime SLA or commercial production readiness from this workflow.
+
+### Uninterrupted 24-hour and 72-hour profiles
+
+The read harness accepts exactly 24 and 72 hours in addition to the existing
+short profiles. Extended runs require a pinned MySQL 8.4.13 or 9.7.4 server,
+a verified CA and hostname, and a disposable loopback fixture. Memory and
+completed-operation counters are sampled at the existing 30-second interval.
+The longer evidence capacity retains the full observation window. Validation
+checks the requested elapsed time, missing windows, continued work, existing
+memory limits and resource cleanup.
+
+For a persistent executor with a prepared verified-TLS read fixture, export
+`NUBLOX_TLS_CA_FILE`, `MYSQL_TLS_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD` and
+`MYSQL_DATABASE` through the fixture setup. Build from the revision being
+qualified, then launch one uninterrupted profile. The following example
+uses a 24-hour duration. For 72 hours use `--durationMs=259200000`.
+
+```bash
+npm ci --include=dev
+npm run build
+GITHUB_SHA="$(git rev-parse HEAD)" NUBLOX_LIVE_MYSQL_TLS=1 \
+  NUBLOX_QUALIFICATION_MYSQL_VERSION=8.4.13 \
+  node tools/qualification/run-mixed.mjs \
+  --durationMs=86400000 --maxOperations=5000000000 --concurrency=4
+```
+
+Retain the exact source SHA and the JSON report under
+`artifacts/qualification`. Expected rollbacks are explicit workload checks.
+
+The durable writer and its independent evidence validator accept the same
+extended durations only for an explicit verified-TLS workflow dispatch.
+The existing writer fixture requirements, transaction and rollback checks,
+and memory and progress guardrails still apply. The configured hosted
+workflow offers one- and two-hour dispatches with a 140-minute job timeout.
+A persistent approved executor is required for the longer profiles. An
+endurance claim requires a completed run and retained integrity and
+resource evidence. See [GitHub Actions limits](https://docs.github.com/en/actions/reference/limits).

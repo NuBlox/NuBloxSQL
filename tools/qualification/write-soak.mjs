@@ -6,7 +6,11 @@ import assert from 'node:assert/strict';
 import {performance} from 'node:perf_hooks';
 import {integerOption} from './metrics.mjs';
 import {BoundedLatencySamples,BoundedMemoryTimeline,BoundedProgressTimeline,
-  validateMemoryTimeline,validateProgressTimeline} from './soak-observations.mjs';
+  validateMemoryTimeline,validateProgressTimeline,longSoakDurationsMs,qualificationTimelineCapacity} from './soak-observations.mjs';
+
+function qualificationWriteBudget(durationMs){
+  return longSoakDurationsMs.includes(durationMs)?1_000_000_000:100_000_000;
+}
 
 export function parseWriteSoakOptions(args){
   const allowed=new Set(['durationMs','concurrency','maxTransactions']),given={};
@@ -16,11 +20,16 @@ export function parseWriteSoakOptions(args){
       throw Error('Unrecognised or duplicate write soak option');
     given[match[1]]=match[2];
   }
+  const durationMs=integerOption(given.durationMs??10000,
+    {name:'durationMs',min:400,max:longSoakDurationsMs.at(-1)});
+  if(durationMs>7200000&&!longSoakDurationsMs.includes(durationMs))
+    throw Error('Unsupported extended write soak duration');
+  const budget=qualificationWriteBudget(durationMs);
   return Object.freeze({
-    durationMs:integerOption(given.durationMs??10000,{name:'durationMs',min:400,max:7200000}),
+    durationMs,
     concurrency:integerOption(given.concurrency??4,{name:'concurrency',min:2,max:8}),
-    maxTransactions:integerOption(given.maxTransactions??100000000,
-      {name:'maxTransactions',min:100,max:100000000})
+    maxTransactions:integerOption(given.maxTransactions??budget,
+      {name:'maxTransactions',min:100,max:budget})
   });
 }
 export function checkWriteSoakEnvironment(env){
@@ -93,8 +102,10 @@ export async function runWriteSoak({
       await admin.query(sql.insert,[worker,0]);
     pool=createPool(target,{maxConnections:options.concurrency,
       acquireTimeoutMs:12000,idleTimeoutMs:60000,healthCheckTimeoutMs:2000});
-    const samples=new BoundedLatencySamples(),timeline=new BoundedMemoryTimeline();
-    const progressTimeline=new BoundedProgressTimeline();
+    const samples=new BoundedLatencySamples();
+    const capacity=qualificationTimelineCapacity(options.durationMs);
+    const timeline=new BoundedMemoryTimeline({capacity});
+    const progressTimeline=new BoundedProgressTimeline({capacity});
     let attempts=0,completed=0,failure=null;
     const start=now();
     timeline.record(0,memoryUsage());

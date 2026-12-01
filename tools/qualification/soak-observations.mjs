@@ -51,6 +51,20 @@ export class BoundedLatencySamples {
   get count(){return this.#count;}
 }
 
+export const longSoakDurationsMs=Object.freeze([86400000,259200000]);
+
+export function qualificationTimelineCapacity(durationMs){
+  return longSoakDurationsMs.includes(durationMs)
+    ?Math.ceil(durationMs/30000)+16
+    :256;
+}
+
+function validTimelineCapacity(capacity){
+  return Number.isSafeInteger(capacity)&&capacity>=4&&(
+    capacity<=1024||longSoakDurationsMs.some(ms=>qualificationTimelineCapacity(ms)===capacity)
+  );
+}
+
 /** Bounded process-memory observations taken only during pooled work.
  * This observes V8/process residency; it cannot attribute retained objects
  * or distinguish all garbage-collector and allocator effects from leaks. */
@@ -58,7 +72,7 @@ export class BoundedMemoryTimeline {
   #samples=[];
   constructor({intervalMs=30000,capacity=256}={}){
     assert.ok(Number.isSafeInteger(intervalMs)&&intervalMs>=1000);
-    assert.ok(Number.isSafeInteger(capacity)&&capacity>=4&&capacity<=1024);
+    assert.ok(validTimelineCapacity(capacity));
     this.intervalMs=intervalMs;
     this.capacity=capacity;
   }
@@ -99,7 +113,7 @@ export class BoundedMemoryTimeline {
 /** Validate persisted observations; independently recompute the trend. */
 export function validateMemoryTimeline(trace,{minDurationMs=0}={}){
   assert.ok(trace?.kind==='pooled-memory-timeline'&&
-    trace.intervalMs===30000&&trace.capacity===256&&
+    trace.intervalMs===30000&&trace.capacity===qualificationTimelineCapacity(minDurationMs)&&
     Number.isSafeInteger(trace.count)&&trace.count>=2&&
     trace.count<=trace.capacity&&Array.isArray(trace.samples)&&
     trace.samples.length===trace.count,'Invalid bounded memory timeline');
@@ -154,7 +168,7 @@ export class BoundedProgressTimeline {
   #samples=[];
   constructor({intervalMs=30000,capacity=256}={}){
     assert.ok(Number.isSafeInteger(intervalMs)&&intervalMs>=1000);
-    assert.ok(Number.isSafeInteger(capacity)&&capacity>=4&&capacity<=1024);
+    assert.ok(validTimelineCapacity(capacity));
     this.intervalMs=intervalMs;
     this.capacity=capacity;
   }
@@ -197,7 +211,7 @@ export function validateProgressTimeline(trace,{
   minDurationMs=0,expectedCompleted,memoryTimeline
 }={}){
   assert.ok(trace?.kind==='pooled-sql-progress-timeline'&&
-    trace.intervalMs===30000&&trace.capacity===256&&
+    trace.intervalMs===30000&&trace.capacity===qualificationTimelineCapacity(minDurationMs)&&
     Number.isSafeInteger(trace.count)&&trace.count>=2&&
     trace.count<=trace.capacity&&Array.isArray(trace.samples)&&
     trace.samples.length===trace.count,'Invalid bounded SQL progress timeline');

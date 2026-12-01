@@ -4,10 +4,11 @@ import {validateMemoryTimeline,validateProgressTimeline} from './soak-observatio
 
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const whole=x=>Number.isSafeInteger(x)&&x>=0;
-export function requestedWriteSoakDuration(event,hours){
+export function requestedWriteSoakDuration(event,hours,transport='isolated-local'){
   if(event==='push'||event==='pull_request')return 10000;
   if(event==='schedule')return 1800000;
-  if(event==='workflow_dispatch'&&(hours==='1'||hours==='2'))
+  if(event==='workflow_dispatch'&&(hours==='1'||hours==='2'||
+    (transport==='verified-tls'&&(hours==='24'||hours==='72'))))
     return Number(hours)*3600000;
   throw Error('Invalid endurance event or manual duration');
 }
@@ -25,7 +26,8 @@ export function validateWriteSoakEvidence(report,{revision,runId,event,hours,tra
   assert.ok(transport==='isolated-local'||transport==='verified-tls');
   assert.match(revision??'',/^[a-f0-9]{40}$/);
   assert.match(runId??'',/^\d{1,15}$/);
-  const duration=requestedWriteSoakDuration(event,hours);
+  const duration=requestedWriteSoakDuration(event,hours,transport);
+  const budget=duration===86400000||duration===259200000?1000000000:100000000;
   assert.ok(object(report)&&report.schemaVersion===1&&
     report.kind==='mysql-write-soak'&&report.status==='passed');
   const env=report.environment;
@@ -47,13 +49,13 @@ export function validateWriteSoakEvidence(report,{revision,runId,event,hours,tra
     assert.ok(env.tlsChecks===undefined||env.tlsChecks===null);
   }
   assert.deepEqual(report.options,{durationMs:duration,concurrency:4,
-    maxTransactions:100000000},'Write soak options differ from approved CI matrix');
+    maxTransactions:budget},'Write soak options differ from approved CI matrix');
   assert.deepEqual(report.errors,{unexpected:0,codes:[]});
   const w=report.workload;
   assert.ok(object(w)&&w.serverVersion===env.serverVersion&&w.tableDropped===true&&
     w.requestedDurationMs===duration&&
     typeof w.observedDurationMs==='number'&&w.observedDurationMs>=duration&&
-    whole(w.attemptedTransactions)&&w.attemptedTransactions<100000000&&
+    whole(w.attemptedTransactions)&&w.attemptedTransactions<budget&&
     w.attemptedTransactions===w.completedTransactions&&
     whole(w.committedTransactions)&&w.committedTransactions>=4&&
     whole(w.rolledBackTransactions)&&w.rolledBackTransactions>=4&&
