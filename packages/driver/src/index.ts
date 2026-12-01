@@ -63,7 +63,9 @@ export type {MysqlInnoDbTableStorage,MysqlInnoDbTableStoragePage,MysqlInnoDbTabl
 export {listMysqlRoles,readMysqlAccountIdentity} from './vendors/mysql/catalogue.js';
 export type {MysqlAccountIdentity,MysqlRole,MysqlRolePage,MysqlRoleScope} from './vendors/mysql/catalogue.js';
 
-export {readMysqlEffectiveGrants} from './vendors/mysql/grants.js';
+export {readMysqlEffectiveGrants,readMysqlPrivilegeGrants} from './vendors/mysql/grants.js';
 
 export {listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from './vendors/mysql/catalogue.js';
 export type {MysqlCharacterDefaults,MysqlCharacterSet,MysqlCharacterSetPage,MysqlCollation,MysqlCollationOptions,MysqlCollationPage} from './vendors/mysql/catalogue.js';
+
+export type {MysqlPrivilegeGrant,MysqlPrivilegeScope} from './vendors/mysql/grants.js';
