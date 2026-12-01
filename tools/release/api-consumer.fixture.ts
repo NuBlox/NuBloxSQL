@@ -455,3 +455,11 @@ async function typedPrivilegeUsage(lease:PooledRelationalSession) {
  void scope;
 }
 void typedPrivilegeUsage;
+
+import {readMysqlServerConfiguration,type MysqlServerConfiguration} from '@nublox/driver';
+async function serverConfigurationUsage(lease:PooledRelationalSession) {
+ const settings:MysqlServerConfiguration=await readMysqlServerConfiguration(lease,timeout);
+ const tableNameMode:0|1|2=settings.lowerCaseTableNames;
+ void tableNameMode;
+}
+void serverConfigurationUsage;
