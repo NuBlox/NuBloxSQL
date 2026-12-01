@@ -401,6 +401,18 @@
       "imported": "MysqlPartitionPage"
     },
     {
+      "name": "MysqlPrivilegeGrant",
+      "kind": "type",
+      "from": "./vendors/mysql/grants.js",
+      "imported": "MysqlPrivilegeGrant"
+    },
+    {
+      "name": "MysqlPrivilegeScope",
+      "kind": "type",
+      "from": "./vendors/mysql/grants.js",
+      "imported": "MysqlPrivilegeScope"
+    },
+    {
       "name": "MysqlReferentialAction",
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
@@ -591,6 +603,12 @@
       "kind": "value",
       "from": "./vendors/mysql/grants.js",
       "imported": "readMysqlEffectiveGrants"
+    },
+    {
+      "name": "readMysqlPrivilegeGrants",
+      "kind": "value",
+      "from": "./vendors/mysql/grants.js",
+      "imported": "readMysqlPrivilegeGrants"
     },
     {
       "name": "readMysqlSessionState",

@@ -447,3 +447,11 @@ async function characterCatalogueUsage(lease:PooledRelationalSession){
  sets.characterSets[0].maxBytesPerCharacter=1;
 }
 void characterCatalogueUsage;
+
+import {readMysqlPrivilegeGrants,type MysqlPrivilegeGrant,type MysqlPrivilegeScope} from '@nublox/driver';
+async function typedPrivilegeUsage(lease:PooledRelationalSession) {
+ const grants:readonly MysqlPrivilegeGrant[]=await readMysqlPrivilegeGrants(lease,timeout);
+ const scope:MysqlPrivilegeScope|undefined=grants[0]?.scope;
+ void scope;
+}
+void typedPrivilegeUsage;

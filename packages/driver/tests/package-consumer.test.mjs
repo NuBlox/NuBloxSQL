@@ -10,7 +10,7 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 const consumer=`
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlStorageEngines,listMysqlInnoDbTablespaces,listMysqlInnoDbTableStorage,listMysqlRoles,readMysqlAccountIdentity,readMysqlEffectiveGrants,listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlStorageEngines,listMysqlInnoDbTablespaces,listMysqlInnoDbTableStorage,listMysqlRoles,readMysqlAccountIdentity,readMysqlEffectiveGrants,readMysqlPrivilegeGrants,listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
@@ -43,6 +43,8 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
     assert.ok(engines.engines.some(engine=>engine.name==='InnoDB'&&engine.transactions));
     const tablespaces=await listMysqlInnoDbTablespaces(session,{limit:1});
     assert.ok(tablespaces.tablespaces[0].pageSizeBytes>0);
+    const typedGrants=await readMysqlPrivilegeGrants(session);
+    assert.ok(typedGrants.some(grant=>grant.scope==='global'&&grant.action==='grant'));
     const storage=await listMysqlInnoDbTableStorage(session,{limit:1});
     assert.equal(typeof storage.entries[0].tableId,'bigint');
     const ddl=await getMysqlObjectDefinition(session,{kind:'procedure',schema:'nublox_test',name:'nublox_multi_result'});
