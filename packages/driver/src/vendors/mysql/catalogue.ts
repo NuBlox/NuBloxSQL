@@ -1110,6 +1110,52 @@ export async function listMysqlInnoDbTablespaces(
   });
 }
 
+export interface MysqlInnoDbTableStorage {
+  readonly tableId: bigint;
+  /** InnoDB dictionary name, including any filename encoding and partition markers. */
+  readonly dictionaryName: string;
+  readonly tablespaceId: number;
+  /** Logical tablespace name when exposed by INNODB_TABLESPACES. */
+  readonly tablespaceName: string | null;
+  readonly rowFormat: string | null;
+}
+
+export interface MysqlInnoDbTableStoragePage {
+  readonly entries: readonly MysqlInnoDbTableStorage[];
+  readonly nextOffset: number | null;
+}
+
+const INNODB_TABLE_STORAGE_SQL = 'SELECT t.TABLE_ID, t.SPACE, ' +
+  ['t.NAME','s.NAME','t.ROW_FORMAT'].map(catalogueUtf8Field).join(', ') +
+  ' FROM INFORMATION_SCHEMA.INNODB_TABLES t' +
+  ' LEFT JOIN INFORMATION_SCHEMA.INNODB_TABLESPACES s ON s.SPACE=t.SPACE' +
+  ' ORDER BY t.TABLE_ID LIMIT ? OFFSET ?';
+
+/** List native InnoDB dictionary table and partition storage using PROCESS. */
+export async function listMysqlInnoDbTableStorage(
+  session: RelationalSession | PooledRelationalSession,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlInnoDbTableStoragePage> {
+  const {rows, limit, offset} = await readMysqlCatalogue(session, [], options, INNODB_TABLE_STORAGE_SQL);
+  const entries: MysqlInnoDbTableStorage[] = [];
+  let previousId = -1n;
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 5)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL InnoDB table storage row');
+    const tableId = tablespaceUnsigned(row[0]);
+    const tablespaceId = tablespaceUint32(row[1]);
+    const [dictionaryName, tablespaceName, rowFormat] = row.slice(2).map(decodeCatalogueUtf8);
+    if (tableId <= previousId || !catalogueText(dictionaryName) ||
+        (tablespaceName !== null && !catalogueText(tablespaceName)) ||
+        (rowFormat !== null && !catalogueText(rowFormat)))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL InnoDB table storage row');
+    previousId = tableId;
+    entries.push(Object.freeze({tableId, dictionaryName, tablespaceId, tablespaceName, rowFormat}));
+  }
+  return Object.freeze({entries: Object.freeze(entries.slice(0, limit)),
+    nextOffset: catalogueNextOffset(entries.length, limit, offset)});
+}
+
 export interface MysqlAccountIdentity {
   /** Account name and client host reported by USER(). */
   readonly clientAccount: string;

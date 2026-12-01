@@ -399,8 +399,11 @@ async function storageEngineUsage(lease:PooledRelationalSession){
 }
 void storageEngineUsage;
 
-import {listMysqlInnoDbTablespaces,type MysqlInnoDbTablespace,type MysqlInnoDbTablespacePage} from '@nublox/driver';
+import {listMysqlInnoDbTableStorage,type MysqlInnoDbTableStoragePage,listMysqlInnoDbTablespaces,type MysqlInnoDbTablespace,type MysqlInnoDbTablespacePage} from '@nublox/driver';
 async function tablespaceUsage(lease:PooledRelationalSession){
+ const storage:MysqlInnoDbTableStoragePage=await listMysqlInnoDbTableStorage(lease,{limit:4,...timeout});
+ const tableId:bigint|undefined=storage.entries[0]?.tableId;
+ void tableId;
  const page:MysqlInnoDbTablespacePage=await listMysqlInnoDbTablespaces(lease,{limit:4,...timeout});
  for(const space of page.tablespaces){
   const declared:MysqlInnoDbTablespace=space;
