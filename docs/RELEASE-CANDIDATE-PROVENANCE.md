@@ -60,3 +60,15 @@ The current workflow is not a trusted multi-party/reusable builder with
 separated administrative control and does not claim any SLSA maturity
 level beyond the observed provenance statement. See
 [release gates](RELEASE.md).
+
+### Independent package rebuild evidence
+
+The provenance workflow rebuilds the tarball from a fresh archive of its
+source revision using the locked development toolchain. It compares the
+canonical tarball to the independent build byte for byte before signing.
+The retained `reproducible-build.json` identifies the revision, Node and
+npm versions, archive size and matching SHA-256. This check covers two
+builds within the selected runtime profile. See
+[the provenance workflow](../.github/workflows/release-provenance.yml).
+
+See the [preview upgrade and rollback guide](MYSQL-PREVIEW-UPGRADE.md) for consumer installation and validation.
