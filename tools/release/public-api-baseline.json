@@ -179,6 +179,12 @@
       "imported": "listMysqlTriggers"
     },
     {
+      "name": "listMysqlViewDependencies",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlViewDependencies"
+    },
+    {
       "name": "MysqlAccountIdentity",
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
@@ -561,6 +567,18 @@
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "MysqlTriggerPage"
+    },
+    {
+      "name": "MysqlViewDependency",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlViewDependency"
+    },
+    {
+      "name": "MysqlViewDependencyPage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlViewDependencyPage"
     },
     {
       "name": "OperationOptions",

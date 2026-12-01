@@ -832,3 +832,7 @@ Use `listMysqlCharacterSets` to read each server-supported character set, its de
 ### Native MySQL server configuration
 
 `readMysqlServerConfiguration` reads a fixed set of settings using the caller's connection. It reports server table-name case handling, read-only flags, the global default storage engine, InnoDB file-per-table policy, the session packet limit and the session primary-key policy. The driver can impose a lower packet limit. Read-only settings describe current configuration, and write authorization still depends on grants and the operation. The query requests no paths, credentials or arbitrary system variables. See [MySQL server system variables](https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html).
+
+### Native MySQL view dependencies
+
+`listMysqlViewDependencies` lists direct incoming or outgoing dependencies for an exact schema and object name. MySQL exposes base tables and nested views through the same table-usage view. Stored function edges carry a separate `function` label. The result follows the caller's catalogue visibility. MySQL can omit some references from its own metadata, including cross-schema stored function references observed on MySQL 8.4.13. Use `listMysqlDependencies` for direct foreign-key relationships. See [VIEW_TABLE_USAGE](https://dev.mysql.com/doc/refman/8.4/en/information-schema-view-table-usage-table.html) and [VIEW_ROUTINE_USAGE](https://dev.mysql.com/doc/refman/8.4/en/information-schema-view-routine-usage-table.html).
