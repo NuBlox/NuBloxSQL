@@ -383,6 +383,12 @@
       "imported": "MysqlKeyPage"
     },
     {
+      "name": "MysqlLongData",
+      "kind": "value",
+      "from": "./vendors/mysql/long-data.js",
+      "imported": "MysqlLongData"
+    },
+    {
       "name": "MysqlObjectDefinition",
       "kind": "type",
       "from": "./vendors/mysql/definition.js",

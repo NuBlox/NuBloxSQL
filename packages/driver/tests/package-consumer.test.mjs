@@ -10,7 +10,7 @@ const root=fileURLToPath(new URL('../../../',import.meta.url));
 const npm=process.platform==='win32'?'npm.cmd':'npm';
 const consumer=`
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,listMysqlViewDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlStorageEngines,listMysqlInnoDbTablespaces,listMysqlInnoDbTableStorage,listMysqlRoles,readMysqlAccountIdentity,readMysqlServerConfiguration,readMysqlEffectiveGrants,readMysqlPrivilegeGrants,listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,listMysqlViewDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,MysqlLongData,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlStorageEngines,listMysqlInnoDbTablespaces,listMysqlInnoDbTableStorage,listMysqlRoles,readMysqlAccountIdentity,readMysqlServerConfiguration,readMysqlEffectiveGrants,readMysqlPrivilegeGrants,listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
@@ -32,6 +32,10 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
     assert.ok((await listMysqlTables(session,'nublox_test',{limit:1})).tables.length<=1);
     assert.equal((await readMysqlSessionState(session)).schema,'nublox_test');
     assert.equal((await readMysqlCharacterDefaults(session)).schema,'nublox_test');
+    const blob=new MysqlLongData(2,async function*(){yield new Uint8Array([0,255]);});
+    assert.deepEqual((await session.query('SELECT CAST(? AS BINARY) AS payload',[blob])).rowValues,
+      [[Buffer.from([0,255])]]);
+
     assert.deepEqual((await listMysqlViewDependencies(session,'nublox_test','missing_test_view','outgoing')).dependencies,[]);
     assert.ok((await readMysqlServerConfiguration(session)).sessionMaxAllowedPacketBytes>0);
     const characterSets=await listMysqlCharacterSets(session,{limit:256});

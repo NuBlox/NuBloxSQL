@@ -1,3 +1,4 @@
+import {boundMysqlLongData} from '../long-data.js';
 import {T,u32,sized,utf,LIMIT,wellFormedUtf16} from './primitives.js';
 import {boundMysqlDecimalText} from '../decimal.js';
 import type {BindValue} from '../../../core/contracts.js';
@@ -94,24 +95,27 @@ function writeBoundLength(packet:Buffer,offset:number,length:number):number{
 /** Validate the entire COM_STMT_EXECUTE parameter payload without creating
  * a packet or changing prepared-statement ownership. The cache-miss path
  * calls this before evicting a healthy server-side statement. */
-export function validateExecuteParameters(params:readonly BindValue[]):number{
+export function validateExecuteParameters(params:readonly BindValue[],allowLongData=false):number{
   if(!Array.isArray(params))throw TypeError('Parameters must be an array');
   if(params.length>MAX_PARAMETERS)throw RangeError('Too many parameters');
   const nullBytes=Math.ceil(params.length/8);
   let length=10+(params.length?nullBytes+1+params.length*2:0);
   // All scalar values, including Unicode and aggregate size, are checked
   // before any packet allocation or server-side prepare/close operation.
+  let declaredLongDataBytes=0;
   for(const parameter of params){
-    length+=boundBodyLength(parameter);
-    if(length>LIMIT)throw RangeError('Command exceeds limit');
+    const stream=allowLongData?boundMysqlLongData(parameter):undefined;
+    if(stream)declaredLongDataBytes+=stream.byteLength;
+    else length+=boundBodyLength(parameter);
+    if(length+declaredLongDataBytes>LIMIT)throw RangeError('Command exceeds limit');
   }
   return length;
 }
 
 /** Native execute uses this exact same preflight, preserving validation and
  * packet bytes on both cache hits and ordinary uncached execution. */
-export function execute(id:number,params:readonly BindValue[],cursor=false):Buffer{
-  const length=validateExecuteParameters(params);
+export function execute(id:number,params:readonly BindValue[],cursor=false,allowLongData=false):Buffer{
+  const length=validateExecuteParameters(params,allowLongData);
   const nullBytes=Math.ceil(params.length/8);
   const packet=Buffer.allocUnsafe(length);
   packet[0]=0x17;
@@ -129,7 +133,10 @@ export function execute(id:number,params:readonly BindValue[],cursor=false):Buff
     const value=params[i];
     let type:number;
     let flag=0;
-    if(value===null){
+    if(allowLongData&&boundMysqlLongData(value)){
+      // MySQL already holds the binary value for this slot.
+      type=T.BLOB;
+    }else if(value===null){
       type=T.NULL;
       packet[bitmapOffset+(i>>3)]|=1<<(i&7);
     }else if(typeof value==='boolean'){
@@ -184,4 +191,18 @@ export function fetchRows(id:number,count:number):Buffer{
   if(!Number.isSafeInteger(count)||count<1||count>256)
     throw new RangeError('Cursor fetch size must be 1–256');
   return Buffer.concat([Buffer.from([0x1c]),u32(id),u32(count)]);
+}
+
+export const LONG_DATA_CHUNK_BYTES=64*1024;
+
+/** COM_STMT_SEND_LONG_DATA payload. MySQL sends no reply to this command. */
+export function longDataPacket(id:number,index:number,chunk:Uint8Array):Buffer {
+  if (chunk.byteLength<1 || chunk.byteLength>LONG_DATA_CHUNK_BYTES)
+    throw new RangeError('Invalid MySQL long-data packet size');
+  const packet=Buffer.allocUnsafe(7+chunk.byteLength);
+  packet[0]=0x18;
+  packet.writeUInt32LE(id,1);
+  packet.writeUInt16LE(index,5);
+  packet.set(chunk,7);
+  return packet;
 }
