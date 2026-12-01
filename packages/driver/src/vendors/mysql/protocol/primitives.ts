@@ -1,6 +1,6 @@
 import {MAX_PACKET_BYTES} from '../../../core/resources.js';
 export const F={LONG_PASSWORD:1,LONG_FLAG:4,CONNECT_WITH_DB:8,PROTOCOL_41:0x200,SSL:0x800,TRANSACTIONS:0x2000,SECURE_CONNECTION:0x8000,PLUGIN_AUTH:0x80000,MULTI_RESULTS:0x20000,PS_MULTI_RESULTS:0x40000,SESSION_TRACK:0x00800000,DEPRECATE_EOF:0x01000000};
-export const T={DECIMAL:0,TINY:1,SHORT:2,LONG:3,FLOAT:4,DOUBLE:5,NULL:6,TIMESTAMP:7,LONGLONG:8,INT24:9,DATE:10,TIME:11,DATETIME:12,YEAR:13,VARCHAR:15,BIT:16,JSON:245,NEWDECIMAL:246,ENUM:247,SET:248,TINY_BLOB:249,MEDIUM_BLOB:250,LONG_BLOB:251,BLOB:252,VAR_STRING:253,STRING:254,GEOMETRY:255};
+export const T={DECIMAL:0,TINY:1,SHORT:2,LONG:3,FLOAT:4,DOUBLE:5,NULL:6,TIMESTAMP:7,LONGLONG:8,INT24:9,DATE:10,TIME:11,DATETIME:12,YEAR:13,VARCHAR:15,BIT:16,VECTOR:242,JSON:245,NEWDECIMAL:246,ENUM:247,SET:248,TINY_BLOB:249,MEDIUM_BLOB:250,LONG_BLOB:251,BLOB:252,VAR_STRING:253,STRING:254,GEOMETRY:255};
 export const LIMIT=MAX_PACKET_BYTES;
 export function u16(n:number):Buffer{const b=Buffer.alloc(2);b.writeUInt16LE(n);return b;}
 export function u32(n:number):Buffer{const b=Buffer.alloc(4);b.writeUInt32LE(n>>>0);return b;}
@@ -82,4 +82,11 @@ export class Cursor {
     return s;
   }
   remaining():number{return this.b.length-this.p;}
+}
+
+/** Preserve MySQL VECTOR's packed single-precision entries. */
+export function vectorBytes(bytes:Buffer):Buffer {
+  if(bytes.length===0||bytes.length%4!==0||bytes.length>16383*4)
+    throw Error('Invalid MySQL VECTOR byte length');
+  return bytes;
 }

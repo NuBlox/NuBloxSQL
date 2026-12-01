@@ -209,6 +209,14 @@ Live MySQL 8.4.11 tests cover exact decimals, signed and unsigned extremes, TEXT
 
 Supported experimental authentication plugins: `caching_sha2_password` (default MySQL 8.4) and `mysql_native_password` where the server enables it. Unencrypted RSA password exchange, compression, semicolon-delimited multi-statements, cloud IAM, cancellation **without closing the connection**, automated reconnect and non-SQL operations **are not supported**.
 
+### Native MySQL VECTOR values
+
+On MySQL releases that support `VECTOR`, text and prepared results return a
+`Buffer` containing the original packed 4-byte float entries. SQL NULL
+returns `null`. Bind a `Buffer` or `Uint8Array` to a vector column to send
+the same bytes. MySQL validates the target dimensions. See the
+[MySQL VECTOR type](https://dev.mysql.com/doc/refman/9.7/en/vector.html).
+
 ## Cancellation, deadlines and resource ownership
 
 The public relational session accepts an optional third argument on `query(sql, parameters, options)`, and a second argument on `transaction(callback, options)`:

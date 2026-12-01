@@ -145,3 +145,23 @@ The first default-profile run failed three fixtures that assumed `SELECT @variab
 ### WP20 / C24: negotiated capability discovery
 
 Following #511 (58 successful PR checks, two extended-soak skips, merged at a71075ef), expose the two independently selected optional bits as immutable capability identifiers on the existing SessionInfo contract. [Official MySQL capability flags](https://dev.mysql.com/doc/dev/mysql-server/8.0.46/group__group__cs__capabilities__flags.html) define CLIENT_SESSION_TRACK and CLIENT_DEPRECATE_EOF. The source of truth is the selected mask after successful authentication, not the server version or advertised mask alone. Tests assert exact public feature membership for five actual login combinations, explicit legacy selection, TLS and pooled reset. This does not expose authoritative tracker state, database privileges or a complete server feature catalogue. No root export or transport change. New qualification pending.
+
+
+### NBX-009 / NBX-011 MySQL VECTOR type fidelity
+
+MySQL server type 242 returns a length-encoded packed vector in both Classic
+result formats. The text and binary row decoders share a byte-length check.
+Each payload must contain 1 through 16,383 four-byte entries. The driver
+returns the original bytes and distinguishes SQL NULL from a malformed empty
+value. The existing byte-array binding sends packed entries without numeric
+conversion. `mysql-vector.test.mjs` tests NULL and length bounds in both
+formats and verifies prepared bindings, text reads and prepared reads on
+MySQL versions that support VECTOR. See the [MySQL type reference](https://dev.mysql.com/doc/refman/9.7/en/vector.html).
+
+Prepared materialized rows now surface a redacted `PROTOCOL_ERROR` when
+the decoder rejects an incompatible text encoding, type or binary shape.
+The session retires before any native statement cleanup can reach the
+unread result. `mysql-result-header-fail-closed.test.mjs` verifies malformed
+UTF-8 handling, no cleanup command and an unread terminator. The actual
+8.4.13 fixture also emits invalid UTF-8 when an arbitrary byte parameter is
+selected in a textual context. Use a binary SQL context for arbitrary bytes.

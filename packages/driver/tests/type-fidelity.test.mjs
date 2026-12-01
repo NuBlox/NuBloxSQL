@@ -121,7 +121,7 @@ test('binary decoder fails closed on invalid lengths, invalid utf8 and unknown t
  assert.throws(()=>binaryRow(wrongLength,[col('time',T.TIME)]),/TIME length/);
  assert.throws(()=>decode([col('text',T.BLOB,{charset:45})],[bytes(Buffer.from([0xff]))]),/encoded data|valid|UTF-8/i);
  assert.throws(()=>decode([col('str',T.VAR_STRING,{charset:999})],[bytes('x')]),/character-set collation/);
- assert.throws(()=>decode([col('mystery',242)],[bytes('x')]),/Unsupported MySQL binary result type/);
+ assert.throws(()=>decode([col('mystery',241)],[bytes('x')]),/Unsupported MySQL binary result type/);
  assert.throws(()=>decode([col('value',T.BLOB,{charset:45})],[Buffer.from([251])]),/NULL bitmap/);
  assert.throws(()=>binaryRow(Buffer.from([0,0,1,2]),[col('x',T.TINY)]),/Trailing/);
 });

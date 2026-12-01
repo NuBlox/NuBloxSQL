@@ -1,4 +1,4 @@
-import {Cursor,T} from './protocol/primitives.js';
+import {Cursor,T,vectorBytes} from './protocol/primitives.js';
 import type {MysqlColumn} from '../../core/contracts.js';
 import {fail} from '../../core/errors.js';
 
@@ -145,6 +145,8 @@ export function binaryValues(buf:Buffer,cols:readonly MysqlColumn[]):unknown[]{
     }else if(type===T.DATE||type===T.TIME||
       type===T.DATETIME||type===T.TIMESTAMP){
       value=temporal(cursor,column);
+    }else if(type===T.VECTOR){
+      value=vectorBytes(valueBytes(cursor));
     }else if(type===T.BIT||type===T.GEOMETRY){
       value=valueBytes(cursor);
     }else if(type===T.BLOB||type===T.TINY_BLOB||

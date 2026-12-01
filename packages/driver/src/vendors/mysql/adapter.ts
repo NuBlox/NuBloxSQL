@@ -404,7 +404,14 @@ export class MysqlSession implements RelationalSession {
         // Estimate retained arrays/objects before allocating another row.
         // Decoded strings and binary views add cost beyond cell cardinality.
         materialization.beforeRow(columns.length);
-        const values=binaryValues(packet,columns);
+        let values:unknown[];
+        try{values=binaryValues(packet,columns);}
+        catch(error){
+          const failure=error instanceof DriverError?error:
+            fail('PROTOCOL_ERROR','Malformed MySQL binary-protocol result row');
+          this.destroy(failure);
+          throw failure;
+        }
         materialization.decoded(values);
         rowValues.push(values);
         rows.push(objectRow(values,keys));
