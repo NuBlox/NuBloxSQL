@@ -44,6 +44,9 @@ jobs:
           node tools/release/release-candidate.mjs
           cd artifacts/release-candidate
           sha256sum --check SHA256SUMS
+      - name: Reproduce the package from a fresh source archive
+        shell: bash
+        run: node tools/release/verify-reproducible-candidate.mjs artifacts/release-candidate/*.tgz
       - name: Sign main-only build provenance using GitHub OIDC
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
         uses: actions/attest@v4

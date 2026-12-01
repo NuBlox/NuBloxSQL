@@ -194,7 +194,7 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
 }
 `;
 
-test('published tarball installs and works from an unrelated application',()=>{
+test('packed driver installs and works from unrelated ESM and CommonJS applications',()=>{
   const temp=mkdtempSync(join(tmpdir(),'nublox-driver-consumer-'));
   try{
     const filename=execFileSync(npm,['pack','--silent','--workspace','@nublox/driver','--pack-destination',temp],{cwd:root,encoding:'utf8'}).trim().split('\n').at(-1);
@@ -205,5 +205,14 @@ test('published tarball installs and works from an unrelated application',()=>{
     const script=join(temp,'consumer.mjs');
     writeFileSync(script,consumer);
     execFileSync(process.execPath,[script],{cwd:temp,stdio:'pipe',env:process.env});
+    const commonjs=join(temp,'consumer.cjs');
+    writeFileSync(commonjs,`
+const assert = require('node:assert/strict');
+import('@nublox/driver').then(driver => {
+  assert.equal(typeof driver.connectDatabase, 'function');
+  assert.equal(typeof driver.createDatabasePool, 'function');
+});
+`);
+    execFileSync(process.execPath,[commonjs],{cwd:temp,stdio:'pipe',env:process.env});
   }finally{rmSync(temp,{recursive:true,force:true});}
 });
