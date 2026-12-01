@@ -165,3 +165,15 @@ unread result. `mysql-result-header-fail-closed.test.mjs` verifies malformed
 UTF-8 handling, no cleanup command and an unread terminator. The actual
 8.4.13 fixture also emits invalid UTF-8 when an arbitrary byte parameter is
 selected in a textual context. Use a binary SQL context for arbitrary bytes.
+
+
+### NBX-010 prepared BLOB uploads
+
+`MysqlLongData` declares an exact binary length and supplies chunks lazily.
+`protocol/commands.ts` writes command 0x18 and leaves streamed values out of
+the inline parameter payload while retaining their type. `adapter.ts` sends
+all chunks within the existing guarded operation. The socket is retired
+when a source fails after a chunk has started transmission. The regression
+and live tests in `mysql-long-data.test.mjs` check byte framing, invalid
+length, multiple parameters, cached and explicit statements, a cancelled
+partial INSERT, and recoverable source start failure without native execution.

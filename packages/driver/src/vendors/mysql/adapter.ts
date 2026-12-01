@@ -1,3 +1,4 @@
+import {boundMysqlLongData} from './long-data.js';
 import {maxMysqlGrantRoles,mysqlGrantRead} from './grants.js';
 import {mysqlDefinitionRead} from './definition.js';
 import net, {type Socket} from 'node:net';
@@ -7,7 +8,7 @@ import {PacketStream} from './protocol/framing.js';
 import {F,cstr,LIMIT,u32,wellFormedUtf16} from './protocol/primitives.js';
 import {greeting,flags,login,sslRequest,authSwitchRequest,cachingSha2AuthMore,authenticationOk,type MysqlGreeting} from './protocol/handshake.js';
 import {assertSupportedAuthPlugin,token} from './auth/plugins.js';
-import {execute,fetchRows,validateExecuteParameters} from './protocol/commands.js';
+import {execute,fetchRows,longDataPacket,LONG_DATA_CHUNK_BYTES,validateExecuteParameters} from './protocol/commands.js';
 import {MysqlCursor} from './cursor.js';
 import {cursorRowStream} from '../../core/row-stream.js';
 import {MysqlMaterializationBudget,getMysqlBatchBudget} from './materialization.js';
@@ -283,7 +284,7 @@ export class MysqlSession implements RelationalSession {
    * existing implicit cache handle. All errors remain the same typed
    * INVALID_INPUT errors used by the encoder before any command is sent. */
   private validateBoundValues(params:readonly BindValue[]):void{
-    try{validateExecuteParameters(params);}
+    try{validateExecuteParameters(params,true);}
     catch(error){
       if(error instanceof TypeError||error instanceof RangeError)
         throw fail('INVALID_INPUT','Invalid prepared statement bound parameter');
@@ -315,6 +316,69 @@ export class MysqlSession implements RelationalSession {
     }
   }
 
+  private async uploadLongParameters(id:number,params:readonly BindValue[]):Promise<boolean>{
+    const guard=this.activeGuard;
+    let sent=false;
+    try{
+      for(let index=0;index<params.length;index++){
+        const input=boundMysqlLongData(params[index]);
+        if(!input)continue;
+        if(!guard)throw fail('PROTOCOL_ERROR','MySQL long-data upload has no operation guard');
+        const controller=new AbortController();
+        let interruptRead:((error:unknown)=>void)|undefined;
+        void guard.interrupted.catch(error=>interruptRead?.(error));
+        let iterator:AsyncIterator<Uint8Array>|undefined;
+        let finished=false;
+        try{
+          try{iterator=input.source(controller.signal)[Symbol.asyncIterator]();}
+          catch{throw fail('INVALID_INPUT','MySQL long-data source could not start');}
+          let remaining=input.byteLength;
+          let chunks=0;
+          for(;;){
+            this.assertOpen();
+            const next=Promise.resolve().then(async()=>{
+              try{
+                const item=await iterator!.next();
+                return item.done?{done:true}:{done:false,chunk:item.value};
+              }catch{
+                throw fail('INVALID_INPUT','MySQL long-data source could not read its next chunk');
+              }
+            });
+            const result=await new Promise<Awaited<typeof next>>((resolve,reject)=>{
+              interruptRead=reject;
+              void next.then(resolve,reject);
+            }).finally(()=>{interruptRead=undefined;});
+            const {done,chunk}=result;
+            if(done){finished=true;break;}
+            if(!(chunk instanceof Uint8Array)||chunk.byteLength===0||chunk.byteLength>remaining)
+              throw fail('INVALID_INPUT','MySQL long-data chunk violates its declared byte length');
+            if(++chunks>65_536)
+              throw fail('RESOURCE_LIMIT','MySQL long-data chunk count exceeds the limit');
+            remaining-=chunk.byteLength;
+            for(let start=0;start<chunk.byteLength;start+=LONG_DATA_CHUNK_BYTES){
+              const part=chunk.subarray(start,start+LONG_DATA_CHUNK_BYTES);
+              this.stream.reset();
+              sent=true;
+              await this.send(longDataPacket(id,index,part));
+            }
+          }
+          if(remaining!==0)
+            throw fail('INVALID_INPUT','MySQL long-data source ended before its declared byte length');
+        }finally{
+          if(!finished){
+            controller.abort();
+            try{void Promise.resolve(iterator?.return?.()).catch(()=>{});}
+            catch{/* Preserve the failure already being processed. */}
+          }
+        }
+      }
+      return sent;
+    }catch(error){
+      if(sent)this.destroy(error);
+      throw error;
+    }
+  }
+
   /** One COM_STMT_EXECUTE can return multiple binary result sets and a final
    * stored-procedure OK. Always drain each result to preserve packet framing. */
   private async executeNativeResults(
@@ -323,13 +387,15 @@ export class MysqlSession implements RelationalSession {
     this.assertOpen();
     if(!Array.isArray(params)||params.length!==expected)
       throw fail('INVALID_INPUT','Prepared statement parameter count mismatch');
+    const hasLongData=params.some(value=>boundMysqlLongData(value)!==undefined);
     let command:Buffer;
-    try{command=execute(id,params);}
+    try{command=execute(id,params,false,hasLongData);}
     catch(error){
       if(error instanceof TypeError||error instanceof RangeError)
         throw fail('INVALID_INPUT','Invalid prepared statement bound parameter');
       throw error;
     }
+    const streamed=hasLongData&&await this.uploadLongParameters(id,params);
     this.stream.reset();
     await this.send(command);
     const results:QueryResult[]=[];
@@ -352,7 +418,7 @@ export class MysqlSession implements RelationalSession {
           throw fail('RESOURCE_LIMIT','Combined MySQL result response exceeds byte limit');
         return packet;
       }catch(error){
-        if(responseStarted)this.destroy(error instanceof DriverError?error:undefined);
+        if(responseStarted||streamed)this.destroy(error instanceof DriverError?error:undefined);
         throw error;
       }
     };

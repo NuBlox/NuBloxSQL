@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {connectDatabase,createDatabasePool,MysqlLongData} from '../dist/index.js';
+import {T} from '../dist/vendors/mysql/protocol/primitives.js';
+import {execute,longDataPacket,validateExecuteParameters} from '../dist/vendors/mysql/protocol/commands.js';
+
+function splitValue(bytes){
+ return new MysqlLongData(bytes.length,async function*(){
+  yield bytes.subarray(0,1);
+  yield bytes.subarray(1);
+ });
+}
+
+const live=process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
+const target={
+ engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
+ user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
+ database:'nublox_test',security:'isolated-local'
+};
+
+test('native long-data packet is bounded and omits its inline execution body',()=>{
+ const value=splitValue(Buffer.from([4,5,6]));
+ assert.throws(()=>new MysqlLongData(0,()=>null),error=>error.code==='INVALID_INPUT');
+ assert.throws(()=>new MysqlLongData(32*1024*1024+1,()=>null),error=>error.code==='INVALID_INPUT');
+ assert.throws(()=>validateExecuteParameters([value]),/Unsupported bound parameter/);
+ assert.throws(()=>longDataPacket(1,0,Buffer.alloc(65537)),/packet size/);
+ assert.deepEqual(longDataPacket(0x01020304,2,Buffer.from([0,255])),Buffer.from([24,4,3,2,1,2,0,0,255]));
+ assert.deepEqual(execute(1,[value,true],false,true),
+  Buffer.from([23,1,0,0,0,0,1,0,0,0,0,1,T.BLOB,0,T.TINY,0,1]));
+});
+
+live('MySQL sends native long parameters in bounded chunks and preserves prepared statement reuse',async()=>{
+ const db=await connectDatabase({...target,statementCacheSize:2});
+ const a=Buffer.alloc(65538,0xa1),b=Buffer.alloc(8192,0x8e);
+ try{
+  await db.queryText('CREATE TEMPORARY TABLE nbx_long_data (id INT PRIMARY KEY, a MEDIUMBLOB, b MEDIUMBLOB)');
+  const stmt=await db.prepare('INSERT INTO nbx_long_data (id,a,b) VALUES (?,?,?)');
+  try{
+   await stmt.execute([1,splitValue(a),splitValue(b)]);
+   await stmt.execute([2,Buffer.alloc(0),null]);
+  }finally{await stmt.close();}
+  const cached='SELECT CAST(? AS BINARY) AS value';
+  assert.deepEqual((await db.query(cached,[splitValue(b)])).rowValues,[[b]]);
+  assert.deepEqual((await db.query(cached,[Buffer.from([0xff])])).rowValues,[[Buffer.from([0xff])]]);
+  assert.deepEqual((await db.query('SELECT a,b FROM nbx_long_data ORDER BY id')).rowValues,
+   [[a,b],[Buffer.alloc(0),null]]);
+ }finally{await db.close();}
+});
+
+live('MySQL aborts a stalled long-data source, revokes the session and never executes its partial INSERT',{timeout:10_000},async()=>{
+ const db=await connectDatabase(target);
+ const witness=await connectDatabase(target);
+ let fixture=false;
+ try{
+  await witness.queryText('CREATE TABLE nbx_long_abort (payload BLOB)');
+  fixture=true;
+  let sourceStarted;
+  const waiting=new Promise(resolve=>{sourceStarted=resolve;});
+  let sourceAborted;
+  const cleaned=new Promise(resolve=>{sourceAborted=resolve;});
+  const controller=new AbortController();
+  const source=new MysqlLongData(2,async function*(signal){
+   yield Buffer.from([7]);
+   await new Promise(resolve=>{
+    signal.addEventListener('abort',()=>{sourceAborted();resolve();},{once:true});
+    sourceStarted();
+   });
+   yield Buffer.from([8]);
+  });
+  const operation=db.query('INSERT INTO nbx_long_abort VALUES (?)',[source],{signal:controller.signal});
+  await waiting;
+  controller.abort();
+  await assert.rejects(operation,error=>error.code==='CANCELLED');
+  await cleaned;
+  assert.equal(db.closed,true);
+  assert.deepEqual((await witness.query('SELECT COUNT(*) FROM nbx_long_abort')).rowValues,[[0n]]);
+ }finally{
+  try{if(fixture)await witness.queryText('DROP TABLE nbx_long_abort');}
+  finally{await Promise.all([db.close(),witness.close()]);}
+ }
+});
+
+live('an incomplete MySQL long-data source fails safely before execution',async()=>{
+ const db=await connectDatabase(target);
+ try{
+  const source=new MysqlLongData(10,async function*(){yield Buffer.from([1,2]);});
+  await assert.rejects(db.query('SELECT CAST(? AS BINARY)',[source]),error=>
+   error.code==='INVALID_INPUT'&&error.message==='MySQL long-data source ended before its declared byte length');
+  assert.equal(db.closed,true);
+ }finally{await db.close();}
+});
+
+live('starting a broken MySQL long-data source preserves a clean connection and redacts the cause',async()=>{
+ const db=await connectDatabase(target);
+ try{
+  const input=new MysqlLongData(1,()=>{throw Error('UNTRUSTED_SOURCE_DETAIL');});
+  await assert.rejects(db.query('SELECT CAST(? AS BINARY)',[input]),error=>
+   error.code==='INVALID_INPUT'&&!error.message.includes('UNTRUSTED_SOURCE_DETAIL'));
+  assert.equal(db.closed,false);
+  assert.deepEqual((await db.query('SELECT 1')).rowValues,[[1n]]);
+ }finally{await db.close();}
+});
+
+live('pooled MySQL long-data binds work inside the transaction guard',async()=>{
+ const pool=createDatabasePool(target,{maxConnections:1,acquireTimeoutMs:1000});
+ try{
+  const payload=Buffer.from([0,255,210]);
+  for(let attempt=0;attempt<2;attempt++){
+   const result=await pool.withConnection(lease=>lease.transaction(tx=>
+    tx.query('SELECT CAST(? AS BINARY) AS value',[splitValue(payload)])));
+   assert.deepEqual(result.rowValues,[[payload]]);
+  }
+  assert.equal(pool.stats.pending,0);
+  assert.equal(pool.stats.size,1);
+ }finally{await pool.close();}
+ assert.equal(pool.stats.size,0);
+});
+
+live('MySQL upload time is charged to the operation deadline',{timeout:10_000},async()=>{
+ const db=await connectDatabase(target);
+ try{
+  const stmt=await db.prepare('SELECT CAST(? AS BINARY)');
+  try{
+   let aborted;
+   const cleaned=new Promise(resolve=>{aborted=resolve;});
+   const source=new MysqlLongData(2,async function*(signal){
+    signal.addEventListener('abort',aborted,{once:true});
+    yield Buffer.from([1]);
+    await cleaned;
+    yield Buffer.from([2]);
+   });
+   await assert.rejects(stmt.execute([source],{timeoutMs:150}),error=>error.code==='TIMEOUT');
+   await cleaned;
+   assert.equal(db.closed,true);
+  }finally{await stmt.close();}
+ }finally{await db.close();}
+});

@@ -75,3 +75,5 @@ export type {MysqlServerConfiguration} from './vendors/mysql/catalogue.js';
 
 export {listMysqlViewDependencies} from './vendors/mysql/catalogue.js';
 export type {MysqlViewDependency,MysqlViewDependencyPage} from './vendors/mysql/catalogue.js';
+
+export {MysqlLongData} from './vendors/mysql/long-data.js';

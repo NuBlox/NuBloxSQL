@@ -25,7 +25,7 @@ type _PoolArgument=Assert<Equal<Parameters<typeof createDatabasePool>[0],Databas
 type _PoolOptions=Assert<Equal<Parameters<typeof createDatabasePool>[1],PoolOptions>>;
 type _PoolResult=Assert<Equal<ReturnType<typeof createDatabasePool>,DatabasePool>>;
 type _TargetSecurity=Assert<Equal<MysqlTarget['security'],'verified-tls'|'isolated-local'>>;
-type _Values=Assert<Equal<BindValue,null|boolean|string|number|bigint|Uint8Array|MysqlDecimal>>;
+type _Values=Assert<Equal<BindValue,null|boolean|string|number|bigint|Uint8Array|MysqlDecimal|MysqlLongData>>;
 type _Rows=Assert<Equal<QueryResult['rowValues'],unknown[][]|undefined>>;
 type _AffectedRows=Assert<Equal<QueryResult['affectedRows'],number|bigint>>;
 type _InsertId=Assert<Equal<QueryResult['insertId'],number|bigint>>;
@@ -470,3 +470,13 @@ async function viewDependencyUsage(lease:PooledRelationalSession) {
  void page.dependencies;
 }
 void viewDependencyUsage;
+
+import {MysqlLongData} from '@nublox/driver';
+async function longDataUsage(lease:PooledRelationalSession) {
+ const data=new MysqlLongData(2,async function*(signal) {
+  signal.throwIfAborted();
+  yield new Uint8Array([7,8]);
+ });
+ await lease.query('INSERT INTO files (payload) VALUES (?)',[data],timeout);
+}
+void longDataUsage;
