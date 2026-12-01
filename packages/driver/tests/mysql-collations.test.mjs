@@ -188,3 +188,24 @@ test('every MySQL latin1 byte has its exact scalar across all eight collations a
  assert.equal(decodeMysqlText(repeated,8),'€'.repeat(repeated.length));
  assert.deepEqual(binaryValues(binaryRow(bytes),[column(63,T.BLOB)]),[bytes]);
 });
+
+test('MySQL Latin5, Greek and Hebrew use native Unicode byte mappings',()=>{
+ const controls=Buffer.from(Array.from({length:32},(_,index)=>index+0x80));
+ for(const collation of [30,78]){
+  assert.equal(decodeMysqlText(controls,collation),controls.toString('latin1'));
+  assert.equal(decodeMysqlText(Buffer.from([0xd0,0xdd,0xde,0xf0,0xfd,0xfe]),collation),'ĞİŞğış');
+ }
+ for(const collation of [25,70])
+  assert.equal(decodeMysqlText(Buffer.from([0xa1,0xa2]),collation),'ʽʼ');
+ for(const collation of [16,71])
+  assert.equal(decodeMysqlText(Buffer.from([0xaf]),collation),'‾');
+});
+
+test('SJIS and GB2312 keep distinct MySQL mappings from their decoder aliases',()=>{
+ const sjis=Buffer.from('5c815f81608161817c8191819281ca7e','hex');
+ for(const id of [13,88])assert.equal(decodeMysqlText(sjis,id),'\\\\〜‖−¢£¬~');
+ for(const id of [24,86])
+  assert.equal(decodeMysqlText(Buffer.from('61a1a4a1aa62','hex'),id),'a・―b');
+ assert.throws(()=>decodeMysqlText(Buffer.from('fa40','hex'),13),/SJIS byte/);
+ assert.equal(decodeMysqlText(Buffer.from('fa40','hex'),95),'ⅰ');
+});
