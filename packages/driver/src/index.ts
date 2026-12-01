@@ -64,3 +64,6 @@ export {listMysqlRoles,readMysqlAccountIdentity} from './vendors/mysql/catalogue
 export type {MysqlAccountIdentity,MysqlRole,MysqlRolePage,MysqlRoleScope} from './vendors/mysql/catalogue.js';
 
 export {readMysqlEffectiveGrants} from './vendors/mysql/grants.js';
+
+export {listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from './vendors/mysql/catalogue.js';
+export type {MysqlCharacterDefaults,MysqlCharacterSet,MysqlCharacterSetPage,MysqlCollation,MysqlCollationOptions,MysqlCollationPage} from './vendors/mysql/catalogue.js';
