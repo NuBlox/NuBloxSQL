@@ -57,8 +57,8 @@ export type {MysqlObjectIdentity,MysqlObjectDefinition} from './vendors/mysql/de
 export {listMysqlStorageEngines} from './vendors/mysql/catalogue.js';
 export type {MysqlStorageEngine,MysqlStorageEnginePage} from './vendors/mysql/catalogue.js';
 
-export {listMysqlInnoDbTablespaces} from './vendors/mysql/catalogue.js';
-export type {MysqlInnoDbTablespace,MysqlInnoDbTablespacePage} from './vendors/mysql/catalogue.js';
+export {listMysqlInnoDbTableStorage,listMysqlInnoDbTablespaces} from './vendors/mysql/catalogue.js';
+export type {MysqlInnoDbTableStorage,MysqlInnoDbTableStoragePage,MysqlInnoDbTablespace,MysqlInnoDbTablespacePage} from './vendors/mysql/catalogue.js';
 
 export {listMysqlRoles,readMysqlAccountIdentity} from './vendors/mysql/catalogue.js';
 export type {MysqlAccountIdentity,MysqlRole,MysqlRolePage,MysqlRoleScope} from './vendors/mysql/catalogue.js';

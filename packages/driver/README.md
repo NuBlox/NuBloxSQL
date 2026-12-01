@@ -820,3 +820,7 @@ for (const parameter of page.parameters) console.log(parameter.mode, parameter.n
 ### Native MySQL character set and collation discovery
 
 Use `listMysqlCharacterSets` to read each server-supported character set, its default collation and its maximum encoded byte width. Use `listMysqlCollations` to read MySQL's collation IDs, default flags and padding behaviour, with an optional exact `characterSet` filter. Both functions use the usual page bounds. `readMysqlCharacterDefaults` reads server and current database defaults on the caller's connection. Collation availability comes from the server you are connected to. See [MySQL character sets and collations](https://dev.mysql.com/doc/refman/8.4/en/charset.html).
+
+### Native InnoDB table and partition storage
+
+`listMysqlInnoDbTableStorage` pages through the InnoDB dictionary by table ID and associates each physical table, partition or subpartition with its tablespace ID and logical name. A shared tablespace can be referenced by several rows. A dictionary row can have a null tablespace name when the server exposes no matching row. MySQL requires `PROCESS`. Names use MySQL's dictionary spelling, which includes filename escaping and partition markers. The query exposes logical metadata and excludes filesystem paths. See [INNODB_TABLES](https://dev.mysql.com/doc/refman/8.4/en/information-schema-innodb-tables-table.html) and [INNODB_TABLESPACES](https://dev.mysql.com/doc/refman/8.4/en/information-schema-innodb-tablespaces-table.html).

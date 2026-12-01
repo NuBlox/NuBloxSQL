@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {connectDatabase,listMysqlInnoDbTablespaces} from '../dist/index.js';
+import {connectDatabase,listMysqlInnoDbTablespaces,listMysqlInnoDbTableStorage} from '../dist/index.js';
 
 test('tablespace inventory preserves unsigned sizes and never requests storage paths',async()=>{
  const calls=[];
@@ -43,5 +43,60 @@ live('MySQL InnoDB compressed partition tablespaces retain native page and size 
  }finally{
   try{if(created)await db.queryText('DROP DATABASE nbx_catalogue_spaces');}
   finally{await db.close();}
+ }
+});
+
+test('InnoDB table storage preserves dictionary names and validates table IDs',async()=>{
+ const name=Buffer.from('app/items@0020encoded#p#p0');
+ const row=[18446744073709551615n,0,name,null,Buffer.from('Dynamic')];
+ let rows=[row];
+ const session={info:{engine:'mysql'},query:async(sql,params,options)=>{
+  assert.match(sql,/LEFT JOIN INFORMATION_SCHEMA.INNODB_TABLESPACES s ON s.SPACE=t.SPACE/);
+  assert.deepEqual(params,[2,0]);
+  assert.equal(options.timeoutMs,100);
+  return {rowValues:rows};
+ }};
+ const options={limit:1,timeoutMs:100};
+ const result=await listMysqlInnoDbTableStorage(session,options);
+ assert.deepEqual(result,{entries:[{tableId:row[0],tablespaceId:0,dictionaryName:name.toString(),
+  tablespaceName:null,rowFormat:'Dynamic'}],nextOffset:null});
+ assert.ok(Object.isFrozen(result.entries[0]));
+ rows=[row,row];
+ await assert.rejects(listMysqlInnoDbTableStorage(session,options),e=>e.code==='PROTOCOL_ERROR');
+});
+
+live('MySQL table storage links shared spaces and subpartitions to their native IDs',async()=>{
+ const db=await connectDatabase({engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
+  user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
+  database:'nublox_test',security:'isolated-local'});
+ let createdSchema=false;
+ let createdSpace=false;
+ try{
+  await db.queryText('CREATE DATABASE nbx_catalogue_storage');
+  createdSchema=true;
+  await db.queryText("CREATE TABLESPACE nbx_catalogue_storage ADD DATAFILE 'nbx_catalogue_storage.ibd' ENGINE=InnoDB");
+  createdSpace=true;
+  await db.queryText('CREATE TABLE nbx_catalogue_storage.`items 测` (id INT PRIMARY KEY) ENGINE=InnoDB TABLESPACE nbx_catalogue_storage');
+  await db.queryText('CREATE TABLE nbx_catalogue_storage.parts (id INT PRIMARY KEY) ENGINE=InnoDB PARTITION BY RANGE(id) SUBPARTITION BY HASH(id) SUBPARTITIONS 2 (PARTITION p0 VALUES LESS THAN MAXVALUE)');
+  await db.queryText("SET SESSION character_set_results='binary'");
+  const found=[];
+  let offset=0;
+  do {
+   const page=await listMysqlInnoDbTableStorage(db,{limit:8,offset});
+   found.push(...page.entries.filter(entry=>entry.dictionaryName.startsWith('nbx_catalogue_storage/')));
+   offset=page.nextOffset;
+  } while(offset!==null);
+  assert.equal(found.length,3);
+  const [shared,...parts]=found;
+  assert.match(shared.dictionaryName,/^nbx_catalogue_storage\/items@0020/);
+  assert.equal(shared.tablespaceName,'nbx_catalogue_storage');
+  assert.equal(shared.rowFormat,'Dynamic');
+  assert.ok(parts.every(part=>part.dictionaryName.includes('#sp#')&&part.tablespaceName===part.dictionaryName));
+  assert.equal(new Set(found.map(entry=>entry.tablespaceId)).size,3);
+ }finally{
+  try {
+   if(createdSchema)await db.queryText('DROP DATABASE nbx_catalogue_storage');
+   if(createdSpace)await db.queryText('DROP TABLESPACE nbx_catalogue_storage');
+  } finally{await db.close();}
  }
 });
