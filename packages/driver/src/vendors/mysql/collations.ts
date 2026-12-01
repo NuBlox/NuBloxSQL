@@ -87,10 +87,36 @@ const legacyDecoders:Readonly<Record<string,TextDecoder>>={
   cp1250:new TextDecoder('windows-1250',{fatal:true}),
   cp1251:new TextDecoder('windows-1251',{fatal:true}),
   greek:new TextDecoder('iso-8859-7',{fatal:true}),
-  latin5:new TextDecoder('iso-8859-9',{fatal:true}),
   hebrew:new TextDecoder('iso-8859-8',{fatal:true}),
   cp1256:new TextDecoder('windows-1256',{fatal:true})
 };
+
+const sjisOverrides=new Map<number,string>([
+  [0x815f,'\\'],[0x8160,'〜'],[0x8161,'‖'],[0x817c,'−'],
+  [0x8191,'¢'],[0x8192,'£'],[0x81ca,'¬']
+]);
+const gb2312Overrides=new Map<number,string>([[0xa1a4,'・'],[0xa1aa,'―']]);
+
+function decodeLegacyPairs(bytes:Buffer,name:'sjis'|'gb2312'):string{
+  const decoder=legacyDecoders[name];
+  const overrides=name==='sjis'?sjisOverrides:gb2312Overrides;
+  let from=0, output='';
+  for(let i=0;i<bytes.length;i++){
+    const lead=bytes[i];
+    if(name==='sjis'&&lead>=0xf0)
+      throw Error('Invalid MySQL SJIS byte outside the JIS repertoire');
+    const pair=name==='sjis'?(lead>=0x81&&lead<=0x9f)||(lead>=0xe0&&lead<=0xef):
+      lead>=0x81&&lead<=0xfe;
+    if(!pair||i+1>=bytes.length)continue;
+    const mapped=overrides.get((lead<<8)|bytes[i+1]);
+    if(mapped!==undefined){
+      output+=decoder.decode(bytes.subarray(from,i))+mapped;
+      from=i+2;
+    }
+    i++;
+  }
+  return from===0?decoder.decode(bytes):output+decoder.decode(bytes.subarray(from));
+}
 
 /** The mysql server transmits UCS-2 and UTF-16 in big-endian byte order. */
 function decodeUtf16(bytes:Buffer,little:boolean,ucs2:boolean):string{
@@ -160,6 +186,19 @@ export function decodeMysqlText(bytes:Buffer,collation:number):string{
     case 'utf16':return decodeUtf16(bytes,false,false);
     case 'utf16le':return decodeUtf16(bytes,true,false);
     case 'utf32':return decodeUtf32(bytes);
+    case 'sjis':case 'gb2312':return decodeLegacyPairs(bytes,name);
+    case 'latin5':{
+      // The WHATWG label aliases Windows-1254. MySQL uses ISO-8859-9,
+      // whose C1 bytes retain their Unicode control code points.
+      const source='ÐÝÞðýþ';
+      const translated='ĞİŞğış';
+      return bytes.toString('latin1').replace(/[ÐÝÞðýþ]/g,ch=>translated[source.indexOf(ch)]);
+    }
+    case 'greek':
+      // MySQL's Greek repertoire uses modifier letters for these bytes.
+      return legacyDecoders.greek.decode(bytes).replace(/[‘’]/g,ch=>ch==='‘'?'ʽ':'ʼ');
+    case 'hebrew':
+      return legacyDecoders.hebrew.decode(bytes).replace(/¯/g,'‾');
     default:return legacyDecoders[name].decode(bytes);
   }
 }

@@ -106,3 +106,10 @@ test('JSON, ENUM and SET preserve exact UTF-8 across consecutive decoder calls a
     error=>error.code==='PROTOCOL_ERROR');
   assert.deepEqual(textValues(row,columns),data);
 });
+
+test('integer text retains display-width zero padding and enforces the significant digit bound',()=>{
+ const unsigned=column('n',T.LONGLONG,63,true);
+ assert.deepEqual(textValues(cells([string('0'.repeat(235)+'18446744073709551615')]),[unsigned]),[18446744073709551615n]);
+ assert.deepEqual(textValues(cells([string('-'+'0'.repeat(253)+'7')]),[column('n',T.LONGLONG)]),[-7n]);
+ assert.throws(()=>textValues(cells([string('9'.repeat(65536))]),[unsigned]),e=>e.code==='PROTOCOL_ERROR');
+});

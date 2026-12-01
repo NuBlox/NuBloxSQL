@@ -192,3 +192,33 @@ Median p99 fell from 7.63 to 5.57 ms. The isolated parser workload gained
 11.9% in median throughput. Generated-JSON live workloads were mixed.
 The measurement covers the selected local fixtures and hardware.
 See the [paired trial data](evidence/mysql-text-json-decoder-c69501f.json).
+
+### Text integer bounds and spatial fidelity
+
+The text parser bounds significant integer digits before bigint conversion.
+It preserves MySQL ZEROFILL padding and checks the decoded value against
+the declared signed or unsigned width. The live fixture verifies MySQL 8.4
+at the maximum 255-digit display width and full unsigned BIGINT value.
+
+Spatial results preserve MySQL's four-byte little-endian SRID followed by
+WKB. Both protocols return the original bytes as a `Buffer` and SQL NULL
+as `null`. To write WKB, bind its bytes and the desired SRID separately
+through `ST_GeomFromWKB(?, ?)`. See
+[MySQL geometry formats](https://dev.mysql.com/doc/refman/8.4/en/gis-data-formats.html).
+
+`mysql-native-fidelity-live.test.mjs` checks the exact SRID, WKB bytes,
+prepared rebind and NULL. It runs on the local database matrix and verified
+TLS fixtures.
+
+The live fidelity fixture also verifies each round-trippable byte in MySQL's
+Greek, Latin5 and Hebrew repertoires against native Unicode conversion.
+Latin5 preserves C1 control bytes and Turkish letters. Greek preserves two
+modifier letters and Hebrew preserves the overline mapping. Both row
+protocols share these rules. See
+[MySQL character set support](https://dev.mysql.com/doc/refman/8.4/en/charset.html).
+
+SJIS and GB2312 preserve MySQL's distinct punctuation mappings alongside
+their CP932 and GBK counterparts. The SJIS decoder rejects CP932 lead
+bytes outside the JIS range. Regression tests cover the byte sequences
+and verified TLS fixtures compare server conversion with both native
+result protocols.

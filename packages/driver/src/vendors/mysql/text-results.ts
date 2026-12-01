@@ -34,7 +34,17 @@ function numeric(bytes:Buffer,column:MysqlColumn):number|bigint{
   }
   if(!/^-?\d+$/.test(string))
     throw Error('Invalid MySQL integral text');
-  const number=BigInt(string);
+  let digits=string;
+  if(string.length>21){
+    const negative=string[0]==='-';
+    let start=negative?1:0;
+    // MySQL ZEROFILL may pad valid integer fields to their display width.
+    // Bound significant digits before invoking the native bigint parser.
+    while(start<string.length-1&&string[start]==='0')start++;
+    if(string.length-start>20)throw Error('MySQL integral text exceeds declared column width');
+    digits=(negative?'-':'')+string.slice(start);
+  }
+  const number=BigInt(digits);
   const width=type===T.TINY?8:type===T.SHORT||type===T.YEAR?16:
     type===T.INT24?24:type===T.LONG?32:64;
   // YEAR is logically an unsigned calendar component (0000–2155) in
