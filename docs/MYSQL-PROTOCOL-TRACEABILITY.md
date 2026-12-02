@@ -285,3 +285,12 @@ trailing-byte rejection and type conversions retain their existing checks.
 The native fidelity fixture covers dense enumeration, duplicate aliases,
 null prototypes, independent container mutation and shared binary value
 identity across named and positional rows for both protocols.
+
+### Complete inbound frames
+
+A nonempty, complete Classic frame below the maximum payload size can go
+straight to packet delivery when no continuation is open. The decoder
+validates the sequence and byte budget before exposing the payload. The
+same delivery and backpressure logic handles both complete packets and
+reassembled fragments. The regression mixes complete frames, a split
+header and payload, and an empty packet in order on one stream.

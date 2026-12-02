@@ -80,6 +80,10 @@ export class PacketStream {
       Buffer.concat(this.fragments,this.logicalBytes);
     this.fragments.length=0;
     this.logicalBytes=0;
+    return this.deliver(body);
+  }
+
+  private deliver(body:Buffer):boolean {
     if(this.waiters.length)this.waiters.shift()!.resolve(body);
     else {
       this.queue.push(body);
@@ -134,14 +138,24 @@ export class PacketStream {
           }
           if(seq!==this.sequence)throw Error('MySQL packet sequence mismatch');
           this.sequence=(this.sequence+1)&255;
+          // Bound the advertised length before reading any payload.
+          if(this.queuedBytes+this.logicalBytes+length>LIMIT)
+            throw fail('RESOURCE_LIMIT','MySQL incoming logical packet exceeded limit');
+          // A complete, nonempty single-frame message needs no fragment
+          // bookkeeping. Full-size frames still need a continuation header.
+          if(this.logicalBytes===0&&length>0&&length<MAX_FRAME_PAYLOAD&&
+            length<=chunk.length-offset){
+            const end=offset+length;
+            const full=this.deliver(chunk.subarray(offset,end));
+            offset=end;
+            if(full&&offset<chunk.length){
+              this.defer(chunk,offset);
+              return;
+            }
+            continue;
+          }
           this.frameRemaining=length;
           this.currentFrameLength=length;
-          // The advertised frame length is a lower bound on the bytes we
-          // would have to retain, even if the peer never sends its payload.
-          // Reject impossible messages at the header rather than permitting
-          // a stalled peer to hold the connection and its partial results.
-          if(this.queuedBytes+this.logicalBytes+this.frameRemaining>LIMIT)
-            throw fail('RESOURCE_LIMIT','MySQL incoming logical packet exceeded limit');
         }
         const size=this.frameRemaining;
         if(size===0){
