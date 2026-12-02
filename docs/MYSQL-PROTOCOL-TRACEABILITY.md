@@ -276,3 +276,10 @@ slice of buffered processing. Waiting for new socket data starts a new
 time slice. Regression coverage
 exercises cancellation, synchronous receive failure, and late server ERR
 while checking that neither protocol reuses the socket.
+
+Buffered Classic messages use a bounded circular queue. Dequeuing clears
+the occupied slot immediately, releasing the queue's reference to the
+payload. The count and byte limits and the deferred socket pause/resume
+thresholds apply as before. The coalesced-response regression exercises
+wraparound and mixes synchronous and asynchronous reads of numbered and
+zero-length packets.

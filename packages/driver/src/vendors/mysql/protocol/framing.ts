@@ -15,7 +15,9 @@ type Waiter={resolve:(body:Buffer)=>void;reject:(error:Error)=>void};
  * Sequence numbers are shared by both directions of the current exchange. */
 export class PacketStream {
   private socket:Socket|null=null;
-  private readonly queue:Buffer[]=[];
+  private readonly queue:Array<Buffer|undefined>=[];
+  private queueHead=0;
+  private queueCount=0;
   private readonly waiters:Waiter[]=[];
   /** Socket close/error may occur without invoking an outstanding write callback. */
   private readonly pendingWrites=new Set<(error:Error)=>void>();
@@ -70,7 +72,7 @@ export class PacketStream {
   }
   reset():void {
     if(this.failure)throw this.failure;
-    if(this.queue.length||this.deferredChunk||this.headerRead||this.frameRemaining!==-1||this.logicalBytes)
+    if(this.queueCount||this.deferredChunk||this.headerRead||this.frameRemaining!==-1||this.logicalBytes)
       throw new Error('Unexpected unread MySQL traffic');
     this.sequence=0;
   }
@@ -82,11 +84,13 @@ export class PacketStream {
     this.logicalBytes=0;
     if(this.waiters.length)this.waiters.shift()!.resolve(body);
     else {
-      this.queue.push(body);
+      const tail=(this.queueHead+this.queueCount)%MAX_QUEUED_MESSAGES;
+      this.queue[tail]=body;
+      this.queueCount++;
       this.queuedBytes+=body.length;
       if(this.queuedBytes>LIMIT)
         throw fail('RESOURCE_LIMIT','Queued MySQL messages exceeded limit');
-      return this.queue.length===MAX_QUEUED_MESSAGES;
+      return this.queueCount===MAX_QUEUED_MESSAGES;
     }
     return false;
   }
@@ -105,7 +109,7 @@ export class PacketStream {
   private feed(chunk:Buffer):void {
     if(this.failure)return;
     try {
-      if(this.queue.length===MAX_QUEUED_MESSAGES){
+      if(this.queueCount===MAX_QUEUED_MESSAGES){
         this.defer(chunk,0);
         return;
       }
@@ -186,6 +190,8 @@ export class PacketStream {
     this.fragments.length=0;
     this.logicalBytes=0;
     this.queue.length=0;
+    this.queueHead=0;
+    this.queueCount=0;
     this.queuedBytes=0;
     this.deferredChunk=null;
     for(const waiter of this.waiters.splice(0))waiter.reject(error);
@@ -194,13 +200,16 @@ export class PacketStream {
     for(const rejectWrite of [...this.pendingWrites])rejectWrite(error);
     this.fatalListener?.(error);
   }
-  get hasBufferedPackets():boolean {return this.queue.length!==0;}
+  get hasBufferedPackets():boolean {return this.queueCount!==0;}
   tryRead():Buffer|undefined {
     if(this.failure)throw this.failure;
-    if(this.queue.length){
-      const body=this.queue.shift()!;
+    if(this.queueCount){
+      const body=this.queue[this.queueHead]!;
+      this.queue[this.queueHead]=undefined;
+      this.queueCount--;
+      this.queueHead=this.queueCount?(this.queueHead+1)%MAX_QUEUED_MESSAGES:0;
       this.queuedBytes-=body.length;
-      if(this.deferredChunk&&this.queue.length<=RESUME_QUEUED_MESSAGES){
+      if(this.deferredChunk&&this.queueCount<=RESUME_QUEUED_MESSAGES){
         const chunk=this.deferredChunk;
         this.deferredChunk=null;
         this.feed(chunk);

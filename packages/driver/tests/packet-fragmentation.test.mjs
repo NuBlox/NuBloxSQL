@@ -169,6 +169,10 @@ test('coalesced response drains in order across several receive pause cycles',as
   try{
     const frames=[];
     for(let i=0;i<4099;i++){
+      if(i%127===0){
+        frames.push(header(0,i&255));
+        continue;
+      }
       const row=Buffer.alloc(2);
       row.writeUInt16LE(i);
       frames.push(header(2,i&255),row);
@@ -176,7 +180,12 @@ test('coalesced response drains in order across several receive pause cycles',as
     socket.write(Buffer.concat(frames));
     assert.equal(socket.isPaused(),true);
     assert.throws(()=>packets.reset(),/unread/);
-    for(let i=0;i<4099;i++)assert.equal((await packets.read()).readUInt16LE(),i);
+    for(let i=0;i<4099;i++){
+      const row=i%2===0?packets.tryRead():await packets.read();
+      assert.ok(row,'Expected an available queued frame');
+      if(i%127===0)assert.equal(row.length,0);
+      else assert.equal(row.readUInt16LE(),i);
+    }
     assert.equal(socket.isPaused(),false);
     packets.reset();
   }finally{packets.destroy();}
