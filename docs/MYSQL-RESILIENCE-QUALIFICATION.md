@@ -560,8 +560,42 @@ GITHUB_SHA="$(git rev-parse HEAD)" NUBLOX_LIVE_MYSQL_TLS=1 \
   --durationMs=86400000 --maxOperations=5000000000 --concurrency=4
 ```
 
-Retain the exact source SHA and the JSON report under
-`artifacts/qualification`. Expected rollbacks are explicit workload checks.
+On macOS, use a persistent host on AC power with Docker Desktop running.
+For a disposable seven-day verified-TLS fixture, use Bash and OpenSSL with
+`-addext` support. Reserve four logical CPUs, 8 GiB RAM and 10 GiB free disk.
+Ensure port 3307 and container name `nubloxsql-mysql-tls` are free.
+
+```bash
+fixture_dir="$(mktemp -d)"
+export RUNNER_TEMP="$fixture_dir" GITHUB_ENV="$fixture_dir/fixture.env"
+export NUBLOX_TEST_MYSQL_VERSION=8.4.13
+sed 's/-days 2/-days 7/g' packages/driver/tests/fixtures/start-mysql-tls.sh \
+  > "$fixture_dir/start-mysql-tls.sh"
+bash "$fixture_dir/start-mysql-tls.sh"
+set -a
+. "$GITHUB_ENV"
+set +a
+export MYSQL_TLS_PORT=3307 MYSQL_USER=root MYSQL_PASSWORD=test-password MYSQL_DATABASE=nublox_test
+export NUBLOX_LIVE_MYSQL_TLS=1 NUBLOX_QUALIFICATION_MYSQL_VERSION=8.4.13
+export GITHUB_SHA="$(git rev-parse HEAD)"
+for hours in 24 72
+do
+  caffeinate -dims node tools/qualification/run-mixed.mjs \
+    --durationMs="$((hours * 3600000))" --maxOperations=5000000000 --concurrency=4 \
+    > "$fixture_dir/mixed-${hours}h-summary.json" || break
+  report="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).report' \
+    "$fixture_dir/mixed-${hours}h-summary.json")"
+  node tools/qualification/verify-extended-mixed-evidence.mjs "$report" "$GITHUB_SHA" "$hours" \
+    > "$fixture_dir/mixed-${hours}h-decision.json" || break
+done
+```
+
+Keep the original JSON reports under `artifacts/qualification`, both
+validator decisions, the exact source SHA, Node and MySQL versions, image
+digest, host architecture and resource configuration. Collect both
+successful decisions before claiming read endurance. On a persistent Linux
+host, invoke `node` directly with the same workload options. Stop and clean
+up the disposable fixture only after collecting the evidence.
 
 The durable writer and its independent evidence validator accept the same
 extended durations only for an explicit verified-TLS workflow dispatch.
