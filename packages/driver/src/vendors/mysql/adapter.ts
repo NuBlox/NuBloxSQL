@@ -445,7 +445,7 @@ export class MysqlSession implements RelationalSession {
       for(;;){
         // Microtask checkpoints service promise continuations. Yield to the
         // event loop when buffered processing exhausts its time slice.
-        if(rows.length>1&&totalRows%64===0){
+        if(rows.length>1&&totalRows%64===0&&this.stream.hasBufferedPackets){
           const now=performance.now();
           if(yieldAfter===0)yieldAfter=now+8;
           else if(now>=yieldAfter){
@@ -460,7 +460,11 @@ export class MysqlSession implements RelationalSession {
             if(body!==undefined)packet=accountPacket(serverPacket(body));
           }catch(error){onReadFailure(error);}
         }
-        packet??=await readResultPacket();
+        if(packet===undefined){
+          // Waiting for a delivery gives timers and socket callbacks a turn.
+          if(yieldAfter!==0&&!this.stream.hasBufferedPackets)yieldAfter=0;
+          packet=await readResultPacket();
+        }
         if(this.isResultEnd(packet)){
           const last=this.resultEnd(packet);
           const result:QueryResult={
@@ -759,7 +763,7 @@ export class MysqlSession implements RelationalSession {
         for(;;){
           // Microtask checkpoints service promise continuations. Yield to the
           // event loop when buffered processing exhausts its time slice.
-          if(rows.length>1&&totalRows%64===0){
+          if(rows.length>1&&totalRows%64===0&&this.stream.hasBufferedPackets){
             const now=performance.now();
             if(yieldAfter===0)yieldAfter=now+8;
             else if(now>=yieldAfter){
@@ -774,7 +778,11 @@ export class MysqlSession implements RelationalSession {
               if(body!==undefined)packet=accountPacket(serverPacket(body));
             }catch(error){onReadFailure(error);}
           }
-          packet??=await readPacket();
+          if(packet===undefined){
+            // Waiting for a delivery gives timers and socket callbacks a turn.
+            if(yieldAfter!==0&&!this.stream.hasBufferedPackets)yieldAfter=0;
+            packet=await readPacket();
+          }
           if(this.isResultEnd(packet)){
             const end=this.resultEnd(packet);
             const result:QueryResult={

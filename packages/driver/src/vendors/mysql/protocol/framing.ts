@@ -194,6 +194,7 @@ export class PacketStream {
     for(const rejectWrite of [...this.pendingWrites])rejectWrite(error);
     this.fatalListener?.(error);
   }
+  get hasBufferedPackets():boolean {return this.queue.length!==0;}
   tryRead():Buffer|undefined {
     if(this.failure)throw this.failure;
     if(this.queue.length){
