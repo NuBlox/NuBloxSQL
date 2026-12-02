@@ -2,7 +2,7 @@
  * This does not publish, sign, license a customer, or assert production support.
  */
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {runNpm} from './npm-command.mjs';
 import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -17,8 +17,7 @@ assert.equal(license,readFileSync(resolve(root,'LICENSE'),'utf8'),
   'Published proprietary LICENSE must exactly match root ownership and terms');
 inspectManifest(manifest);
 
-const result=JSON.parse(execFileSync(
-  process.platform==='win32'?'npm.cmd':'npm',
+const result=JSON.parse(runNpm(
   ['pack','--json','--dry-run','--workspace','@nublox/driver'],
   {cwd:root,encoding:'utf8',maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe']}
 ));

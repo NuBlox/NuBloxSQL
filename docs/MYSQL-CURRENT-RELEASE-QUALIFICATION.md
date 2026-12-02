@@ -75,3 +75,13 @@ The authoritative [commercial release register](RELEASE.md) continues to mark
 NuBloxSQL experimental/pre-commercial. Do not change a gate to complete
 without independently reviewed version-specific evidence and the remaining
 release/security/commercial requirements.
+
+
+### Windows package compatibility
+
+The package assurance workflow checks the packed ESM entry point and strict
+TypeScript declarations on Windows with Node 22 and 24. The independent
+consumer also loads the ESM entry point using CommonJS asynchronous import.
+The named Windows job means package portability coverage. Live MySQL and
+TLS coverage follow the pinned database profiles above. See
+[release assurance](../.github/workflows/release-assurance.yml).

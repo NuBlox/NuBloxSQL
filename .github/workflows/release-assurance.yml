@@ -74,3 +74,23 @@ jobs:
         run: npm test
       - name: Verify package and TypeScript consumer contract
         run: npm run release:verify
+
+  windows-package:
+    name: windows-package-node-${{ matrix.node }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22','24']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install the locked development toolchain
+        run: npm ci --include=dev --no-audit --no-fund
+      - name: Validate package contents and strict TypeScript consumer contract
+        run: npm run release:verify
+      - name: Install and load the tarball in independent ESM and CommonJS consumers
+        run: node --test packages/driver/tests/package-consumer.test.mjs
