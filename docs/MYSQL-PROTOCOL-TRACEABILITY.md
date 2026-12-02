@@ -294,3 +294,14 @@ validates the sequence and byte budget before exposing the payload. The
 same delivery and backpressure logic handles both complete packets and
 reassembled fragments. The regression mixes complete frames, a split
 header and payload, and an empty packet in order on one stream.
+
+### Mixed-column text decoding
+
+The text result reader resolves integer widths and signedness, DECIMAL
+ranges and UTF8MB4 readers once per result set. Validated length-encoded
+field ranges are decoded directly. All other types keep their existing
+wire conversions and binary fields retain their Buffer views. Integral
+syntax must consume its full range, including for zero-padded display
+values. Regressions cover exact integer widths and zero, malformed
+trailing whitespace, field boundaries, SQL NULL, and unchanged binary
+view identity.
