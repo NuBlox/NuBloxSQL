@@ -64,6 +64,22 @@ test('inbound empty message completes when the header arrives in separate chunks
   packets.reset();
   packets.destroy();
 });
+test('complete received frames stay ordered around a split header and payload',async()=>{
+  const socket=new PassThrough(),packets=new PacketStream(socket);
+  try{
+    const waiting=packets.read();
+    const split=header(4,1);
+    socket.write(Buffer.concat([header(1,0),Buffer.from('a'),split.subarray(0,2)]));
+    assert.equal((await waiting).toString(),'a');
+    socket.write(Buffer.concat([split.subarray(2),Buffer.from('bc')]));
+    assert.equal(packets.hasBufferedPackets,false);
+    socket.write(Buffer.concat([Buffer.from('de'),header(0,2),header(2,3),Buffer.from('fg')]));
+    assert.equal(packets.tryRead().toString(),'bcde');
+    assert.equal(packets.tryRead().length,0);
+    assert.equal((await packets.read()).toString(),'fg');
+    packets.reset();
+  }finally{packets.destroy();}
+});
 test('inbound reassembly supports 24-bit maximum frame plus follow-on frame',async()=>{
   const socket=new PassThrough(),packets=new PacketStream(socket);
   const pending=packets.read();
