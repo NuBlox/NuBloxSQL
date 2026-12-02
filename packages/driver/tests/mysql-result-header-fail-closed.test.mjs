@@ -178,7 +178,11 @@ test('a fully queued result gives the event loop time to deliver cancellation',a
     const read=f.stream.tryRead.bind(f.stream);
     let packets=0;
     f.stream.tryRead=()=>{
-      if(++packets===6)setImmediate(()=>controller.abort());
+      if(++packets===100){
+        setImmediate(()=>controller.abort());
+        // Consume the checkpoint time slice without servicing the callback.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,12);
+      }
       return read();
     };
     const options={signal:controller.signal};
@@ -187,7 +191,7 @@ test('a fully queued result gives the event loop time to deliver cancellation',a
     await assert.rejects(result,error=>error.code==='CANCELLED');
     assert.equal(f.session.closed,true);
     assert.equal(f.preparedClosed,false);
-    assert.ok(packets<=260);
+    assert.ok(packets<=132,protocol+' consumed '+packets+' packets');
   }
 });
 

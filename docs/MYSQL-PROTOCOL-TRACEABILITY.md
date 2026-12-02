@@ -271,6 +271,7 @@ can validate and decode it directly. The async read and waiter path
 still handles incomplete or absent packets. Response limits, ERR handling,
 result boundaries and the existing pause/resume thresholds apply to both
 paths. Buffered row processing retains a microtask checkpoint every 64
-rows and yields to the event loop every 256 rows. Regression coverage
+rows and yields to the event loop at a checkpoint after an 8 ms time
+slice. Regression coverage
 exercises cancellation, synchronous receive failure, and late server ERR
 while checking that neither protocol reuses the socket.

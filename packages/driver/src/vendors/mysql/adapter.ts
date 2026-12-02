@@ -441,10 +441,18 @@ export class MysqlSession implements RelationalSession {
       materialization.columns(columns,keys);
       const rows:Array<Record<string,unknown>>=[];
       const rowValues:unknown[][]=[];
+      let yieldAfter=0;
       for(;;){
-        // A microtask checkpoint cannot service timers or socket events.
-        // Let the event loop run periodically even with a full receive queue.
-        if(rows.length>1&&totalRows%256===0)await yieldToEventLoop();
+        // Microtask checkpoints service promise continuations. Yield to the
+        // event loop when buffered processing exhausts its time slice.
+        if(rows.length>1&&totalRows%64===0){
+          const now=performance.now();
+          if(yieldAfter===0)yieldAfter=now+8;
+          else if(now>=yieldAfter){
+            await yieldToEventLoop();
+            yieldAfter=performance.now()+8;
+          }
+        }
         let packet:Buffer|undefined;
         if(rows.length>1&&totalRows%64!==0){
           try{
@@ -747,10 +755,18 @@ export class MysqlSession implements RelationalSession {
         materialization.columns(columns,keys);
         const rows:Array<Record<string,unknown>>=[];
         const rowValues:unknown[][]=[];
+        let yieldAfter=0;
         for(;;){
-          // A microtask checkpoint cannot service timers or socket events.
-          // Let the event loop run periodically even with a full receive queue.
-          if(rows.length>1&&totalRows%256===0)await yieldToEventLoop();
+          // Microtask checkpoints service promise continuations. Yield to the
+          // event loop when buffered processing exhausts its time slice.
+          if(rows.length>1&&totalRows%64===0){
+            const now=performance.now();
+            if(yieldAfter===0)yieldAfter=now+8;
+            else if(now>=yieldAfter){
+              await yieldToEventLoop();
+              yieldAfter=performance.now()+8;
+            }
+          }
           let packet:Buffer|undefined;
           if(rows.length>1&&totalRows%64!==0){
             try{
