@@ -371,3 +371,41 @@ test('explicit stream destruction interrupts a stalled transport write',async()=
   await assert.rejects(pending,error=>error.message.includes('closed'));
   assert.equal(socket.destroyed,true);
 });
+
+test('destroy retires a paused transport without delivering deferred packets',async()=>{
+  const socket=new PassThrough();
+  const packets=new PacketStream(socket);
+  const failures=[];
+  packets.onFatal(failure=>failures.push(failure));
+  const frames=Array.from({length:1400},(_,index)=>Buffer.concat([
+    header(1,index&255),Buffer.from([index&255])
+  ]));
+  socket.write(Buffer.concat(frames));
+  assert.equal(socket.isPaused(),true);
+  packets.destroy();
+  await assert.rejects(packets.read(),/Connection closed/);
+  assert.throws(()=>packets.reset(),/Connection closed/);
+  assert.equal(failures.length,1);
+  assert.equal(socket.destroyed,true);
+  for(const event of ['data','end','close','error'])
+    assert.equal(socket.listenerCount(event),0,event);
+});
+
+test('paused receive resumes across a partial deferred header and socket chunk',async()=>{
+  const socket=new PassThrough();
+  const packets=new PacketStream(socket);
+  try{
+    const frames=Array.from({length:1024},(_,index)=>Buffer.concat([
+      header(1,index&255),Buffer.from([index&255])
+    ]));
+    const final=Buffer.from([1,0,0,0,0xe2]);
+    socket.write(Buffer.concat([...frames,final.subarray(0,2)]));
+    assert.equal(socket.isPaused(),true);
+    socket.write(final.subarray(2,4));
+    socket.write(final.subarray(4));
+    for(let i=0;i<1024;i++)assert.deepEqual(await packets.read(),Buffer.from([i&255]));
+    assert.deepEqual(await packets.read(),Buffer.from([0xe2]));
+    assert.equal(socket.isPaused(),false);
+    packets.reset();
+  }finally{packets.destroy();}
+});

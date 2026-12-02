@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import {Session} from 'node:inspector';
+import {performance} from 'node:perf_hooks';
+import {F,T,sized,u16,u32} from '../../packages/driver/dist/vendors/mysql/protocol/primitives.js';
+import {greeting} from '../../packages/driver/dist/vendors/mysql/protocol/handshake.js';
+import {binaryResultColumnCount,errorPacket,field,ok} from '../../packages/driver/dist/vendors/mysql/protocol/results.js';
+import {binaryValues} from '../../packages/driver/dist/vendors/mysql/types.js';
+import {textValues} from '../../packages/driver/dist/vendors/mysql/text-results.js';
+
+const flags=F.PROTOCOL_41|F.PLUGIN_AUTH|F.SECURE_CONNECTION;
+const version=Buffer.from('8.4.13\0');
+const hello=Buffer.concat([
+  Buffer.from([10]),version,u32(7),Buffer.alloc(8,1),Buffer.alloc(1),u16(flags&0xffff),
+  Buffer.from([45,2,0]),u16(flags>>>16),Buffer.from([21]),Buffer.alloc(10),
+  Buffer.alloc(12,2),Buffer.from('\0caching_sha2_password\0')
+]);
+const column={name:'fuzz',schema:null,table:null,originalName:null,originalTable:null,
+  charset:45,length:1024,type:T.VAR_STRING,flags:0,decimals:0,unsigned:false};
+const metadata=Buffer.concat([
+  ...['def','s','t','t','fuzz','fuzz'].map(s=>sized(Buffer.from(s))),
+  Buffer.from([12]),u16(45),u32(1024),Buffer.from([T.VAR_STRING,0,0,0,0,0])
+]);
+const targets=[
+  {name:'greeting',seed:hello,parse:greeting,check:r=>assert.equal(r.seed.length,20)},
+  {name:'metadata',seed:metadata,parse:field,check:r=>assert.equal(typeof r.name,'string')},
+  {name:'column count',seed:Buffer.from([1]),parse:binaryResultColumnCount,
+    check:r=>assert.ok(Number.isSafeInteger(r)&&r>0)},
+  {name:'error',seed:Buffer.from('ff2604233233303030','hex'),parse:errorPacket,
+    check:r=>{assert.deepEqual(Object.keys(r).sort(),['code','state']);assert.match(r.state,/^[0-9A-Z]{5}$/);}},
+  {name:'OK',seed:Buffer.from([0,1,0,2,0,0,0]),parse:ok,check:r=>assert.deepEqual(r.rows,[])},
+  {name:'binary row',seed:Buffer.from([0,0,1,65]),parse:b=>binaryValues(b,[column]),
+    check:r=>assert.equal(r.length,1)},
+  {name:'text row',seed:Buffer.from([1,65]),parse:b=>textValues(b,[column]),
+    check:r=>assert.equal(r.length,1)}
+];
+const attempts=Number(process.argv[2]??1500);
+assert.ok(Number.isInteger(attempts)&&attempts>=100&&attempts<=20000);
+const cap=96;
+let state=0x5020cafe;
+function random(max){
+  state=(Math.imul(1664525,state)+1013904223)>>>0;
+  return Math.floor(state/2**32*max);
+}
+function mutate(seed){
+  const data=[...seed];
+  for(let i=0,n=1+random(4);i<n;i++){
+    const position=random(data.length||1);
+    switch(random(4)){
+      case 0:if(data.length) data[position]^=1<<random(8);break;
+      case 1:if(data.length<cap)data.splice(position,0,random(256));break;
+      case 2:if(data.length)data.splice(position,1);break;
+      default:if(data.length)data[position]=[0,0xfb,0xfc,0xfd,0xfe,0xff][random(6)];
+    }
+  }
+  return Buffer.from(data);
+}
+const inspector=new Session();
+inspector.connect();
+const post=(method,args={})=>new Promise((resolve,reject)=>
+  inspector.post(method,args,(error,result)=>error?reject(error):resolve(result)));
+async function coverage(){
+  const report=await post('Profiler.takePreciseCoverage');
+  const hit=[];
+  for(const script of report.result){
+    if(!script.url.includes('/dist/vendors/mysql/'))continue;
+    for(const fn of script.functions)for(const range of fn.ranges)
+      if(range.count)hit.push(script.url+':'+range.startOffset+':'+range.endOffset);
+  }
+  return hit;
+}
+function decode(target,bytes){
+  let result;
+  try{result=target.parse(bytes);}
+  catch(error){
+    if(error instanceof TypeError&&error.code==='ERR_ENCODING_INVALID_ENCODED_DATA')return false;
+    assert.ok(error instanceof Error&&!(error instanceof TypeError||error instanceof RangeError),
+      target.name+' rejected with '+error?.name+' '+(error?.code??''));
+    if(error.code!==undefined)
+      assert.ok(['PROTOCOL_ERROR','RESOURCE_LIMIT','UNSUPPORTED_FEATURE','AUTH_UNSUPPORTED'].includes(error.code));
+    return false;
+  }
+  target.check(result);
+  return true;
+}
+const start=performance.now();
+try{
+  await post('Profiler.enable');
+  await post('Profiler.startPreciseCoverage',{callCount:true,detailed:true});
+  const statistics=targets.map(target=>{
+    assert.equal(decode(target,target.seed),true,target.name);
+    return {name:target.name,corpus:[target.seed],ranges:new Set(),accepted:0,rejected:0};
+  });
+  await coverage();
+  for(let i=0;i<attempts;i++){
+    const index=i%targets.length,target=targets[index],summary=statistics[index];
+    const bytes=mutate(summary.corpus[random(summary.corpus.length)]);
+    const accepted=decode(target,bytes);
+    if(accepted)summary.accepted++;else summary.rejected++;
+    const ranges=await coverage();
+    if(ranges.some(range=>!summary.ranges.has(range))){
+      for(const range of ranges)summary.ranges.add(range);
+      if(summary.corpus.length<64)summary.corpus.push(bytes);
+    }
+  }
+  assert.ok(statistics.every(x=>x.ranges.size>0&&x.rejected>0));
+  console.log(JSON.stringify({
+    revision:process.env.GITHUB_SHA,node:process.version,attempts,maxInputBytes:cap,elapsedMs:performance.now()-start,
+    targets:statistics.map(x=>({name:x.name,corpusInputs:x.corpus.length,coveredRanges:x.ranges.size,
+      accepted:x.accepted,rejected:x.rejected}))
+  }));
+}finally{
+  await post('Profiler.stopPreciseCoverage');
+  inspector.disconnect();
+}

@@ -239,3 +239,17 @@ BIT(64), BOOLEAN as numeric TINYINT, fixed binary padding, empty variable
 binary, declared SET ordering and signed BIGINT boundaries. TIMESTAMP
 retains the server's session-timezone representation and fractional
 precision. DATETIME remains unchanged after a session timezone change.
+
+
+Receive-pressure regression coverage now includes destruction while the socket
+has deferred rows and resumption through a partial frame header. The live
+pool fixture checks both row protocols and verifies exact results on healthy
+leases while other exchanges are cancelled. Close releases all pool slots.
+
+Run the bounded offline coverage-guided corpus with
+`node tools/qualification/native-parser-coverage.mjs 3500` after building.
+The checks cover greetings, column definitions, result counts, ERR and OK
+envelopes and both row decoders. V8 coverage grows the mutation corpus from
+valid fixtures. Inputs are limited to 96 bytes and 64 stored seeds per
+parser. The framing boundary suite separately exercises large packets and
+socket ownership.
