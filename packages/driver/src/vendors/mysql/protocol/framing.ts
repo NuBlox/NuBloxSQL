@@ -194,7 +194,7 @@ export class PacketStream {
     for(const rejectWrite of [...this.pendingWrites])rejectWrite(error);
     this.fatalListener?.(error);
   }
-  async read():Promise<Buffer> {
+  tryRead():Buffer|undefined {
     if(this.failure)throw this.failure;
     if(this.queue.length){
       const body=this.queue.shift()!;
@@ -208,7 +208,9 @@ export class PacketStream {
       }
       return body;
     }
-    return new Promise<Buffer>((resolve,reject)=>this.waiters.push({resolve,reject}));
+  }
+  async read():Promise<Buffer> {
+    return this.tryRead()??new Promise<Buffer>((resolve,reject)=>this.waiters.push({resolve,reject}));
   }
   /** Resolve on the write callback, or reject on either callback failure or
    * stream abort. Node does not guarantee a callback on every destroyed write. */

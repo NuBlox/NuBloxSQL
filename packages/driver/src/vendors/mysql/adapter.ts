@@ -406,21 +406,20 @@ export class MysqlSession implements RelationalSession {
     // Once metadata/rows/results have begun, any server ERR leaves the
     // remainder of the exchange uncertain. Never put that socket back in
     // circulation or transmit COM_STMT_CLOSE into its unread response.
+    const onReadFailure=(error:unknown):never=>{
+      if(responseStarted||streamed)this.destroy(error instanceof DriverError?error:undefined);
+      throw error;
+    };
+    const accountPacket=(packet:Buffer):Buffer=>{
+      responseStarted=true;
+      responseBytes+=packet.length;
+      if(responseBytes>LIMIT)
+        throw fail('RESOURCE_LIMIT','Combined MySQL result response exceeds byte limit');
+      return packet;
+    };
     const readResultPacket=async():Promise<Buffer>=>{
-      try{
-        const packet=await this.get();
-        responseStarted=true;
-        // Bound the entire response, not just row bodies. Metadata, column
-        // counts, EOF boundaries and subsequent result sets all contribute
-        // to memory pressure before queryResults can return to the caller.
-        responseBytes+=packet.length;
-        if(responseBytes>LIMIT)
-          throw fail('RESOURCE_LIMIT','Combined MySQL result response exceeds byte limit');
-        return packet;
-      }catch(error){
-        if(responseStarted||streamed)this.destroy(error instanceof DriverError?error:undefined);
-        throw error;
-      }
+      try{return accountPacket(await this.get());}
+      catch(error){return onReadFailure(error);}
     };
     let next=await readResultPacket();
     for(;;){
@@ -442,7 +441,15 @@ export class MysqlSession implements RelationalSession {
       const rows:Array<Record<string,unknown>>=[];
       const rowValues:unknown[][]=[];
       for(;;){
-        const packet=await readResultPacket();
+        // Leave short result sets on the asynchronous path and retain a
+        // bounded checkpoint for already queued cancellation microtasks.
+        const body=rows.length>1&&totalRows%64!==0?this.stream.tryRead():undefined;
+        let packet:Buffer;
+        if(body===undefined)packet=await readResultPacket();
+        else{
+          try{packet=accountPacket(serverPacket(body));}
+          catch(error){packet=onReadFailure(error);}
+        }
         if(this.isResultEnd(packet)){
           const last=this.resultEnd(packet);
           const result:QueryResult={
@@ -696,18 +703,20 @@ export class MysqlSession implements RelationalSession {
     // The first server ERR is a normal recoverable SQL error. Later ERR
     // packets, malformed rows or uncertain result boundaries retire the
     // socket, never returning partially consumed traffic to a pool.
+    const onReadFailure=(error:unknown):never=>{
+      if(responseStarted)this.destroy(error instanceof DriverError?error:undefined);
+      throw error;
+    };
+    const accountPacket=(packet:Buffer):Buffer=>{
+      responseStarted=true;
+      totalBytes+=packet.length;
+      if(totalBytes>LIMIT)
+        throw fail('RESOURCE_LIMIT','Combined MySQL text result response exceeds byte limit');
+      return packet;
+    };
     const readPacket=async():Promise<Buffer>=>{
-      try{
-        const packet=await this.get();
-        responseStarted=true;
-        totalBytes+=packet.length;
-        if(totalBytes>LIMIT)
-          throw fail('RESOURCE_LIMIT','Combined MySQL text result response exceeds byte limit');
-        return packet;
-      }catch(error){
-        if(responseStarted)this.destroy(error instanceof DriverError?error:undefined);
-        throw error;
-      }
+      try{return accountPacket(await this.get());}
+      catch(error){return onReadFailure(error);}
     };
     try{
       let next=await readPacket();
@@ -736,7 +745,15 @@ export class MysqlSession implements RelationalSession {
         const rows:Array<Record<string,unknown>>=[];
         const rowValues:unknown[][]=[];
         for(;;){
-          const packet=await readPacket();
+          // Leave short result sets on the asynchronous path and retain a
+          // bounded checkpoint for already queued cancellation microtasks.
+          const body=rows.length>1&&totalRows%64!==0?this.stream.tryRead():undefined;
+          let packet:Buffer;
+          if(body===undefined)packet=await readPacket();
+          else{
+            try{packet=accountPacket(serverPacket(body));}
+            catch(error){packet=onReadFailure(error);}
+          }
           if(this.isResultEnd(packet)){
             const end=this.resultEnd(packet);
             const result:QueryResult={

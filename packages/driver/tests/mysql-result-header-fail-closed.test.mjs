@@ -17,7 +17,7 @@ class FixtureSocket extends EventEmitter{
   }
 }
 
-function fixture(header,negotiatedFlags=0){
+function fixture(header,negotiatedFlags=0,buffered=false){
   const replies=Array.isArray(header)?[...header]:[header];
   const socket=new FixtureSocket();
   const stream=new PacketStream(socket);
@@ -35,8 +35,16 @@ function fixture(header,negotiatedFlags=0){
     preparedClosed=true;
     sent.push(Buffer.from([0x19]));
   };
-  stream.send=async packet=>sent.push(Buffer.from(packet));
-  stream.read=async()=>{
+  stream.send=async packet=>{
+    sent.push(Buffer.from(packet));
+    if(buffered){
+      const frames=replies.splice(0).map((body,index)=>Buffer.concat([
+        Buffer.from([body.length,0,0,index&255]),body
+      ]));
+      socket.emit('data',Buffer.concat(frames));
+    }
+  };
+  if(!buffered)stream.read=async()=>{
     if(!replies.length)throw Error('Unexpected fixture packet read');
     return replies.shift();
   };
@@ -125,6 +133,21 @@ const binaryTinyRow=value=>Buffer.from([0,0,value]);
 const resultPackets=(column,row,end)=>[
   Buffer.from([1]),column,metadataEof,binaryTinyRow(row),end
 ];
+
+test('buffered text and binary rows retire the session on a late ERR',async()=>{
+  const errorPacket=Buffer.from('ff2604233233303030','hex');
+  for(const protocol of ['text','binary']){
+    const row=protocol==='text'?sized(Buffer.from('7')):binaryTinyRow(7);
+    const f=fixture([Buffer.from([1]),validColumn,metadataEof,
+      ...Array(80).fill(row),errorPacket,lastResultEof],0,true);
+    const result=protocol==='text'?f.session.queryText('SELECT 7'):f.session.query('SELECT 7');
+    await assert.rejects(result,error=>error.code==='DATABASE_ERROR'&&error.vendorCode===1062);
+    assert.equal(f.session.closed,true);
+    assert.equal(f.preparedClosed,false);
+    assert.deepEqual(f.sent.map(packet=>packet[0]),[protocol==='text'?3:0x17]);
+    await assert.rejects(f.session.query('SELECT 2'),error=>error.code==='CONNECTION_CLOSED');
+  }
+});
 
 test('cursor fallback revokes session before ordinary rows arrive or statement cleanup starts',async()=>{
   // The server has completed metadata but declined the requested cursor.
