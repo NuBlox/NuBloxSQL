@@ -97,3 +97,18 @@ test('rejects unsafe promotion, double-write and non-disposed fixtures',()=>{
   reject(r=>{r.cleanup.isolatedFixturesDisposed=false;});
   reject(r=>{r.elapsedMs=Infinity;});
 });
+
+test('derives the fixture recovery interval and acknowledged-write loss from observations',()=>{
+  const report={...fixture(),schemaVersion:2,
+    recovery:{failureTriggerOffsetMs:1000,firstVerifiedWriteOffsetMs:2123.4}};
+  assert.deepEqual(validateFencedPromotionEvidence(report,context).recovery,{
+    triggerToVerifiedWriteMs:1123.4,acknowledgedBeforeFencing:1,
+    recoveredAcknowledgedWrites:1,lostAcknowledgedWrites:0
+  });
+  for(const recovery of [undefined,{failureTriggerOffsetMs:3,firstVerifiedWriteOffsetMs:2},
+    {failureTriggerOffsetMs:0,firstVerifiedWriteOffsetMs:28001},
+    {failureTriggerOffsetMs:-1,firstVerifiedWriteOffsetMs:2000}]){
+    assert.throws(()=>validateFencedPromotionEvidence({...report,recovery},context),/failover interval/);
+  }
+  assert.equal(validateFencedPromotionEvidence(fixture(),context).recovery,undefined);
+});

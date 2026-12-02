@@ -15,6 +15,7 @@ try{
   const source=join(dir,expected);
   assert.ok(statSync(source).isFile()&&statSync(source).size<=64*1024);
   const report=JSON.parse(readFileSync(source,'utf8'));
+  assert.equal(report.schemaVersion,2,'Current promotion report requires recovery observations');
   const decision=validateFencedPromotionEvidence(report,{
     revision:process.env.GITHUB_SHA,runId,version:'8.4.13'
   });

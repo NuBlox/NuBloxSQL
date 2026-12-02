@@ -61,7 +61,7 @@ async function session(t,work){
 }
 const firstToken=randomUUID(),secondToken=randomUUID();
 const report={
-  schemaVersion:1,kind:'mysql-gtid-fenced-promotion',
+  schemaVersion:2,kind:'mysql-gtid-fenced-promotion',
   status:'running',failureCode:null,revision,runId,
   environment:{
     ci:true,node:process.version,platform:platform(),arch:arch(),
@@ -85,6 +85,7 @@ const report={
     originalWriteExecutions:0,promotedWriteExecutions:0,
     promotionDecision:'blocked'
   },
+  recovery:{failureTriggerOffsetMs:null,firstVerifiedWriteOffsetMs:null},
   cleanup:{isolatedFixturesDisposed:false},elapsedMs:null
 };
 const labels={source:'source',replica:'replica'};
@@ -209,6 +210,7 @@ try{
 
   // Fence the former source before any test-only change to writable state.
   stage='source-fencing';
+  report.recovery.failureTriggerOffsetMs=Math.round((performance.now()-started)*1000)/1000;
   await docker(['kill','--signal=KILL',sourceId],15000);
   report.promotion.primaryKilled=true;
   assert.equal(await docker(['inspect','--format','{{.State.Running}}',sourceId]),
@@ -260,6 +262,7 @@ try{
     report.promotion.originalTokenCountAfterPromotion=Number(orig.n);
     report.promotion.promotedTokenCount=Number(next.n);
     assert.equal(orig.n,1n);assert.equal(next.n,1n);
+    report.recovery.firstVerifiedWriteOffsetMs=Math.round((performance.now()-started)*1000)/1000;
   });
   report.promotion.oldPrimaryRemainedDown=
     await docker(['inspect','--format','{{.State.Running}}',sourceId])==='false';

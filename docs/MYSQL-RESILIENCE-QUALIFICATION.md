@@ -616,3 +616,13 @@ restores the initial trust and verifies the reverse transition before
 releasing its session. The retained JSON report records the observed
 fixture interval. Customer CA rollout and recovery depend on the
 customer's deployment, trust distribution and connection lifecycle.
+
+### Measured fenced-promotion observations
+
+The GTID fixture records the interval from the start of primary fencing to
+the first verified write on the promoted replica. The independent
+decision derives the observed interval and counts acknowledged writes
+recovered or lost in the fixture. It checks the timestamp order, total
+elapsed time, original write and replica readback. These observations are
+specific to the disposable topology and its acknowledged-write sample.
+Customer recovery objectives require a representative deployment.
