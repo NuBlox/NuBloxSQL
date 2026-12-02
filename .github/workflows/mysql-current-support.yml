@@ -154,6 +154,18 @@ jobs:
         run: npm test
       - name: Require encrypted authentication rejection and resource evidence
         run: npm run qualify:mysql -- --iterations=24 --concurrency=3 --authAttempts=12 --cursorRows=100 --fetchSize=25
+      - name: Rotate and restore the disposable fixture trust chain
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$(dirname "$NUBLOX_TLS_CA_FILE")"
+          rotation="$fixture/rotation"
+          node tools/qualification/verify-tls-rotation.mjs --stage "$rotation"
+          chmod 755 "$rotation"
+          chmod 644 "$rotation/ca.pem" "$rotation/server.pem"
+          sudo chown --reference="$fixture/server.key" "$rotation/server.key"
+          node tools/qualification/verify-tls-rotation.mjs --verify "$rotation" /etc/mysql/tls/rotation \
+            > artifacts/qualification/mysql-tls-rotation.json
       - name: Preserve current LTS TLS qualification evidence
         if: always()
         uses: actions/upload-artifact@v4

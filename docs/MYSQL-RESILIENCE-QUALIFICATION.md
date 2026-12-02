@@ -605,3 +605,14 @@ workflow offers one- and two-hour dispatches with a 140-minute job timeout.
 A persistent approved executor is required for the longer profiles. An
 endurance claim requires a completed run and retained integrity and
 resource evidence. See [GitHub Actions limits](https://docs.github.com/en/actions/reference/limits).
+
+### Verified TLS trust rotation
+
+The pinned Linux MySQL TLS lanes rotate the disposable fixture to an
+independent CA and certificate using the server's TLS reload command.
+The original established session stays usable. New connections require
+the rotated trust, and the obsolete CA fails authentication. The test
+restores the initial trust and verifies the reverse transition before
+releasing its session. The retained JSON report records the observed
+fixture interval. Customer CA rollout and recovery depend on the
+customer's deployment, trust distribution and connection lifecycle.
