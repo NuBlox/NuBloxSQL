@@ -230,3 +230,12 @@ low-water mark. Sequence checks, logical packet limits, row and cell limits
 continue to apply. Synthetic framing tests cover coalesced response order
 and the zero-byte flood bound. The live receive-pressure test verifies
 10,000 ordered rows and connection reuse in both result protocols.
+
+MySQL Big5, EUC-KR, GB18030, GBK, GB2312, SJIS and CP932 are tested against
+the server's own UTF-8 conversions. The driver preserves defined vendor
+mappings, including the explicit Big5 replacement scalar, and rejects
+known unassigned pairs accepted by runtime aliases. Both protocols retain
+BIT(64), BOOLEAN as numeric TINYINT, fixed binary padding, empty variable
+binary, declared SET ordering and signed BIGINT boundaries. TIMESTAMP
+retains the server's session-timezone representation and fractional
+precision. DATETIME remains unchanged after a session timezone change.

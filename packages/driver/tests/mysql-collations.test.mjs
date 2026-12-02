@@ -209,3 +209,32 @@ test('SJIS and GB2312 keep distinct MySQL mappings from their decoder aliases',(
  assert.throws(()=>decodeMysqlText(Buffer.from('fa40','hex'),13),/SJIS byte/);
  assert.equal(decodeMysqlText(Buffer.from('fa40','hex'),95),'ⅰ');
 });
+
+test('vendor extensions distinguish legacy Big5, EUC-KR and GB18030 from runtime tables',()=>{
+  const cases=[
+    [1,'61a145a15ac6a5c7e9a4a462','a•�ぁ①中b'],
+    [13,'611a1c7f93fa62','a\x1a\x1c\x7f日b'],
+    [95,'611a1c7f93fa62','a\x1a\x1c\x7f日b'],
+    [19,'61a2e6a2e7c7d162','a€®한b'],
+    [248,'61a3a0a6d9843182369439fc36fe5962','a\ue5e5\ue78d\ufe10😀\ue81eb']
+  ];
+  for(const [id,hex,expected] of cases){
+    const bytes=Buffer.from(hex,'hex');
+    assert.equal(decodeMysqlText(bytes,id),expected);
+    assert.equal(binaryValues(binaryRow(bytes),[column(id)])[0],expected);
+    assert.equal(textValues(textRow(bytes),[column(id)])[0],expected);
+  }
+  for(const [id,hex] of [[1,'8140'],[1,'a180'],[19,'815b'],[19,'a140'],[24,'8140'],[24,'a140']])
+    assert.throws(()=>decodeMysqlText(Buffer.from(hex,'hex'),id),/Invalid MySQL/);
+  for(const [id,hex] of [[1,'c840'],[13,'8740'],[24,'a2a1'],[28,'a140'],[19,'c9a1']]){
+    const bytes=Buffer.from(hex,'hex');
+    assert.throws(()=>decodeMysqlText(bytes,id),/Invalid MySQL/);
+    assert.throws(()=>binaryValues(binaryRow(bytes),[column(id)]));
+    assert.throws(()=>textValues(textRow(bytes),[column(id)]),error=>error.code==='PROTOCOL_ERROR');
+  }
+  for(const [id,byte] of [[1,0xff],[19,0x81],[24,0x80]])
+    assert.throws(()=>decodeMysqlText(Buffer.from([byte]),id),/MySQL/);
+  for(const id of [28,248])assert.throws(()=>decodeMysqlText(Buffer.from([0x80]),id),/Invalid MySQL/);
+  for(const hex of ['a3a09439','943984ffa3a0','94ff39fc36a3a0'])
+    assert.throws(()=>decodeMysqlText(Buffer.from(hex,'hex'),248));
+});
