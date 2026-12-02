@@ -1,6 +1,7 @@
 import {Cursor,T,vectorBytes} from './protocol/primitives.js';
 import type {MysqlColumn} from '../../core/contracts.js';
 import {decodeDecimal,textValue} from './types.js';
+import {isUtf8mb4Collation} from './collations.js';
 import {DriverError,fail} from '../../core/errors.js';
 
 const utf8=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
@@ -60,6 +61,33 @@ function numeric(bytes:Buffer,column:MysqlColumn):number|bigint{
   return type===T.LONGLONG?number:Number(number);
 }
 
+function isCharacterType(type:number):boolean{
+  return type===T.VARCHAR||type===T.VAR_STRING||type===T.STRING||
+    type===T.BLOB||type===T.TINY_BLOB||type===T.MEDIUM_BLOB||type===T.LONG_BLOB;
+}
+
+export function hasOnlyUtf8mb4TextColumns(columns:readonly MysqlColumn[]):boolean{
+  return columns.every(column=>isCharacterType(column.type)&&isUtf8mb4Collation(column.charset));
+}
+
+function utf8mb4Field(cursor:Cursor):string|null{
+  const length=cursor.len();
+  if(length===null)return null;
+  if(length>cursor.remaining())throw Error('Malformed MySQL packet');
+  const buf=cursor.b,start=cursor.p,end=start+length;
+  cursor.p=end;
+  // Decode small ASCII fields directly from the packet. Longer or
+  // non-ASCII fields still use the fatal UTF-8 decoder.
+  if(length>64)return utf8.decode(buf.subarray(start,end));
+  let i=start;
+  for(;i+4<=end;i+=4)
+    if((buf[i]|buf[i+1]|buf[i+2]|buf[i+3])&0x80)
+      return utf8.decode(buf.subarray(start,end));
+  for(;i<end;i++)
+    if(buf[i]&0x80)return utf8.decode(buf.subarray(start,end));
+  return buf.toString('ascii',start,end);
+}
+
 function scalar(bytes:Buffer,column:MysqlColumn):unknown{
   const type=column.type;
   if(type===T.TINY||type===T.SHORT||type===T.LONG||
@@ -101,9 +129,7 @@ function scalar(bytes:Buffer,column:MysqlColumn):unknown{
     // including a leading U+FEFF if present in the wire bytes.
     return utf8.decode(bytes);
   }
-  if(type===T.VARCHAR||type===T.VAR_STRING||type===T.STRING||
-     type===T.BLOB||type===T.TINY_BLOB||type===T.MEDIUM_BLOB||
-     type===T.LONG_BLOB)
+  if(isCharacterType(type))
     return column.charset===63?bytes:textValue(bytes,column.charset);
   if(type===T.ENUM||type===T.SET)
     return column.charset===63?utf8.decode(bytes):
@@ -114,13 +140,19 @@ function scalar(bytes:Buffer,column:MysqlColumn):unknown{
 }
 
 /** Strict count and trailing-byte validation prevents field-shift ambiguity. */
-export function textValues(packet:Buffer,columns:readonly MysqlColumn[]):unknown[]{
+export function textValues(
+  packet:Buffer,columns:readonly MysqlColumn[],utf8mb4Only=false
+):unknown[]{
   try{
     const c=new Cursor(packet);
     const values=new Array<unknown>(columns.length);
-    for(let i=0;i<columns.length;i++){
-      const bytes=c.lbytes();
-      values[i]=bytes===null?null:scalar(bytes,columns[i]);
+    if(utf8mb4Only){
+      for(let i=0;i<columns.length;i++)values[i]=utf8mb4Field(c);
+    }else{
+      for(let i=0;i<columns.length;i++){
+        const bytes=c.lbytes();
+        values[i]=bytes===null?null:scalar(bytes,columns[i]);
+      }
     }
     if(c.remaining()!==0)
       throw Error('Trailing bytes after MySQL text result row');

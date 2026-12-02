@@ -307,6 +307,10 @@ function ascii(bytes:Buffer):string{
   return bytes.toString('ascii');
 }
 
+export function isUtf8mb4Collation(collation:number):boolean {
+  return utf8mb4Ids.has(collation);
+}
+
 /** Decode one textual value or throw. Binary (63) stays a Buffer upstream. */
 export function decodeMysqlText(bytes:Buffer,collation:number):string{
   if(utf8mb3Ids.has(collation)){
