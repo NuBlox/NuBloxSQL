@@ -4,7 +4,7 @@ import {
   ADDITIONAL_MYSQL_COLLATIONS,decodeMysqlText
 } from '../dist/vendors/mysql/collations.js';
 import {binaryValues} from '../dist/vendors/mysql/types.js';
-import {textValues} from '../dist/vendors/mysql/text-results.js';
+import {hasOnlyUtf8mb4TextColumns,textValues} from '../dist/vendors/mysql/text-results.js';
 import {T,size,sized} from '../dist/vendors/mysql/protocol/primitives.js';
 
 const column=(charset,type=T.VAR_STRING)=>({
@@ -237,4 +237,24 @@ test('vendor extensions distinguish legacy Big5, EUC-KR and GB18030 from runtime
   for(const id of [28,248])assert.throws(()=>decodeMysqlText(Buffer.from([0x80]),id),/Invalid MySQL/);
   for(const hex of ['a3a09439','943984ffa3a0','94ff39fc36a3a0'])
     assert.throws(()=>decodeMysqlText(Buffer.from(hex,'hex'),248));
+});
+
+test('planned utf8mb4 text decoding preserves boundaries and fatal validation',()=>{
+  const cols=[column(45),column(255),column(45)];
+  assert.equal(hasOnlyUtf8mb4TextColumns(cols),true);
+  assert.equal(hasOnlyUtf8mb4TextColumns([column(33)]),false);
+  assert.equal(hasOnlyUtf8mb4TextColumns([column(63)]),false);
+  assert.equal(hasOnlyUtf8mb4TextColumns([column(45,T.LONG)]),false);
+  for(const length of [0,1,3,4,5,63,64,65,251]){
+    const value=Buffer.alloc(length,0x61);
+    if(length>0)value[0]=0;
+    const raw=Buffer.concat([textRow(value),Buffer.from([0xfb]),textRow(Buffer.from('\ufeff😀'))]);
+    assert.deepEqual(textValues(raw,cols,true),textValues(raw,cols));
+  }
+  for(const bytes of [Buffer.from([0xff]),Buffer.from([0xc0,0x80]),Buffer.from([0xed,0xa0,0x80])]){
+    const raw=Buffer.concat([textRow(bytes),Buffer.from([0xfb,0xfb])]);
+    assert.throws(()=>textValues(raw,cols,true),error=>error.code==='PROTOCOL_ERROR');
+  }
+  for(const raw of [Buffer.from([4,0x61]),Buffer.from([0,0,0,0])])
+    assert.throws(()=>textValues(raw,cols,true),error=>error.code==='PROTOCOL_ERROR');
 });
