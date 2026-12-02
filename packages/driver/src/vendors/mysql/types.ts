@@ -129,11 +129,11 @@ export function binaryValues(buf:Buffer,cols:readonly MysqlColumn[]):unknown[]{
   // place, including its reserved leading bits, without creating a view.
   if((buf[bitmapOffset]&0x03)!==0)
     throw Error('Invalid MySQL binary result NULL bitmap reserved bits');
-  const values:unknown[]=[];
+  const values=new Array<unknown>(cols.length);
   for(let i=0;i<cols.length;i++){
     const column=cols[i];
     if(buf[bitmapOffset+((i+2)>>3)]&(1<<((i+2)&7))){
-      values.push(null);
+      values[i]=null;
       continue;
     }
     const type=column.type;
@@ -168,7 +168,7 @@ export function binaryValues(buf:Buffer,cols:readonly MysqlColumn[]):unknown[]{
     }else{
       throw Error('Unsupported MySQL binary result type '+type);
     }
-    values.push(value);
+    values[i]=value;
   }
   if(cursor.remaining()!==0)throw Error('Trailing MySQL binary row bytes');
   return values;
