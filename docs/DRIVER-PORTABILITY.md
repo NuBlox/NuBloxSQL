@@ -2,7 +2,7 @@
 
 ## Runtime architecture
 
-The Driver and every native adapter use one implementation and one Node.js package across operating systems and CPU architectures. Use portable Node.js built-ins for networking, TLS, cryptography, streams, timers and cancellation. Keep wire byte order explicit, preserve native data types and rejection rules, and keep user-visible deadlines, authentication, TLS identity checks and failure semantics consistent. Avoid runtime OS or CPU branches, OS-specific dependencies, native binaries, install-time compilation, shell invocation, absolute host paths and host newline conventions. Vendor and server capability differences belong in the adapter and its negotiated profile.
+The Driver and every native adapter use one implementation and one Node.js package across operating systems and CPU architectures. Use portable Node.js built-ins for networking, TLS, cryptography, streams, timers and cancellation. Keep wire byte order explicit, preserve native data types and rejection rules, and keep user-visible deadlines, authentication, TLS identity checks and failure semantics consistent. Avoid runtime OS or CPU branches, OS-specific dependencies, native binaries, install-time compilation, shell invocation, absolute host paths and host newline conventions. This contract also governs all shared driver infrastructure. Vendor and server capability differences belong in the adapter and its negotiated profile.
 
 Build, test and CI tooling may adapt to a host toolchain at its boundary. Prefer Node filesystem and process APIs, relative paths, explicit fixture encodings and portable package invocation. A fixture's Docker or Bash requirements never become driver installation requirements. A packaging or runner workaround cannot change the installed driver. Review new adapters against this contract before integration.
 
@@ -34,6 +34,43 @@ The 20 current workflows cover these lanes through `docs`, `driver`, `codeql`, `
 Run an always-present, uniquely named qualification summary on PR and protected main. Evaluate both previous and added paths under rename, plus shared/transitive inputs. Treat changes to transport, TLS, authentication, cancellation, timers, filesystem, packaging, exports, dependency locks, Node/CI setup and workflow classification as platform-sensitive. Treat changes to byte/typed-array operations, encoding and explicit wire endianness as architecture-sensitive. Treat a new adapter, unclassified paths, missing diff data and ambiguity as broad coverage. Use trusted workflow logic and read-only permissions for PR classification. Avoid a workflow-wide path filter on the required summary. Document an auditable escalation for owners to request broader testing.
 
 The summary should consume exact candidate job outcomes and an explicit required-job list. Missing, failed, cancelled, timed-out or skipped required jobs fail the summary. Record the reason and decision for every conditional lane. Reject stale or wrong-head evidence, including on reruns and synchronized PRs. Report the same outcome for every check an administrator makes mandatory. Preserve strict up-to-date rules, protected branch permissions and all current checks through shadow operation. Verify test coverage of the classifier and aggregation on an expendable PR, covering ordinary, sensitive, unknown, renamed, failed, cancelled and missing cases. Observe several successful PR and scheduled runs across the platform lanes before an authorized owner approves enforcing the new summary or retiring any superseded permutation. Add the approved summary to protection before removing any superseded check. Restore the previous coverage if evidence delivery regresses.
+
+## Exact first rollout proposed for #328 approval
+
+This rollout scopes changes to package/platform qualification. Keep every
+other existing workflow, trigger, job and floor as-is, including `docs.yml`,
+`driver.yml`, `codeql.yml`, `release-provenance.yml`, MySQL compatibility,
+resilience, durable-write and the targeted WP30 workflows. Use the following
+workflow changes in order.
+
+| File | Proposed change | Result and impact |
+| --- | --- | --- |
+| `release-assurance.yml` | In the shadow stage, leave the existing `pull_request` and protected-main `push` triggers and all six matrix jobs intact. Add a separate job that records the proposed routing decision. | Owners can compare proposed and actual job execution with all existing evidence still produced. |
+| `platform-compatibility.yml` (new) | Add unconditional PR and protected-main workflow entry points with a routing job and an always-evaluated `platform-qualification` summary. Retain a Linux x64 classifier. Run Windows x64 / Node 22 and macOS arm64 / Node 22 for platform-sensitive changes. Add macOS arm64 / Node 24.4.0 for runtime, toolchain, installation, TypeScript, or historically affected paths. Add Linux arm64 / Node 22 for architecture-sensitive changes. | Tests install from the lockfile, verify the installed tarball and TypeScript consumers, and run targeted socket, TLS, authentication, timeout and cancellation checks. Architecture-sensitive tests include endianness, fragmentation and codecs. Confirm runner provisioning and actual host architecture in shadow runs. |
+| `platform-compatibility.yml` (scheduled and manual) | Add weekly runs on main and a release-mode dispatch that accepts an immutable candidate SHA and tarball digest. Run the full existing Windows Node 22/24 and macOS Node 22/24.4.0 coverage, plus Linux x64/arm64 Node 22/24 where runners are qualified. For a release, expand to each explicitly authorized target profile. | Run the full portable suite, package and consumer checks, and applicable real-server checks on the release candidate. A profile with missing native-host, server or runner evidence cannot pass the release gate. |
+| `release-assurance.yml` and ruleset #25231727 (after shadow and owner approval) | Keep `package-security-node-22` and `package-security-node-24` on PRs and pushes. Add the verified `platform-qualification` context to the ruleset and make it part of engineering qualification before transferring the two unconditional Windows and two unconditional macOS jobs to the new scheduled/release lanes. Keep strict `docs` and all other protections. | Routine low-risk changes go from four unconditional Windows/macOS jobs to zero. A platform-sensitive change runs the two targeted native-host jobs, with the extra macOS reproduction when applicable. An architecture-only change additionally requires Linux arm64. Ambiguity requires all four existing Windows/macOS cells plus Linux arm64. |
+
+The classifier should apply the union of risks across changed paths and their
+dependents. Changes to the qualification YAML or routing rules, unknown
+paths, missing base or diff data, and new adapters exercise the broad route.
+A documentation-only change may take the low-risk route only if all paths
+are positively classified as prose and outside release evidence, schemas,
+or policy inputs. For example, a socket deadline change runs the two native
+OS smokes; a numeric byte-order change runs Linux arm64; a framing change
+runs both because it touches the transport and the wire; a Windows npm shim
+change runs both OS smokes and the historic macOS reproduction.
+
+For a PR, record the head, base, and tested merge SHA together. The summary
+must match them to the current candidate and confirm every required job from
+the same workflow run and authorized attempt, with all mandatory smoke
+steps executed. For a main push or release dispatch use the tested immutable
+commit. Fetch diff metadata with read-only permissions. Keep classification
+and validation independent of untrusted candidate scripts. Do not use
+privileged PR events to execute candidate code. Require explicit shadow
+evidence for the legacy and proposed job sets on examples from each route
+and on failure cases. Fail closed if the required runner is unavailable.
+Roll back by restoring the legacy jobs and confirming the required
+contexts before withdrawing the replacement summary.
 
 ## macOS capacity and release evidence
 
