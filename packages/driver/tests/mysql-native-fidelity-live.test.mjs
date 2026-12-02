@@ -73,8 +73,8 @@ live('SJIS and GB2312 retain MySQL punctuation distinct from CP932 and GBK',asyn
  const db=await connectDatabase(target);
  try{
   for(const [charset,bytes] of [
-   ['sjis','5c815f81608161817c8191819281ca7e'],['gb2312','61a1a4a1aa62'],
-   ['cp932','815f81608161817c8191819281ca'],['gbk','61a1a4a1aa62']
+   ['sjis','5c815f81608161817c8191819281ca7e1a1c7f'],['gb2312','61a1a4a1aa62'],
+   ['cp932','815f81608161817c8191819281ca1a1c7f'],['gbk','61a1a4a1aa62']
   ]){
    const literal="_"+charset+" X'"+bytes+"'";
    await db.queryText("SET SESSION character_set_results='utf8mb4'");
@@ -82,6 +82,67 @@ live('SJIS and GB2312 retain MySQL punctuation distinct from CP932 and GBK',asyn
    await db.queryText("SET SESSION character_set_results='"+charset+"'");
    for(const result of [await db.queryText('SELECT '+literal),await db.query('SELECT '+literal)])
     assert.deepEqual(result.rowValues,[[expected]],charset+' punctuation');
+  }
+ }finally{await db.close();}
+});
+
+live('Big5, EUC-KR and GB18030 return MySQL vendor extensions in both protocols',async()=>{
+ const db=await connectDatabase(target);
+ try{
+  for(const [charset,bytes,expected] of [
+   ['big5','61a145a15ac6a5c7e9a4a462','a•�ぁ①中b'],
+   ['euckr','61a2e6a2e7c7d162','a€®한b'],
+   ['gb18030','61a3a0a6d9843182369439fc36fe5962','a\ue5e5\ue78d\ufe10😀\ue81eb']
+  ]){
+   const literal="_"+charset+" X'"+bytes+"'";
+   await db.queryText("SET SESSION character_set_results='utf8mb4'");
+   assert.deepEqual((await db.queryText('SELECT CONVERT('+literal+' USING utf8mb4)')).rowValues,
+    [[expected]],charset+' server conversion');
+   await db.queryText("SET SESSION character_set_results='"+charset+"'");
+   for(const result of [await db.queryText('SELECT '+literal),await db.query('SELECT '+literal)])
+    assert.deepEqual(result.rowValues,[[expected]],charset+' native result');
+  }
+ }finally{await db.close();}
+});
+
+live('fixed and variable binary, BIT(64), ENUM, SET and BOOLEAN preserve native representations',async()=>{
+ const db=await connectDatabase(target);
+ try{
+  await db.queryText(`CREATE TEMPORARY TABLE nbx_representations(
+    id INT PRIMARY KEY, fixed BINARY(4), variable VARBINARY(4), bits BIT(64),
+    choice ENUM('é','東京') CHARACTER SET utf8mb4,
+    choices SET('é','東京') CHARACTER SET utf8mb4, truth BOOLEAN,
+    s BIGINT, us SMALLINT UNSIGNED)`);
+  const bytes=Buffer.from([0,255]);
+  await db.query("INSERT INTO nbx_representations VALUES (1,?,?,X'FFFFFFFFFFFFFFFF',?,?,?,?,?)",
+   [bytes,bytes,'東京','東京,é',true,-9223372036854775808n,65535]);
+  await db.query("INSERT INTO nbx_representations VALUES (2,?,?,X'0000000000000000',?,?,?,?,?)",
+   [Buffer.alloc(0),Buffer.alloc(0),'é','',false,9223372036854775807n,0]);
+  await db.query('INSERT INTO nbx_representations VALUES (3,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL)');
+  const sql='SELECT fixed,variable,bits,choice,choices,truth,s,us FROM nbx_representations ORDER BY id';
+  const expected=[
+   [Buffer.from([0,255,0,0]),bytes,Buffer.alloc(8,255),'東京','é,東京',1,-9223372036854775808n,65535],
+   [Buffer.alloc(4),Buffer.alloc(0),Buffer.alloc(8),'é','',0,9223372036854775807n,0],
+   Array(8).fill(null)
+  ];
+  for(const result of [await db.queryText(sql),await db.query(sql)])
+   assert.deepEqual(result.rowValues,expected);
+ }finally{await db.close();}
+});
+
+live('TIMESTAMP follows session timezone with unchanged DATETIME, instant and six-place precision',async()=>{
+ const db=await connectDatabase(target);
+ try{
+  await db.queryText("SET SESSION time_zone='+00:00'");
+  await db.queryText('CREATE TEMPORARY TABLE nbx_timezones (a TIMESTAMP(6),b DATETIME(6))');
+  const utc='2024-02-29 23:45:01.123456';
+  await db.query('INSERT INTO nbx_timezones VALUES (?,?)',[utc,utc]);
+  const sql='SELECT a,b,UNIX_TIMESTAMP(a) FROM nbx_timezones';
+  const expectedInstant=String(Date.parse('2024-02-29T23:45:01Z')/1000)+'.123456';
+  for(const [zone,local] of [['+00:00',utc],['+05:30','2024-03-01 05:15:01.123456'],['-03:30','2024-02-29 20:15:01.123456']]){
+   await db.queryText("SET SESSION time_zone='"+zone+"'");
+   for(const result of [await db.queryText(sql),await db.query(sql)])
+    assert.deepEqual(result.rowValues,[[local,utc,expectedInstant]]);
   }
  }finally{await db.close();}
 });

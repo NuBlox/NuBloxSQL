@@ -97,20 +97,166 @@ const sjisOverrides=new Map<number,string>([
 ]);
 const gb2312Overrides=new Map<number,string>([[0xa1a4,'・'],[0xa1aa,'―']]);
 
-function decodeLegacyPairs(bytes:Buffer,name:'sjis'|'gb2312'):string{
+// MySQL's GB18030 repertoire predates the runtime's newer double-byte updates.
+const gb18030Overrides=new Map<number,number>([
+  [0xa3a0,0xe5e5],[0xa6d9,0xe78d],[0xa6da,0xe78e],[0xa6db,0xe78f],
+  [0xa6dc,0xe790],[0xa6dd,0xe791],[0xa6de,0xe792],[0xa6df,0xe793],
+  [0xa6ec,0xe794],[0xa6ed,0xe795],[0xa6f3,0xe796],[0xfe59,0xe81e],
+  [0xfe61,0xe826],[0xfe66,0xe82b],[0xfe67,0xe82c],[0xfe6d,0xe832],
+  [0xfe7e,0xe843],[0xfe90,0xe854],[0xfea0,0xe864]
+]);
+
+const euckrOverrides=new Map<number,number>([[0xa2e6,0x20ac],[0xa2e7,0x00ae]]);
+
+const big5Punctuation=new Map<number,number>([
+  [0xa145,0x2022],[0xa14e,0xff64],[0xa15a,0xfffd],[0xa1c2,0x203e],
+  [0xa1c3,0xfffd],[0xa1c5,0xfffd],[0xa1e3,0x223c],[0xa1f2,0x2641],
+  [0xa1f3,0x2609],[0xa1fe,0xfffd],[0xa240,0xfffd],[0xa241,0xff0f],
+  [0xa242,0xff3c],[0xa244,0x00a5],[0xa246,0x00a2],[0xa247,0x00a3],
+  [0xa2cc,0xfffd],[0xa2ce,0xfffd]
+]);
+// MySQL Big5's Japanese, Cyrillic and circled-number extensions are
+// contiguous blocks. Preserve Unicode U+FFFD where MySQL explicitly maps it.
+const big5Extensions=[
+  [0xc6a1,0xc6a1,0x30fe],[0xc6a2,0xc6a3,0x309d],[0xc6a4,0xc6a4,0x3005],
+  [0xc6a5,0xc6f7,0x3041],[0xc6f8,0xc6fe,0x30a1],[0xc740,0xc77e,0x30a8],
+  [0xc7a1,0xc7b0,0x30e7],[0xc7b1,0xc7b2,0x0414],[0xc7b3,0xc7b3,0x0401],
+  [0xc7b4,0xc7ba,0x0416],[0xc7bb,0xc7cd,0x0423],[0xc7ce,0xc7ce,0x0451],
+  [0xc7cf,0xc7e8,0x0436],[0xc7e9,0xc7f2,0x2460],[0xc7f3,0xc7fc,0x2474]
+] as const;
+
+type LegacyPairCharset='sjis'|'cp932'|'gb2312'|'gbk'|'gb18030'|'euckr'|'big5';
+// The closest runtime encodings accept extensions or private-use pairs
+// absent from the corresponding MySQL repertoire. Group those ranges by
+// lead byte so ASCII and other leads take the usual fast path.
+const legacyAliasExtensions:Readonly<Partial<Record<LegacyPairCharset,
+  Readonly<Partial<Record<number,readonly (readonly [number,number])[]>>>>>>={
+  sjis:{
+    0x87:[[0x40,0x5d],[0x5f,0x75],[0x7e,0x7e],[0x80,0x9c]],
+    0xed:[[0x40,0x7e],[0x80,0xfc]],
+    0xee:[[0x40,0x7e],[0x80,0xec],[0xef,0xfc]]
+  },
+  gb2312:{
+    0xa2:[[0xa1,0xb0],[0xe3,0xe4],[0xef,0xf0],[0xfd,0xfe]],
+    0xa4:[[0xf4,0xfe]],
+    0xa5:[[0xf7,0xfe]],
+    0xa6:[[0xb9,0xc0],[0xd9,0xfe]],
+    0xa7:[[0xc2,0xd0],[0xf2,0xfe]],
+    0xa8:[[0xbb,0xc4],[0xea,0xfe]],
+    0xa9:[[0xa1,0xa3],[0xf0,0xfe]],
+    0xaa:[[0xa1,0xfe]],
+    0xab:[[0xa1,0xfe]],
+    0xac:[[0xa1,0xfe]],
+    0xad:[[0xa1,0xfe]],
+    0xae:[[0xa1,0xfe]],
+    0xaf:[[0xa1,0xfe]],
+    0xd7:[[0xfa,0xfe]]
+  },
+  gbk:{
+    0xa1:[[0x40,0x7e],[0x80,0xa0]],
+    0xa2:[[0x40,0x7e],[0x80,0xa0],[0xab,0xb0],[0xe3,0xe4],[0xef,0xf0],[0xfd,0xfe]],
+    0xa3:[[0x40,0x7e],[0x80,0xa0]],
+    0xa4:[[0x40,0x7e],[0x80,0xa0],[0xf4,0xfe]],
+    0xa5:[[0x40,0x7e],[0x80,0xa0],[0xf7,0xfe]],
+    0xa6:[[0x40,0x7e],[0x80,0xa0],[0xb9,0xc0],[0xd9,0xdf],[0xec,0xed],[0xf3,0xf3],[0xf6,0xfe]],
+    0xa7:[[0x40,0x7e],[0x80,0xa0],[0xc2,0xd0],[0xf2,0xfe]],
+    0xa8:[[0x96,0xa0],[0xbc,0xbc],[0xbf,0xbf],[0xc1,0xc4],[0xea,0xfe]],
+    0xa9:[[0x58,0x58],[0x5b,0x5b],[0x5d,0x5f],[0x89,0x95],[0x97,0xa3],[0xf0,0xfe]],
+    0xaa:[[0xa1,0xfe]],
+    0xab:[[0xa1,0xfe]],
+    0xac:[[0xa1,0xfe]],
+    0xad:[[0xa1,0xfe]],
+    0xae:[[0xa1,0xfe]],
+    0xaf:[[0xa1,0xfe]],
+    0xd7:[[0xfa,0xfe]],
+    0xf8:[[0xa1,0xfe]],
+    0xf9:[[0xa1,0xfe]],
+    0xfa:[[0xa1,0xfe]],
+    0xfb:[[0xa1,0xfe]],
+    0xfc:[[0xa1,0xfe]],
+    0xfd:[[0xa1,0xfe]],
+    0xfe:[[0x50,0x7e],[0x80,0xfe]]
+  },
+  big5:{
+    0xa3:[[0xe1,0xe1]],
+    0xc7:[[0xfd,0xfe]],
+    0xc8:[[0x40,0x7e],[0xa1,0xfe]],
+    0xf9:[[0xdd,0xfe]]
+  },
+  euckr:{
+    0xc9:[[0xa1,0xfe]],
+    0xfe:[[0xa1,0xfe]]
+  }
+};
+
+
+const rejectPair=0xffff;
+
+function legacyPairActions(name:LegacyPairCharset):Uint16Array{
+  // Zero delegates a well-formed pair to the strict runtime decoder.
+  // Other entries reject it or supply the MySQL-specific Unicode scalar.
+  const actions=new Uint16Array(65536);
+  if(name==='big5'||name==='euckr'||name==='gb2312'){
+    for(let lead=0x81;lead<=0xfe;lead++){
+      const lastLead=name==='big5'?0xf9:name==='gb2312'?0xf7:0xfe;
+      for(let trail=0;trail<=0xff;trail++){
+        const standard=trail>=0xa1&&trail<=0xfe;
+        const big5Low=name==='big5'&&trail>=0x40&&trail<=0x7e;
+        if(lead<0xa1||lead>lastLead||(!standard&&!big5Low))
+          actions[(lead<<8)|trail]=rejectPair;
+      }
+    }
+  }
+  for(const [lead,ranges] of Object.entries(legacyAliasExtensions[name]??{}))
+    for(const [start,end] of ranges??[])
+      actions.fill(rejectPair,(Number(lead)<<8)|start,((Number(lead)<<8)|end)+1);
+  const overrides=name==='sjis'?sjisOverrides:name==='gb2312'?gb2312Overrides:
+    name==='gb18030'?gb18030Overrides:name==='euckr'?euckrOverrides:
+    name==='big5'?big5Punctuation:undefined;
+  for(const [pair,value] of overrides??[])
+    actions[pair]=typeof value==='number'?value:value.charCodeAt(0);
+  if(name==='big5')
+    for(const [start,end,scalar] of big5Extensions)
+      for(let pair=start;pair<=end;pair++)actions[pair]=scalar+pair-start;
+  return actions;
+}
+
+const pairActions:Partial<Record<LegacyPairCharset,Uint16Array>>={};
+
+function decodeLegacyPairs(bytes:Buffer,name:LegacyPairCharset):string{
   const decoder=legacyDecoders[name];
-  const overrides=name==='sjis'?sjisOverrides:gb2312Overrides;
-  let from=0, output='';
+  const actions=pairActions[name]??=legacyPairActions(name);
+  const japanese=name==='sjis'||name==='cp932';
+  const gb18030=name==='gb18030';
+  const strictDoubleByte=name==='gb2312'||name==='big5'||name==='euckr';
+  const rejectSingle80=name==='gbk'||gb18030||strictDoubleByte;
+  let from=0,output='';
   for(let i=0;i<bytes.length;i++){
     const lead=bytes[i];
+    if(lead<0x80){
+      if(japanese&&(lead===0x1a||lead===0x1c||lead===0x7f)){
+        // ICU swaps these ASCII controls in its Japanese codec.
+        output+=decoder.decode(bytes.subarray(from,i))+String.fromCharCode(lead);
+        from=i+1;
+      }
+      continue;
+    }
+    if((lead===0x80&&rejectSingle80)||(lead===0xff&&strictDoubleByte))
+      throw Error('Invalid MySQL '+name+' single byte');
     if(name==='sjis'&&lead>=0xf0)
       throw Error('Invalid MySQL SJIS byte outside the JIS repertoire');
-    const pair=name==='sjis'?(lead>=0x81&&lead<=0x9f)||(lead>=0xe0&&lead<=0xef):
-      lead>=0x81&&lead<=0xfe;
-    if(!pair||i+1>=bytes.length)continue;
-    const mapped=overrides.get((lead<<8)|bytes[i+1]);
-    if(mapped!==undefined){
-      output+=decoder.decode(bytes.subarray(from,i))+mapped;
+    if(japanese?lead===0x80||(lead>=0xa0&&lead<0xe0)||lead>0xfc:lead===0x80||lead===0xff)
+      continue;
+    if(i+1===bytes.length)throw Error('Incomplete MySQL '+name+' byte pair');
+    const trail=bytes[i+1];
+    if(gb18030&&trail>=0x30&&trail<=0x39){
+      i+=3;
+      continue;
+    }
+    const action=actions[(lead<<8)|trail];
+    if(action===rejectPair)throw Error('Invalid MySQL '+name+' byte pair');
+    if(action!==0){
+      output+=decoder.decode(bytes.subarray(from,i))+String.fromCharCode(action);
       from=i+2;
     }
     i++;
@@ -186,7 +332,7 @@ export function decodeMysqlText(bytes:Buffer,collation:number):string{
     case 'utf16':return decodeUtf16(bytes,false,false);
     case 'utf16le':return decodeUtf16(bytes,true,false);
     case 'utf32':return decodeUtf32(bytes);
-    case 'sjis':case 'gb2312':return decodeLegacyPairs(bytes,name);
+    case 'sjis':case 'cp932':case 'gb2312':case 'gbk':case 'gb18030':case 'euckr':case 'big5':return decodeLegacyPairs(bytes,name);
     case 'latin5':{
       // The WHATWG label aliases Windows-1254. MySQL uses ISO-8859-9,
       // whose C1 bytes retain their Unicode control code points.
