@@ -305,3 +305,11 @@ syntax must consume its full range, including for zero-padded display
 values. Regressions cover exact integer widths and zero, malformed
 trailing whitespace, field boundaries, SQL NULL, and unchanged binary
 view identity.
+
+### Binary temporal formatting
+
+Binary TIME, DATE, DATETIME and TIMESTAMP use shared two-digit strings
+for already validated components. Length checks, signed durations,
+year padding, exact fractional precision, and invalid component
+rejection remain in the decoder. Regression coverage crosses the
+99- to 100-hour boundary and preserves padding on low calendar years.
