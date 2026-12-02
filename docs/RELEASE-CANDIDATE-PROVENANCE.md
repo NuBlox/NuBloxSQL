@@ -72,3 +72,12 @@ builds within the selected runtime profile. See
 [the provenance workflow](../.github/workflows/release-provenance.yml).
 
 See the [preview upgrade and rollback guide](MYSQL-PREVIEW-UPGRADE.md) for consumer installation and validation.
+
+### Runtime software bill of materials
+
+The workflow installs the exact tarball offline in an empty consumer and
+checks npm's production dependency graph. It retains `runtime-sbom.cdx.json`
+as CycloneDX evidence bound to the tarball digest. On main, the workflow
+attests the SBOM for that same tarball. The inventory covers the distributed
+driver and its runtime dependency graph. The workspace lockfile records the
+development toolchain separately.
