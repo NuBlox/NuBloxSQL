@@ -163,3 +163,29 @@ live('pinned MySQL BIT expressions preserve actual server bytes in both result p
   }
  }finally{await db.close();}
 });
+
+live('native result rows preserve dense positions, nulls and named value identity',async()=>{
+ const db=await connectDatabase(target);
+ try{
+  const sql="SELECT CAST('a' AS BINARY) AS item, NULL AS item, CAST('c' AS BINARY) AS `__proto__`";
+  for(const method of ['query','queryText']){
+   const {rows,rowValues,columnKeys}=await db[method](sql);
+   const [row]=rows;
+   const [positions]=rowValues;
+   assert.deepEqual(columnKeys,['item','item#2','__proto__']);
+   assert.deepEqual(Object.keys(row),columnKeys);
+   assert.deepEqual(Object.keys(positions),['0','1','2']);
+   assert.equal(Object.getPrototypeOf(row),null);
+   assert.strictEqual(row.item,positions[0]);
+   assert.equal(positions[1],null);
+   assert.strictEqual(row.__proto__,positions[2]);
+   assert.deepEqual(positions,[Buffer.from('a'),null,Buffer.from('c')]);
+   positions[0][0]=0x62;
+   assert.equal(row.item.toString(),'b');
+   positions[0]=null;
+   assert.equal(row.item.toString(),'b');
+   row['item#2']=42;
+   assert.equal(positions[1],null);
+  }
+ }finally{await db.close();}
+});

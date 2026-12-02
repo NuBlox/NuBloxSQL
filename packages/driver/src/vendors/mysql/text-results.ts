@@ -117,10 +117,10 @@ function scalar(bytes:Buffer,column:MysqlColumn):unknown{
 export function textValues(packet:Buffer,columns:readonly MysqlColumn[]):unknown[]{
   try{
     const c=new Cursor(packet);
-    const values:unknown[]=[];
-    for(const column of columns){
+    const values=new Array<unknown>(columns.length);
+    for(let i=0;i<columns.length;i++){
       const bytes=c.lbytes();
-      values.push(bytes===null?null:scalar(bytes,column));
+      values[i]=bytes===null?null:scalar(bytes,columns[i]);
     }
     if(c.remaining()!==0)
       throw Error('Trailing bytes after MySQL text result row');

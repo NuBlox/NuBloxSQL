@@ -276,3 +276,12 @@ slice of buffered processing. Waiting for new socket data starts a new
 time slice. Regression coverage
 exercises cancellation, synchronous receive failure, and late server ERR
 while checking that neither protocol reuses the socket.
+
+### Positional row allocation
+
+Text and binary decoders allocate one positional array at the validated
+column count and assign each index, including SQL NULL values. Result width,
+trailing-byte rejection and type conversions retain their existing checks.
+The native fidelity fixture covers dense enumeration, duplicate aliases,
+null prototypes, independent container mutation and shared binary value
+identity across named and positional rows for both protocols.
