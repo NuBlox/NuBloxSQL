@@ -82,6 +82,7 @@ release/security/commercial requirements.
 The package assurance workflow checks the packed ESM entry point and strict
 TypeScript declarations on Windows with Node 22 and 24. The independent
 consumer also loads the ESM entry point using CommonJS asynchronous import.
-The named Windows job means package portability coverage. Live MySQL and
-TLS coverage follow the pinned database profiles above. See
+The Windows jobs also use loopback protocol fixtures to exercise native
+framing, login, cancellation and connection deadlines. Live MySQL and TLS
+coverage follow the separately pinned database profiles above. See
 [release assurance](../.github/workflows/release-assurance.yml).
