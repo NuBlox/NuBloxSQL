@@ -253,3 +253,13 @@ envelopes and both row decoders. V8 coverage grows the mutation corpus from
 valid fixtures. Inputs are limited to 96 bytes and 64 stored seeds per
 parser. The framing boundary suite separately exercises large packets and
 socket ownership.
+
+The offline parser corpus also mutates equivalent text and binary rows
+with an unsigned BIGINT, an exact DECIMAL and a negative six-place TIME.
+It first checks byte-exact seeds, then verifies the value types and domain
+bounds on accepted mutations.
+
+BIT results preserve the bytes emitted by MySQL. Direct stored BIT columns
+are bit-packed. Expressions such as IFNULL can emit decimal text bytes
+while retaining BIT metadata. The pinned live tests cover both wire
+representations through both result protocols.
