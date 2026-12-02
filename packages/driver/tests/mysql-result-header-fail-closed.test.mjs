@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
+import {fail} from '../dist/core/errors.js';
 import {PacketStream} from '../dist/vendors/mysql/protocol/framing.js';
 import {MysqlSession} from '../dist/vendors/mysql/adapter.js';
 import {F,T,sized,u16,u32} from '../dist/vendors/mysql/protocol/primitives.js';
@@ -17,7 +18,7 @@ class FixtureSocket extends EventEmitter{
   }
 }
 
-function fixture(header,negotiatedFlags=0){
+function fixture(header,negotiatedFlags=0,buffered=false){
   const replies=Array.isArray(header)?[...header]:[header];
   const socket=new FixtureSocket();
   const stream=new PacketStream(socket);
@@ -35,12 +36,20 @@ function fixture(header,negotiatedFlags=0){
     preparedClosed=true;
     sent.push(Buffer.from([0x19]));
   };
-  stream.send=async packet=>sent.push(Buffer.from(packet));
-  stream.read=async()=>{
+  stream.send=async packet=>{
+    sent.push(Buffer.from(packet));
+    if(buffered){
+      const frames=replies.splice(0).map((body,index)=>Buffer.concat([
+        Buffer.from([body.length,0,0,index&255]),body
+      ]));
+      socket.emit('data',Buffer.concat(frames));
+    }
+  };
+  if(!buffered)stream.read=async()=>{
     if(!replies.length)throw Error('Unexpected fixture packet read');
     return replies.shift();
   };
-  return {socket,session,sent,get preparedClosed(){return preparedClosed;},
+  return {socket,stream,session,sent,get preparedClosed(){return preparedClosed;},
     get remainingReplies(){return replies.length;}};
 }
 
@@ -125,6 +134,66 @@ const binaryTinyRow=value=>Buffer.from([0,0,value]);
 const resultPackets=(column,row,end)=>[
   Buffer.from([1]),column,metadataEof,binaryTinyRow(row),end
 ];
+
+test('buffered text and binary rows retire the session on a late ERR',async()=>{
+  const errorPacket=Buffer.from('ff2604233233303030','hex');
+  for(const protocol of ['text','binary']){
+    const row=protocol==='text'?sized(Buffer.from('7')):binaryTinyRow(7);
+    const f=fixture([Buffer.from([1]),validColumn,metadataEof,
+      ...Array(80).fill(row),errorPacket,lastResultEof],0,true);
+    const result=protocol==='text'?f.session.queryText('SELECT 7'):f.session.query('SELECT 7');
+    await assert.rejects(result,error=>error.code==='DATABASE_ERROR'&&error.vendorCode===1062);
+    assert.equal(f.session.closed,true);
+    assert.equal(f.preparedClosed,false);
+    assert.deepEqual(f.sent.map(packet=>packet[0]),[protocol==='text'?3:0x17]);
+    await assert.rejects(f.session.query('SELECT 2'),error=>error.code==='CONNECTION_CLOSED');
+  }
+});
+
+test('a synchronous receive failure retires the session before statement cleanup',async()=>{
+  for(const protocol of ['text','binary']){
+    const row=protocol==='text'?sized(Buffer.from('7')):binaryTinyRow(7);
+    const f=fixture([Buffer.from([1]),validColumn,metadataEof,
+      ...Array(8).fill(row),lastResultEof],0,true);
+    const read=f.stream.tryRead.bind(f.stream);
+    let packets=0;
+    f.stream.tryRead=()=>{
+      if(++packets===6)throw fail('CONNECTION_CLOSED','Fixture receive failure');
+      return read();
+    };
+    const result=protocol==='text'?f.session.queryText('SELECT 7'):f.session.query('SELECT 7');
+    await assert.rejects(result,error=>error.code==='CONNECTION_CLOSED');
+    assert.equal(f.socket.destroyed,true);
+    assert.equal(f.preparedClosed,false);
+    assert.deepEqual(f.sent.map(packet=>packet[0]),[protocol==='text'?3:0x17]);
+  }
+});
+
+test('a fully queued result gives the event loop time to deliver cancellation',async()=>{
+  for(const protocol of ['text','binary']){
+    const row=protocol==='text'?sized(Buffer.from('7')):binaryTinyRow(7);
+    const f=fixture([Buffer.from([1]),validColumn,metadataEof,
+      ...Array(512).fill(row),lastResultEof],0,true);
+    const controller=new AbortController();
+    const read=f.stream.tryRead.bind(f.stream);
+    let packets=0;
+    f.stream.tryRead=()=>{
+      if(++packets===100){
+        setImmediate(()=>controller.abort());
+        // Consume the checkpoint time slice without servicing the callback.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,12);
+      }
+      return read();
+    };
+    const options={signal:controller.signal};
+    const result=protocol==='text'?f.session.queryText('SELECT 7',options):
+      f.session.query('SELECT 7',[],options);
+    await assert.rejects(result,error=>error.code==='CANCELLED');
+    assert.equal(f.session.closed,true);
+    assert.equal(f.preparedClosed,false);
+    assert.ok(packets<=132,protocol+' consumed '+packets+' packets');
+  }
+});
 
 test('cursor fallback revokes session before ordinary rows arrive or statement cleanup starts',async()=>{
   // The server has completed metadata but declined the requested cursor.

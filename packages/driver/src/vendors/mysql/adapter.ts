@@ -1,3 +1,4 @@
+import {setImmediate as yieldToEventLoop} from 'node:timers/promises';
 import {boundMysqlLongData} from './long-data.js';
 import {maxMysqlGrantRoles,mysqlGrantRead} from './grants.js';
 import {mysqlDefinitionRead} from './definition.js';
@@ -406,21 +407,20 @@ export class MysqlSession implements RelationalSession {
     // Once metadata/rows/results have begun, any server ERR leaves the
     // remainder of the exchange uncertain. Never put that socket back in
     // circulation or transmit COM_STMT_CLOSE into its unread response.
+    const onReadFailure=(error:unknown):never=>{
+      if(responseStarted||streamed)this.destroy(error instanceof DriverError?error:undefined);
+      throw error;
+    };
+    const accountPacket=(packet:Buffer):Buffer=>{
+      responseStarted=true;
+      responseBytes+=packet.length;
+      if(responseBytes>LIMIT)
+        throw fail('RESOURCE_LIMIT','Combined MySQL result response exceeds byte limit');
+      return packet;
+    };
     const readResultPacket=async():Promise<Buffer>=>{
-      try{
-        const packet=await this.get();
-        responseStarted=true;
-        // Bound the entire response, not just row bodies. Metadata, column
-        // counts, EOF boundaries and subsequent result sets all contribute
-        // to memory pressure before queryResults can return to the caller.
-        responseBytes+=packet.length;
-        if(responseBytes>LIMIT)
-          throw fail('RESOURCE_LIMIT','Combined MySQL result response exceeds byte limit');
-        return packet;
-      }catch(error){
-        if(responseStarted||streamed)this.destroy(error instanceof DriverError?error:undefined);
-        throw error;
-      }
+      try{return accountPacket(await this.get());}
+      catch(error){return onReadFailure(error);}
     };
     let next=await readResultPacket();
     for(;;){
@@ -441,8 +441,30 @@ export class MysqlSession implements RelationalSession {
       materialization.columns(columns,keys);
       const rows:Array<Record<string,unknown>>=[];
       const rowValues:unknown[][]=[];
+      let yieldAfter=0;
       for(;;){
-        const packet=await readResultPacket();
+        // Microtask checkpoints service promise continuations. Yield to the
+        // event loop when buffered processing exhausts its time slice.
+        if(rows.length>1&&totalRows%64===0&&this.stream.hasBufferedPackets){
+          const now=performance.now();
+          if(yieldAfter===0)yieldAfter=now+8;
+          else if(now>=yieldAfter){
+            await yieldToEventLoop();
+            yieldAfter=performance.now()+8;
+          }
+        }
+        let packet:Buffer|undefined;
+        if(rows.length>1&&totalRows%64!==0){
+          try{
+            const body=this.stream.tryRead();
+            if(body!==undefined)packet=accountPacket(serverPacket(body));
+          }catch(error){onReadFailure(error);}
+        }
+        if(packet===undefined){
+          // Waiting for a delivery gives timers and socket callbacks a turn.
+          if(yieldAfter!==0&&!this.stream.hasBufferedPackets)yieldAfter=0;
+          packet=await readResultPacket();
+        }
         if(this.isResultEnd(packet)){
           const last=this.resultEnd(packet);
           const result:QueryResult={
@@ -696,18 +718,20 @@ export class MysqlSession implements RelationalSession {
     // The first server ERR is a normal recoverable SQL error. Later ERR
     // packets, malformed rows or uncertain result boundaries retire the
     // socket, never returning partially consumed traffic to a pool.
+    const onReadFailure=(error:unknown):never=>{
+      if(responseStarted)this.destroy(error instanceof DriverError?error:undefined);
+      throw error;
+    };
+    const accountPacket=(packet:Buffer):Buffer=>{
+      responseStarted=true;
+      totalBytes+=packet.length;
+      if(totalBytes>LIMIT)
+        throw fail('RESOURCE_LIMIT','Combined MySQL text result response exceeds byte limit');
+      return packet;
+    };
     const readPacket=async():Promise<Buffer>=>{
-      try{
-        const packet=await this.get();
-        responseStarted=true;
-        totalBytes+=packet.length;
-        if(totalBytes>LIMIT)
-          throw fail('RESOURCE_LIMIT','Combined MySQL text result response exceeds byte limit');
-        return packet;
-      }catch(error){
-        if(responseStarted)this.destroy(error instanceof DriverError?error:undefined);
-        throw error;
-      }
+      try{return accountPacket(await this.get());}
+      catch(error){return onReadFailure(error);}
     };
     try{
       let next=await readPacket();
@@ -735,8 +759,30 @@ export class MysqlSession implements RelationalSession {
         materialization.columns(columns,keys);
         const rows:Array<Record<string,unknown>>=[];
         const rowValues:unknown[][]=[];
+        let yieldAfter=0;
         for(;;){
-          const packet=await readPacket();
+          // Microtask checkpoints service promise continuations. Yield to the
+          // event loop when buffered processing exhausts its time slice.
+          if(rows.length>1&&totalRows%64===0&&this.stream.hasBufferedPackets){
+            const now=performance.now();
+            if(yieldAfter===0)yieldAfter=now+8;
+            else if(now>=yieldAfter){
+              await yieldToEventLoop();
+              yieldAfter=performance.now()+8;
+            }
+          }
+          let packet:Buffer|undefined;
+          if(rows.length>1&&totalRows%64!==0){
+            try{
+              const body=this.stream.tryRead();
+              if(body!==undefined)packet=accountPacket(serverPacket(body));
+            }catch(error){onReadFailure(error);}
+          }
+          if(packet===undefined){
+            // Waiting for a delivery gives timers and socket callbacks a turn.
+            if(yieldAfter!==0&&!this.stream.hasBufferedPackets)yieldAfter=0;
+            packet=await readPacket();
+          }
           if(this.isResultEnd(packet)){
             const end=this.resultEnd(packet);
             const result:QueryResult={
