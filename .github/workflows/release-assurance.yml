@@ -94,3 +94,12 @@ jobs:
         run: npm run release:verify
       - name: Install and load the tarball in independent ESM and CommonJS consumers
         run: node --test packages/driver/tests/package-consumer.test.mjs
+      - name: Exercise native transport and cancellation on Windows
+        run: >-
+          node --test --test-concurrency=1
+          packages/driver/tests/packet-fragmentation.test.mjs
+          packages/driver/tests/mysql-connect-cancel.test.mjs
+          packages/driver/tests/mysql-connect-deadline.test.mjs
+          packages/driver/tests/mysql-auth-negotiation.test.mjs
+          packages/driver/tests/mysql-greeting-security.test.mjs
+          tools/qualification/native-parser-coverage.test.mjs
