@@ -20,6 +20,38 @@ const metadata=Buffer.concat([
   ...['def','s','t','t','fuzz','fuzz'].map(s=>sized(Buffer.from(s))),
   Buffer.from([12]),u16(45),u32(1024),Buffer.from([T.VAR_STRING,0,0,0,0,0])
 ]);
+// Native unsigned integer, exact decimal and negative fractional TIME bytes.
+const scalarColumns=[
+  {...column,type:T.LONGLONG,unsigned:true},
+  {...column,type:T.NEWDECIMAL,decimals:6},
+  {...column,type:T.TIME,decimals:6}
+];
+const scalarValues=[18446744073709551615n,'-1234567890.000001','-27:04:05.000006'];
+const textScalarSeed=Buffer.concat(scalarValues.map(value=>sized(Buffer.from(String(value)))));
+const binaryScalarSeed=Buffer.concat([
+  Buffer.from([0,0]),Buffer.alloc(8,255),sized(Buffer.from(scalarValues[1])),
+  Buffer.from([12,1]),u32(1),Buffer.from([3,4,5]),u32(6)
+]);
+assert.deepEqual(textValues(textScalarSeed,scalarColumns),scalarValues);
+assert.deepEqual(binaryValues(binaryScalarSeed,scalarColumns),scalarValues);
+function checkExactScalars(values){
+  assert.equal(values.length,3);
+  const [uint,decimal,time]=values;
+  if(uint!==null){
+    assert.equal(typeof uint,'bigint');
+    assert.ok(uint>=0n&&uint<=18446744073709551615n);
+  }
+  if(decimal!==null){
+    assert.equal(typeof decimal,'string');
+    assert.match(decimal,/^-?[0-9]+(?:\.[0-9]+)?$/);
+  }
+  if(time!==null){
+    assert.equal(typeof time,'string');
+    const match=/^-?(\d{2,3}):(\d{2}):(\d{2})(?:\.\d{1,6})?$/.exec(time);
+    assert.ok(match&&match[0]===time);
+    assert.ok(Number(match[1])<=838&&Number(match[2])<=59&&Number(match[3])<=59);
+  }
+}
 const targets=[
   {name:'greeting',seed:hello,parse:greeting,check:r=>assert.equal(r.seed.length,20)},
   {name:'metadata',seed:metadata,parse:field,check:r=>assert.equal(typeof r.name,'string')},
@@ -31,7 +63,11 @@ const targets=[
   {name:'binary row',seed:Buffer.from([0,0,1,65]),parse:b=>binaryValues(b,[column]),
     check:r=>assert.equal(r.length,1)},
   {name:'text row',seed:Buffer.from([1,65]),parse:b=>textValues(b,[column]),
-    check:r=>assert.equal(r.length,1)}
+    check:r=>assert.equal(r.length,1)},
+  {name:'binary exact scalars',seed:binaryScalarSeed,
+    parse:b=>binaryValues(b,scalarColumns),check:checkExactScalars},
+  {name:'text exact scalars',seed:textScalarSeed,
+    parse:b=>textValues(b,scalarColumns),check:checkExactScalars}
 ];
 const attempts=Number(process.argv[2]??1500);
 assert.ok(Number.isInteger(attempts)&&attempts>=100&&attempts<=20000);

@@ -146,3 +146,20 @@ live('TIMESTAMP follows session timezone with unchanged DATETIME, instant and si
   }
  }finally{await db.close();}
 });
+
+live('pinned MySQL BIT expressions preserve actual server bytes in both result protocols',async t=>{
+ const db=await connectDatabase(target);
+ try{
+  if(!['8.4.13','9.7.4'].includes(db.info.version)){
+   t.skip('BIT expression encodings verified on pinned MySQL 8.4.13 and 9.7.4');
+   return;
+  }
+  await db.queryText('CREATE TEMPORARY TABLE nbx_fidelity_bit (one_bit BIT(1), nine_bits BIT(9))');
+  await db.queryText('INSERT INTO nbx_fidelity_bit VALUES (1,511)');
+  const sql='SELECT one_bit,nine_bits,IFNULL(one_bit,one_bit) AS expression FROM nbx_fidelity_bit';
+  for(const result of [await db.queryText(sql),await db.query(sql)]){
+   assert.deepEqual(result.columns.map(c=>[c.type,c.length]),[[16,1],[16,9],[16,1]]);
+   assert.deepEqual(result.rowValues,[[Buffer.from([1]),Buffer.from([1,255]),Buffer.from('1')]]);
+  }
+ }finally{await db.close();}
+});
