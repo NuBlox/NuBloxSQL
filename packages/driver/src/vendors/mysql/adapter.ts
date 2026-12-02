@@ -1,3 +1,4 @@
+import {setImmediate as yieldToEventLoop} from 'node:timers/promises';
 import {boundMysqlLongData} from './long-data.js';
 import {maxMysqlGrantRoles,mysqlGrantRead} from './grants.js';
 import {mysqlDefinitionRead} from './definition.js';
@@ -441,15 +442,17 @@ export class MysqlSession implements RelationalSession {
       const rows:Array<Record<string,unknown>>=[];
       const rowValues:unknown[][]=[];
       for(;;){
-        // Leave short result sets on the asynchronous path and retain a
-        // bounded checkpoint for already queued cancellation microtasks.
-        const body=rows.length>1&&totalRows%64!==0?this.stream.tryRead():undefined;
-        let packet:Buffer;
-        if(body===undefined)packet=await readResultPacket();
-        else{
-          try{packet=accountPacket(serverPacket(body));}
-          catch(error){packet=onReadFailure(error);}
+        // A microtask checkpoint cannot service timers or socket events.
+        // Let the event loop run periodically even with a full receive queue.
+        if(rows.length>1&&totalRows%256===0)await yieldToEventLoop();
+        let packet:Buffer|undefined;
+        if(rows.length>1&&totalRows%64!==0){
+          try{
+            const body=this.stream.tryRead();
+            if(body!==undefined)packet=accountPacket(serverPacket(body));
+          }catch(error){onReadFailure(error);}
         }
+        packet??=await readResultPacket();
         if(this.isResultEnd(packet)){
           const last=this.resultEnd(packet);
           const result:QueryResult={
@@ -745,15 +748,17 @@ export class MysqlSession implements RelationalSession {
         const rows:Array<Record<string,unknown>>=[];
         const rowValues:unknown[][]=[];
         for(;;){
-          // Leave short result sets on the asynchronous path and retain a
-          // bounded checkpoint for already queued cancellation microtasks.
-          const body=rows.length>1&&totalRows%64!==0?this.stream.tryRead():undefined;
-          let packet:Buffer;
-          if(body===undefined)packet=await readPacket();
-          else{
-            try{packet=accountPacket(serverPacket(body));}
-            catch(error){packet=onReadFailure(error);}
+          // A microtask checkpoint cannot service timers or socket events.
+          // Let the event loop run periodically even with a full receive queue.
+          if(rows.length>1&&totalRows%256===0)await yieldToEventLoop();
+          let packet:Buffer|undefined;
+          if(rows.length>1&&totalRows%64!==0){
+            try{
+              const body=this.stream.tryRead();
+              if(body!==undefined)packet=accountPacket(serverPacket(body));
+            }catch(error){onReadFailure(error);}
           }
+          packet??=await readPacket();
           if(this.isResultEnd(packet)){
             const end=this.resultEnd(packet);
             const result:QueryResult={
