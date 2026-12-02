@@ -27,6 +27,10 @@ test('SBOM describes only the installed tarball and rejects a mismatched candida
     generate();
     const raw=readFileSync(output,'utf8');
     const bom=JSON.parse(raw);
+    // The attestation action identifies CycloneDX by these three fields.
+    assert.equal(bom.bomFormat,'CycloneDX');
+    assert.equal(bom.specVersion,'1.5');
+    assert.match(bom.serialNumber,/^urn:uuid:[0-9a-f-]{36}$/i);
     const component=bom.metadata.component;
     assert.equal(component.name,'@nublox/driver');
     assert.deepEqual(component.hashes,[{alg:'SHA-256',content:hash}]);

@@ -20,6 +20,7 @@ try{
   runNpm(['install','--offline','--ignore-scripts','--no-audit','--no-fund',archive],{cwd,stdio:'pipe'});
   const bom=JSON.parse(runNpm(['sbom','--omit=dev','--sbom-format=cyclonedx'],{cwd,encoding:'utf8'}));
   assert.equal(bom.bomFormat,'CycloneDX');
+  assert.match(bom.serialNumber??'',/^urn:uuid:[0-9a-f-]{36}$/i);
   assert.equal(bom.components.length,1,'Unexpected installed runtime dependency');
   const [pkg]=bom.components;
   assert.equal(pkg.name,manifest.name);
@@ -35,7 +36,7 @@ try{
   const component={type:'library',name:pkg.name,version:pkg.version,purl:pkg.purl,
     'bom-ref':ref,hashes:[{alg:'SHA-256',content:hash('sha256')}]};
   const report={$schema:bom.$schema,bomFormat:bom.bomFormat,specVersion:bom.specVersion,
-    version:1,metadata:{tools:bom.metadata.tools,component},
+    serialNumber:bom.serialNumber,version:1,metadata:{tools:bom.metadata.tools,component},
     dependencies:[{ref,dependsOn:[]}]};
   writeFileSync(join(folder,'runtime-sbom.cdx.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});
 }finally{

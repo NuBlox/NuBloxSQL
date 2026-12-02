@@ -86,3 +86,11 @@ The Windows jobs also use loopback protocol fixtures to exercise native
 framing, login, cancellation and connection deadlines. Live MySQL and TLS
 coverage follow the separately pinned database profiles above. See
 [release assurance](../.github/workflows/release-assurance.yml).
+
+### Clean packaged consumer over verified TLS
+
+The pinned MySQL 8.4.13 and 9.7.4 Linux lanes use Node 22 to install
+the packed driver in a separate consumer. The consumer verifies the
+server version and encrypted session, rejects an unrelated CA and a
+wrong hostname, checks exact prepared DECIMAL and streamed binary
+parameters, then verifies pool reset and complete slot release.
