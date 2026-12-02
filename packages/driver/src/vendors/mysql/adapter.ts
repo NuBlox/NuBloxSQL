@@ -17,7 +17,7 @@ import {MysqlPreparedStatement} from './prepared.js';
 import {MysqlStatementCache,cacheableMysqlSql,type CachedMysqlStatement} from './statement-cache.js';
 import {ok,parseTrackedOk,prepareOk,eofStatus,assertSingleResult,binaryResultColumnCount,isReplacementEof,parseReplacementEof} from './protocol/results.js';
 import {binaryValues,columnKeys,objectRow} from './types.js';
-import {hasOnlyUtf8mb4TextColumns,textValues} from './text-results.js';
+import {hasOnlyUtf8mb4TextColumns,planTextFields,textValues} from './text-results.js';
 import {serverPacket,eof,isOk} from './errors.js';
 import {validate} from './configuration.js';
 import {negotiatedMysqlCapabilities} from './capabilities.js';
@@ -756,6 +756,7 @@ export class MysqlSession implements RelationalSession {
           ()=>readPacket(),count
         );
         const utf8mb4Only=hasOnlyUtf8mb4TextColumns(columns);
+        const fieldPlan=utf8mb4Only?undefined:planTextFields(columns);
         const keys=columnKeys(columns);
         materialization.columns(columns,keys);
         const rows:Array<Record<string,unknown>>=[];
@@ -803,7 +804,7 @@ export class MysqlSession implements RelationalSession {
           if(totalCells>MAX_RESULT_CELLS)
             throw fail('RESOURCE_LIMIT','Combined MySQL text results exceed cell limit');
           materialization.beforeRow(columns.length);
-          const values=textValues(packet,columns,utf8mb4Only);
+          const values=textValues(packet,columns,utf8mb4Only,fieldPlan);
           materialization.decoded(values);
           rowValues.push(values);
           rows.push(objectRow(values,keys));

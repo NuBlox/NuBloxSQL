@@ -4,7 +4,7 @@ import {
   ADDITIONAL_MYSQL_COLLATIONS,decodeMysqlText
 } from '../dist/vendors/mysql/collations.js';
 import {binaryValues} from '../dist/vendors/mysql/types.js';
-import {hasOnlyUtf8mb4TextColumns,textValues} from '../dist/vendors/mysql/text-results.js';
+import {hasOnlyUtf8mb4TextColumns,planTextFields,textValues} from '../dist/vendors/mysql/text-results.js';
 import {T,size,sized} from '../dist/vendors/mysql/protocol/primitives.js';
 
 const column=(charset,type=T.VAR_STRING)=>({
@@ -257,4 +257,47 @@ test('planned utf8mb4 text decoding preserves boundaries and fatal validation',(
   }
   for(const raw of [Buffer.from([4,0x61]),Buffer.from([0,0,0,0])])
     assert.throws(()=>textValues(raw,cols,true),error=>error.code==='PROTOCOL_ERROR');
+});
+
+test('planned mixed text preserves exact scalar widths, NULL and binary identity',()=>{
+  const columns=[column(63,T.LONG),{...column(63,T.LONGLONG),unsigned:true},
+    column(63,T.NEWDECIMAL),column(45),column(63,T.BLOB),column(63,T.YEAR)];
+  const plan=planTextFields(columns);
+  const packet=Buffer.concat([
+    textRow(Buffer.from('-2147483648')),textRow(Buffer.from('18446744073709551615')),
+    textRow(Buffer.from('9007199254740992.1250')),textRow(Buffer.from('\ufeff雪😀')),
+    textRow(Buffer.from([0,255])),Buffer.from([0xfb])
+  ]);
+  const row=textValues(packet,columns,false,plan);
+  assert.deepEqual(row,[-2147483648,18446744073709551615n,'9007199254740992.1250',
+    '\ufeff雪😀',Buffer.from([0,255]),null]);
+  assert.deepEqual(row,textValues(packet,columns));
+  const start=packet.length-4;
+  assert.equal(row[4].buffer,packet.buffer);
+  assert.equal(row[4].byteOffset,packet.byteOffset+start+1);
+});
+
+test('planned integers preserve width, zero padding and strict field boundaries',()=>{
+  const cases=[
+    [T.TINY,false,'-128',-128,'128'],[T.TINY,true,'255',255,'256'],
+    [T.SHORT,false,'32767',32767,'32768'],[T.INT24,false,'-8388608',-8388608,'-8388609'],
+    [T.LONG,true,'4294967295',4294967295,'4294967296'],[T.YEAR,false,'1901',1901,'1900'],
+    [T.LONGLONG,false,'-9223372036854775808',-9223372036854775808n,'-9223372036854775809'],
+    [T.LONGLONG,true,'18446744073709551615',18446744073709551615n,'18446744073709551616']
+  ];
+  for(const [type,unsigned,valid,expected,overflow] of cases){
+    const columns=[{...column(63,type),unsigned}];
+    const plan=planTextFields(columns);
+    assert.deepEqual(textValues(textRow(Buffer.from(valid)),columns,false,plan),[expected]);
+    assert.deepEqual(textValues(textRow(Buffer.from('-'+'0'.repeat(250))),columns,false,plan),
+      [type===T.LONGLONG?0n:0]);
+    for(const invalid of [overflow,'','-','+1','1\n','1\u0000','1x','１']){
+      const packet=textRow(Buffer.from(invalid));
+      assert.throws(()=>textValues(packet,columns,false,plan),error=>error.code==='PROTOCOL_ERROR');
+    }
+    const two=[...columns,column(45)];
+    const emptyBeforeMinusLength=Buffer.concat([Buffer.from([0,45]),Buffer.alloc(45,0x61)]);
+    assert.throws(()=>textValues(emptyBeforeMinusLength,two,false,planTextFields(two)),
+      error=>error.code==='PROTOCOL_ERROR');
+  }
 });
