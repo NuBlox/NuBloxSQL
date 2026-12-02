@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {runNpm} from './npm-command.mjs';
 import {createHash} from 'node:crypto';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -20,10 +21,10 @@ try{
   mkdirSync(output);
   const archive=execFileSync('git',['archive',revision],{maxBuffer:16*1024*1024});
   execFileSync('tar',['-xf','-','-C',source],{input:archive});
-  execFileSync('npm',['ci','--include=dev','--ignore-scripts','--no-audit','--no-fund'],
+  runNpm(['ci','--include=dev','--ignore-scripts','--no-audit','--no-fund'],
     {cwd:source,stdio:'inherit'});
-  execFileSync('npm',['run','build'],{cwd:source,stdio:'inherit'});
-  execFileSync('npm',['pack','--silent','--workspace','@nublox/driver','--pack-destination',output],
+  runNpm(['run','build'],{cwd:source,stdio:'inherit'});
+  runNpm(['pack','--silent','--workspace','@nublox/driver','--pack-destination',output],
     {cwd:source,stdio:'inherit'});
 
   const original=readFileSync(candidate);
@@ -34,7 +35,7 @@ try{
     package:'@nublox/driver',tarball:basename(candidate),
     sha256:createHash('sha256').update(original).digest('hex'),
     byteLength:original.length,node:process.version,
-    npm:execFileSync('npm',['--version'],{encoding:'utf8'}).trim()
+    npm:runNpm(['--version'],{encoding:'utf8'}).trim()
   };
   const filename=join(dirname(candidate),'reproducible-build.json');
   writeFileSync(filename,JSON.stringify(report,null,2)+'\n',{mode:0o600});

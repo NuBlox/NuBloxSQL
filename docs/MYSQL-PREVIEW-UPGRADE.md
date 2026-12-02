@@ -50,3 +50,44 @@ checks in the target environment. Resolve any ambiguous write outcomes
 against authoritative database state before submitting new operations.
 Coordinate schema or data rollback through the database recovery process.
 See the [operations runbook](MYSQL-OPERATIONS-RUNBOOK.md).
+
+## Map an existing MySQL client to the native driver
+
+Start with a read-only staging query. Map the earlier client's host, port,
+database and authentication settings to a NuBloxSQL target. The driver
+requires an explicit security mode. Use `verified-tls` for a remote MySQL
+server and provide its trusted CA where needed.
+
+```js
+import {readFileSync} from 'node:fs'
+import {createDatabasePool, MysqlDecimal} from '@nublox/driver'
+
+const pool = createDatabasePool({
+  engine: 'mysql',
+  host: process.env.MYSQL_HOST,
+  port: Number(process.env.MYSQL_PORT || 3306),
+  database: process.env.MYSQL_DATABASE,
+  user: process.env.MYSQL_USER,
+  password: process.env.MYSQL_PASSWORD,
+  security: 'verified-tls',
+  serverName: process.env.MYSQL_SERVER_NAME,
+  ca: readFileSync(process.env.MYSQL_CA_FILE, 'utf8')
+}, {maxConnections: 4, acquireTimeoutMs: 5000})
+
+try {
+  const result = await pool.withConnection(lease =>
+    lease.query('SELECT CAST(? AS DECIMAL(12,3)) AS amount',
+      [new MysqlDecimal('42.125')], {timeoutMs: 5000}))
+  console.log(result.rows[0].amount)
+} finally {
+  await pool.close()
+}
+```
+
+Use bound parameters for values and a vetted identifier list for dynamic
+object names. Map callback-style queries to awaited promises. Use
+`withConnection` to delimit a pool lease and `transaction` to delimit
+a transaction. Convert exact decimal strings and `bigint` explicitly at
+serialization boundaries. Keep binary data as `Buffer`. Use MySQL spatial
+functions when converting WKB. End the process only after the pool closes.
+See [connection and result contracts](../packages/driver/README.md).

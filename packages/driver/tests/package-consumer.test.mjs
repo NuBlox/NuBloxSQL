@@ -5,9 +5,9 @@ import {mkdtempSync,existsSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {runNpm} from '../../../tools/release/npm-command.mjs';
 
 const root=fileURLToPath(new URL('../../../',import.meta.url));
-const npm=process.platform==='win32'?'npm.cmd':'npm';
 const consumer=`
 import assert from 'node:assert/strict';
 import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,listMysqlViewDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,MysqlLongData,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlStorageEngines,listMysqlInnoDbTablespaces,listMysqlInnoDbTableStorage,listMysqlRoles,readMysqlAccountIdentity,readMysqlServerConfiguration,readMysqlEffectiveGrants,readMysqlPrivilegeGrants,listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from '@nublox/driver';
@@ -197,11 +197,11 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
 test('packed driver installs and works from unrelated ESM and CommonJS applications',()=>{
   const temp=mkdtempSync(join(tmpdir(),'nublox-driver-consumer-'));
   try{
-    const filename=execFileSync(npm,['pack','--silent','--workspace','@nublox/driver','--pack-destination',temp],{cwd:root,encoding:'utf8'}).trim().split('\n').at(-1);
+    const filename=runNpm(['pack','--silent','--workspace','@nublox/driver','--pack-destination',temp],{cwd:root,encoding:'utf8'}).trim().split('\n').at(-1);
     assert.match(filename,/\.tgz$/);
     const archive=join(temp,filename);
     assert.ok(existsSync(archive),'npm pack must produce a package archive');
-    execFileSync(npm,['install','--offline','--no-audit','--no-fund','--ignore-scripts','--prefix',temp,archive],{cwd:temp,stdio:'pipe'});
+    runNpm(['install','--offline','--no-audit','--no-fund','--ignore-scripts','--prefix',temp,archive],{cwd:temp,stdio:'pipe'});
     const script=join(temp,'consumer.mjs');
     writeFileSync(script,consumer);
     execFileSync(process.execPath,[script],{cwd:temp,stdio:'pipe',env:process.env});
