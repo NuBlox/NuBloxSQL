@@ -83,7 +83,7 @@ OOM guarantee or commercial qualification sign-off.
 ## Current verified engineering scope
 
 The current implementation is a first-party MySQL Classic protocol client,
-with pinned local isolated TCP and certificate-verified TLS engineering evidence. The [current release matrix](MYSQL-CURRENT-RELEASE-QUALIFICATION.md) records 8.4.13 and 9.7.4 local/TLS qualification and 26.10.0 local-only qualification; 8.0.44 and 8.4.11 remain legacy/baseline evidence. On the audited revision aa0e3b94, the [capability baseline](MYSQL-CAPABILITY-BASELINE.md) links successful exact-revision matrix checks. This is not commercial support for any version. Public entrypoints support bound query and
+with pinned local isolated TCP and certificate-verified TLS engineering evidence. The [current release matrix](MYSQL-CURRENT-RELEASE-QUALIFICATION.md) records 8.4.13 and 9.7.4 local/TLS qualification and 26.10.0 local-only qualification; 8.0.44 and 8.4.11 remain legacy/baseline evidence. The [capability baseline](MYSQL-CAPABILITY-BASELINE.md) maps implementation, public contracts and qualification evidence. The [7e506c0 baseline](https://github.com/NuBlox/NuBloxSQL/commit/7e506c01016f7bf8f45339e892b0fd93730c03fe) passed all 16 main workflows, including the exact MySQL and Node profiles and the unpublished provenance check. This is not commercial support for any version. Public entrypoints support bound query and
 transaction operations, reusable prepared statements, bounded pooling,
 read-only cursors, deadlines and cancellation, strict result decoding and
 bounded packet fragmentation. The current package is `@nublox/driver` at

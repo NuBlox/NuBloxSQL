@@ -10,6 +10,8 @@ import {runNpm} from '../../../tools/release/npm-command.mjs';
 const root=fileURLToPath(new URL('../../../',import.meta.url));
 const consumer=`
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {rootCertificates} from 'node:tls';
 import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,listMysqlViewDependencies,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,MysqlLongData,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlStorageEngines,listMysqlInnoDbTablespaces,listMysqlInnoDbTableStorage,listMysqlRoles,readMysqlAccountIdentity,readMysqlServerConfiguration,readMysqlEffectiveGrants,readMysqlPrivilegeGrants,listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
@@ -20,6 +22,40 @@ assert.equal(typeof listMysqlIndexes,'function');
 assert.equal(typeof listMysqlKeys,'function');
 assert.equal(typeof readMysqlSessionState,'function');
 await assert.rejects(connectDatabase({engine:'unknown'}),error=>error.code==='UNSUPPORTED_ENGINE');
+if(process.env.NUBLOX_LIVE_MYSQL_TLS==='1'){
+  const target={
+    engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_TLS_PORT||3307),
+    user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
+    database:'nublox_test',security:'verified-tls',serverName:'localhost',
+    ca:readFileSync(process.env.NUBLOX_TLS_CA_FILE,'utf8')
+  };
+  await assert.rejects(connectDatabase({...target,ca:rootCertificates[0]}),e=>e.code==='TLS_FAILED');
+  await assert.rejects(connectDatabase({...target,serverName:'unmatched.nublox.invalid'}),e=>e.code==='TLS_FAILED');
+  const pool=createDatabasePool(target,{maxConnections:1});
+  try{
+    const firstId=await pool.withConnection(async session=>{
+      assert.equal(session.info.transport,'verified-tls');
+      if(process.env.NUBLOX_TEST_MYSQL_VERSION)
+        assert.equal(session.info.version,process.env.NUBLOX_TEST_MYSQL_VERSION);
+      assert.equal((await session.queryText("SHOW SESSION STATUS LIKE 'Ssl_cipher'")).rows[0].Value.length>0,true);
+      const exact='90071992547409.125';
+      const parameter=new MysqlDecimal(exact);
+      const blob=new MysqlLongData(2,async function*(){yield new Uint8Array([0,255]);});
+      const statement=await session.prepare('SELECT CAST(? AS DECIMAL(17,3)), CAST(? AS BINARY)');
+      try{
+        const result=await statement.execute([parameter,blob]);
+        assert.deepEqual(result.rowValues,[[exact,Buffer.from([0,255])]]);
+      }finally{await statement.close();}
+      await session.queryText('SET @nublox_tls_consumer = 1');
+      return (await session.queryText('SELECT CONNECTION_ID()')).rowValues[0][0];
+    });
+    await pool.withConnection(async session=>{
+      const result=await session.queryText('SELECT CONNECTION_ID(), @nublox_tls_consumer');
+      assert.deepEqual(result.rowValues,[[firstId,null]]);
+    });
+  }finally{await pool.close();}
+  for(const field of ['size','idle','active','pending','connecting'])assert.equal(pool.stats[field],0);
+}
 if(process.env.NUBLOX_LIVE_MYSQL==='1'){
   const session=await connectDatabase({
     engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
