@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Cursor} from '../dist/vendors/mysql/protocol/primitives.js';
+import {Cursor,size} from '../dist/vendors/mysql/protocol/primitives.js';
 
 test('fixed-width and length-coded fields decode without allocating buffer views',()=>{
   const packet=Buffer.from('ab3412efcdab89fffffffffffffffffafbfcfb00fd000001feffffffffffff1f00','hex');
@@ -52,4 +52,23 @@ test('length-coded payloads retain zero-copy and NULL semantics',()=>{
   const truncated=new Cursor(Buffer.from([3,65,66]));
   assert.throws(()=>truncated.lbytes(),{message:'Malformed MySQL packet'});
   assert.equal(truncated.p,1);
+});
+
+
+test('length encoding uses the correct prefix at each width transition',()=>{
+  for(const [value,wire] of [
+    [0,'00'],[250,'fa'],[251,'fcfb00'],[65535,'fcffff'],
+    [65536,'fd000001'],[16777215,'fdffffff'],[16777216,'fe0000000100000000'],
+    [Number.MAX_SAFE_INTEGER,'feffffffffffff1f00']
+  ]){
+    const bytes=Buffer.from(wire,'hex');
+    assert.deepEqual(size(value),bytes);
+    const cursor=new Cursor(bytes);
+    assert.equal(cursor.len(),value);
+    assert.equal(cursor.remaining(),0);
+  }
+  assert.equal(new Cursor(Buffer.from([251])).len(),null);
+  assert.throws(()=>new Cursor(Buffer.from('feffffffffffffffff','hex')).len(),/Overlarge length/);
+  for(const invalid of [Number.MAX_SAFE_INTEGER+1,-1,1.5,Infinity,NaN])
+    assert.throws(()=>size(invalid),/Invalid length/);
 });

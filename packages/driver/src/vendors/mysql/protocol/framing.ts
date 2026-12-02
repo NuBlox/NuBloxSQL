@@ -4,6 +4,7 @@ import {DriverError,fail} from '../../../core/errors.js';
 
 export const MAX_FRAME_PAYLOAD=0xffffff;
 const MAX_QUEUED_MESSAGES=1024;
+const RESUME_QUEUED_MESSAGES=MAX_QUEUED_MESSAGES/2;
 /** Avoid two asynchronous socket writes for ordinary small Classic commands. */
 const INLINE_FRAME_BYTES=4096;
 
@@ -19,6 +20,7 @@ export class PacketStream {
   /** Socket close/error may occur without invoking an outstanding write callback. */
   private readonly pendingWrites=new Set<(error:Error)=>void>();
   private queuedBytes=0;
+  private deferredChunk:Buffer|null=null;
   private sequence=0;
   private failure:Error|null=null;
   private fatalListener:((error:Error)=>void)|null=null;
@@ -29,7 +31,13 @@ export class PacketStream {
   private readonly fragments:Buffer[]=[];
   private logicalBytes=0;
 
-  private readonly onData=(chunk:Buffer):void=>this.feed(chunk);
+  private readonly onData=(chunk:Buffer):void=>{
+    if(this.deferredChunk){
+      this.abort(fail('RESOURCE_LIMIT','MySQL socket delivered data while receive buffer was paused'));
+      return;
+    }
+    this.feed(chunk);
+  };
   private readonly onError=(error:Error):void=>this.abort(error);
   private readonly onEnd=():void=>this.abort(new Error('Database connection closed'));
 
@@ -62,12 +70,12 @@ export class PacketStream {
   }
   reset():void {
     if(this.failure)throw this.failure;
-    if(this.queue.length||this.headerRead||this.frameRemaining!==-1||this.logicalBytes)
+    if(this.queue.length||this.deferredChunk||this.headerRead||this.frameRemaining!==-1||this.logicalBytes)
       throw new Error('Unexpected unread MySQL traffic');
     this.sequence=0;
   }
 
-  private finish():void {
+  private finish():boolean {
     const body=this.fragments.length===1?this.fragments[0]:
       Buffer.concat(this.fragments,this.logicalBytes);
     this.fragments.length=0;
@@ -76,9 +84,20 @@ export class PacketStream {
     else {
       this.queue.push(body);
       this.queuedBytes+=body.length;
-      if(this.queue.length>MAX_QUEUED_MESSAGES||this.queuedBytes>LIMIT)
+      if(this.queuedBytes>LIMIT)
         throw fail('RESOURCE_LIMIT','Queued MySQL messages exceeded limit');
+      return this.queue.length===MAX_QUEUED_MESSAGES;
     }
+    return false;
+  }
+
+  private defer(chunk:Buffer,offset:number):void {
+    // Keep only the rest of this delivery. TCP/TLS pause prevents further
+    // deliveries until the consumer drains the decoded messages.
+    if(chunk.length-offset>LIMIT-this.queuedBytes)
+      throw fail('RESOURCE_LIMIT','Queued MySQL messages exceeded limit');
+    this.deferredChunk=chunk.subarray(offset);
+    this.socket?.pause();
   }
 
   /** Parse without repeatedly copying growing multi-megabyte TCP buffers.
@@ -86,6 +105,10 @@ export class PacketStream {
   private feed(chunk:Buffer):void {
     if(this.failure)return;
     try {
+      if(this.queue.length===MAX_QUEUED_MESSAGES){
+        this.defer(chunk,0);
+        return;
+      }
       let offset=0;
       while(offset<chunk.length||this.frameRemaining===0){
         if(this.frameRemaining===-1){
@@ -123,7 +146,10 @@ export class PacketStream {
         const size=this.frameRemaining;
         if(size===0){
           this.frameRemaining=-1;
-          this.finish();
+          if(this.finish()&&offset<chunk.length){
+            this.defer(chunk,offset);
+            return;
+          }
           continue;
         }
         const take=Math.min(this.frameRemaining,chunk.length-offset);
@@ -139,7 +165,10 @@ export class PacketStream {
           this.frameRemaining=-1;
           // A maximum-size frame must be followed by another frame, even
           // when that final frame is zero bytes long.
-          if(this.currentFrameLength<MAX_FRAME_PAYLOAD)this.finish();
+          if(this.currentFrameLength<MAX_FRAME_PAYLOAD&&this.finish()&&offset<chunk.length){
+            this.defer(chunk,offset);
+            return;
+          }
         }
       }
     }catch(error){
@@ -158,6 +187,7 @@ export class PacketStream {
     this.logicalBytes=0;
     this.queue.length=0;
     this.queuedBytes=0;
+    this.deferredChunk=null;
     for(const waiter of this.waiters.splice(0))waiter.reject(error);
     // Do not leave send() pending forever when Node never calls a write
     // callback after the underlying socket has been destroyed.
@@ -169,6 +199,13 @@ export class PacketStream {
     if(this.queue.length){
       const body=this.queue.shift()!;
       this.queuedBytes-=body.length;
+      if(this.deferredChunk&&this.queue.length<=RESUME_QUEUED_MESSAGES){
+        const chunk=this.deferredChunk;
+        this.deferredChunk=null;
+        this.feed(chunk);
+        if(this.failure)throw this.failure;
+        if(!this.deferredChunk)this.socket?.resume();
+      }
       return body;
     }
     return new Promise<Buffer>((resolve,reject)=>this.waiters.push({resolve,reject}));

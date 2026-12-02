@@ -150,15 +150,36 @@ test('exact inbound 32 MiB logical message remains valid across three frames',{t
   packets.destroy();
 });
 
-test('zero-byte packet flood is bounded even though queued byte count stays zero',async()=>{
+test('zero-byte packet flood pauses at the existing message bound even with zero queued bytes',async()=>{
   const socket=new PassThrough(),packets=new PacketStream(socket);
   const failure=[];
   packets.onFatal(error=>failure.push(error));
   for(let i=0;i<1025;i++)socket.write(header(0,i&255));
-  assert.equal(failure.length,1);
+  assert.equal(socket.isPaused(),true);
+  assert.equal(failure.length,0);
+  // A transport violating the paused-read contract cannot pile up chunks.
+  socket.emit('data',header(0,1));
   assert.equal(failure[0].code,'RESOURCE_LIMIT');
   await assert.rejects(packets.read(),error=>error.code==='RESOURCE_LIMIT');
   packets.destroy();
+});
+
+test('coalesced response drains in order across several receive pause cycles',async()=>{
+  const socket=new PassThrough(),packets=new PacketStream(socket);
+  try{
+    const frames=[];
+    for(let i=0;i<4099;i++){
+      const row=Buffer.alloc(2);
+      row.writeUInt16LE(i);
+      frames.push(header(2,i&255),row);
+    }
+    socket.write(Buffer.concat(frames));
+    assert.equal(socket.isPaused(),true);
+    assert.throws(()=>packets.reset(),/unread/);
+    for(let i=0;i<4099;i++)assert.equal((await packets.read()).readUInt16LE(),i);
+    assert.equal(socket.isPaused(),false);
+    packets.reset();
+  }finally{packets.destroy();}
 });
 
 test('outbound logical packet above the bounded cap is rejected without writing',async()=>{
