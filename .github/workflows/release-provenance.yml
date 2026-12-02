@@ -47,11 +47,19 @@ jobs:
       - name: Reproduce the package from a fresh source archive
         shell: bash
         run: node tools/release/verify-reproducible-candidate.mjs artifacts/release-candidate/*.tgz
+      - name: Inventory the installed runtime package
+        run: node tools/release/candidate-sbom.mjs artifacts/release-candidate/*.tgz
       - name: Sign main-only build provenance using GitHub OIDC
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
         uses: actions/attest@v4
         with:
           subject-path: artifacts/release-candidate/*.tgz
+      - name: Sign the runtime SBOM for the same tarball
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        uses: actions/attest@v4
+        with:
+          subject-path: artifacts/release-candidate/*.tgz
+          sbom-path: artifacts/release-candidate/runtime-sbom.cdx.json
       - name: Independently verify signed subject, source commit and signing workflow
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
         shell: bash
@@ -61,12 +69,14 @@ jobs:
           set -euo pipefail
           archive="$(find artifacts/release-candidate -maxdepth 1 -name '*.tgz' -print -quit)"
           test -n "$archive"
-          gh attestation verify "$archive" \
-            --repo "$GITHUB_REPOSITORY" \
-            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-provenance.yml" \
-            --source-digest "$GITHUB_SHA" \
-            --source-ref refs/heads/main \
-            --deny-self-hosted-runners
+          for predicate in https://slsa.dev/provenance/v1 https://cyclonedx.org/bom; do
+            gh attestation verify "$archive" --predicate-type "$predicate" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-provenance.yml" \
+              --source-digest "$GITHUB_SHA" \
+              --source-ref refs/heads/main \
+              --deny-self-hosted-runners
+          done
       - name: Preserve verifiable unpublished release-candidate evidence
         if: always()
         uses: actions/upload-artifact@v4
