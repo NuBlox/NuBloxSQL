@@ -25,7 +25,7 @@ export function validateFencedPromotionEvidence(report,{
   assert.match(runId??'',/^[0-9]+$/);
   assert.equal(version,'8.4.13','Unapproved MySQL fixture');
   assert.ok(report&&typeof report==='object'&&
-    report.schemaVersion===1&&report.kind==='mysql-gtid-fenced-promotion'&&
+    [1,2].includes(report.schemaVersion)&&report.kind==='mysql-gtid-fenced-promotion'&&
     report.status==='passed'&&report.failureCode===null&&
     report.revision===revision&&report.runId===runId,
     'Wrong run identity or qualification status');
@@ -58,12 +58,26 @@ export function validateFencedPromotionEvidence(report,{
   assert.ok(report.cleanup?.isolatedFixturesDisposed===true&&
     Number.isFinite(report.elapsedMs)&&report.elapsedMs>0,
     'Failure to clean up both disposable servers');
+  let recovery;
+  if(report.schemaVersion===2){
+    const marker=report.recovery;
+    assert.ok(Number.isFinite(marker?.failureTriggerOffsetMs)&&marker.failureTriggerOffsetMs>=0&&
+      Number.isFinite(marker.firstVerifiedWriteOffsetMs)&&
+      marker.firstVerifiedWriteOffsetMs>marker.failureTriggerOffsetMs&&
+      marker.firstVerifiedWriteOffsetMs<=report.elapsedMs,'Invalid observed failover interval');
+    recovery=Object.freeze({
+      triggerToVerifiedWriteMs:Math.round((marker.firstVerifiedWriteOffsetMs-marker.failureTriggerOffsetMs)*1000)/1000,
+      acknowledgedBeforeFencing:p.originalWriteExecutions,
+      recoveredAcknowledgedWrites:p.originalTokenCountAfterPromotion,
+      lostAcknowledgedWrites:p.originalWriteExecutions-p.originalTokenCountAfterPromotion
+    });
+  }
   return Object.freeze({
-    schemaVersion:1,kind:'mysql-gtid-fenced-promotion-decision',
+    schemaVersion:report.schemaVersion,kind:'mysql-gtid-fenced-promotion-decision',
     status:'passed',revision,runId,version,
     replicaCaughtUp:true,primaryFenced:true,
     originalWrites:1,promotedWrites:1,automaticReplays:0,
     testPromotion:'qualified-test-promotion',
-    isolatedFixturesDisposed:true
+    isolatedFixturesDisposed:true,...(recovery?{recovery}:{})
   });
 }
