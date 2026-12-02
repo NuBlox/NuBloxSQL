@@ -74,6 +74,13 @@ contexts before withdrawing the replacement summary.
 
 ## macOS capacity and release evidence
 
-The existing `release-assurance.yml` couples Linux packaging/security and Windows consumer/transport coverage to two macOS full-workspace jobs on every PR and main push. On #568, both hosted macOS jobs were cancelled before runner assignment. GitHub's annotations identify hosted macOS arm64 capacity. The exact-head retry remains subject to the existing gate. The live ruleset mandates `docs`; additional applicable workflow success is an engineering requirement.
+The existing `release-assurance.yml` couples Linux packaging/security and Windows consumer/transport coverage to two macOS full-workspace jobs on every PR and main push. On #568, both hosted macOS jobs were cancelled before runner assignment. GitHub's annotations identify hosted macOS arm64 capacity. The exact-head retry remains subject to the existing gate. Attempt 2 passed
+macOS Node 22. The Node 24.4.0 job obtained a runner but spent its entire
+execution budget in `npm ci`, before compilation or tests. Runner
+assignment and toolchain installation are distinct failure stages.
+In the proposed macOS jobs, record host, Node and npm versions before
+installation. Bound the install step separately and retain sanitized
+install timing and npm diagnostics on failure. Installation must
+succeed and all required tests must run for the job to qualify. The live ruleset mandates `docs`; additional applicable workflow success is an engineering requirement.
 
 Scheduled qualification detects support drift but is never a substitute for a missing release-candidate result. Scheduled and RC runs should retain runner label and actual architecture, runtime and server versions, exact Git and tarball digest, job IDs, test counts and redacted logs. Use a separately identified native host for cross-platform real-server tests when Docker is unavailable on the client runner. Classify runner failure separately from test failure and require a fresh valid run for missing evidence. A support table should list each proposed/qualified profile explicitly. Evidence for macOS arm64 or Windows x64 cannot establish another CPU, runtime, server or transport profile. #421 and the release register remain the authority for commercial authorization.
