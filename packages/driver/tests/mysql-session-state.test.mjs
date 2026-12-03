@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {connectDatabase,createDatabasePool,readMysqlSessionState} from '../dist/index.js';
+import {parseTrackedOk} from '../dist/vendors/mysql/protocol/results.js';
 
 const live=process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
 const target={engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
@@ -65,6 +66,49 @@ live('session state retains Unicode schema names under alternate result encoding
   }finally{await db.close();}
 });
 
+live('result charset tracker records depend on configuration and do not survive reset',async()=>{
+  const db=await connectDatabase(target);
+  try{
+    const initial=(await readMysqlSessionState(db)).characterSetResults;
+    const read=db.stream.read;
+    async function charsetRecords(work){
+      const values=[];
+      db.stream.read=async function(...args){
+        const packet=await read.apply(this,args);
+        for(const record of parseTrackedOk(packet).records){
+          if(record.kind==='system-variable'&&record.name.equals(Buffer.from('character_set_results')))
+            values.push(record.value.toString('ascii'));
+        }
+        return packet;
+      };
+      try{await work();return values;}
+      finally{db.stream.read=read;}
+    }
+
+    // Ensure the first tracked assignment changes the current value.
+    await db.queryText("SET SESSION character_set_results='utf8mb4'");
+    await db.queryText("SET SESSION session_track_system_variables='character_set_results'");
+    assert.deepEqual(await charsetRecords(()=>db.queryText("SET SESSION character_set_results='latin1'")),
+      ['latin1']);
+    assert.equal((await readMysqlSessionState(db)).characterSetResults,'latin1');
+
+    const statement=await db.prepare('SET SESSION character_set_results=NULL');
+    try{
+      assert.deepEqual(await charsetRecords(()=>statement.execute([])),['']);
+      assert.equal((await readMysqlSessionState(db)).characterSetResults,null);
+    }finally{await statement.close();}
+
+    await db.queryText("SET SESSION session_track_system_variables=''");
+    const unreported=initial==='binary'?'latin1':'binary';
+    assert.deepEqual(await charsetRecords(()=>
+      db.queryText(`SET SESSION character_set_results='${unreported}'`)),[]);
+    assert.equal((await readMysqlSessionState(db)).characterSetResults,unreported);
+
+    assert.deepEqual(await charsetRecords(()=>db.resetForPool()),[]);
+    assert.equal((await readMysqlSessionState(db)).characterSetResults,initial);
+  }finally{await db.close();}
+});
+
 live('session state follows server reset on the same pooled connection',async()=>{
   const pool=createDatabasePool(target,{maxConnections:1});
   try{
@@ -75,12 +119,18 @@ live('session state follows server reset on the same pooled connection',async()=
       originalId=(await db.query('SELECT CONNECTION_ID()')).rowValues[0][0];
       const alteredZone=original.timeZone==='+05:30'?'-03:00':'+05:30';
       await db.query('SET SESSION time_zone=?',[alteredZone]);
-      assert.equal((await readMysqlSessionState(db)).timeZone,alteredZone);
+      const alteredCharset=original.characterSetResults==='latin1'?'binary':'latin1';
+      await db.queryText("SET SESSION session_track_system_variables=''");
+      await db.query('SET SESSION character_set_results=?',[alteredCharset]);
+      const altered=await readMysqlSessionState(db);
+      assert.equal(altered.timeZone,alteredZone);
+      assert.equal(altered.characterSetResults,alteredCharset);
     });
     await pool.withConnection(async db=>{
       assert.equal((await db.query('SELECT CONNECTION_ID()')).rowValues[0][0],originalId);
       const reset=await readMysqlSessionState(db);
       assert.equal(reset.timeZone,original.timeZone);
+      assert.equal(reset.characterSetResults,original.characterSetResults);
       assert.equal(reset.inTransaction,false);
     });
   }finally{await pool.close();}
