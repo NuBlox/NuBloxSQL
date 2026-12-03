@@ -261,6 +261,34 @@ live('MySQL result charset controls identifier bytes independently of value coll
  }
 });
 
+live('a UTF-8 result setting preserves aliases with ambiguous metadata bytes',async()=>{
+ const db=await connectDatabase(target);
+ try{
+  for(const method of ['queryText','query']){
+   const utf8=[];
+   await db.queryText("SET SESSION character_set_results='utf8mb4'");
+   const original=await observeColumnDefinitions(db,utf8,()=>db[method]('SELECT 42 AS `é`'));
+   assert.deepEqual(original.columnKeys,['é']);
+
+   const legacy=[];
+   await db.queryText("SET SESSION character_set_results='latin1'");
+   await observeColumnDefinitions(db,legacy,()=>db[method]('SELECT 42 AS `Ã©`'));
+   assert.equal(legacy.length,utf8.length);
+   // These identifiers differ in SQL, but neither the bytes nor the value collation distinguish them.
+   assert.deepEqual(legacy,utf8);
+   for(const packet of legacy)assertNumericAlias(packet,Buffer.from([0xc3,0xa9]),method);
+
+   await db.queryText("SET SESSION character_set_results='utf8mb4'");
+   const restored=[];
+   const correct=await observeColumnDefinitions(db,restored,()=>db[method]('SELECT 42 AS `Ã©`'));
+   assert.deepEqual(correct.columnKeys,['Ã©']);
+   assert.deepEqual(correct.rowValues,[[42n]]);
+   assert.equal(restored.length,utf8.length);
+   for(const packet of restored)assertNumericAlias(packet,Buffer.from('Ã©','utf8'),method);
+  }
+ }finally{await db.close();}
+});
+
 live('prepared execution emits identifier metadata in the current result charset',async()=>{
  const db=await connectDatabase(target);
  try{
