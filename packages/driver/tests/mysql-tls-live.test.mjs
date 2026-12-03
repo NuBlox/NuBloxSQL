@@ -59,6 +59,40 @@ live('verified MySQL TLS: trusted CA, hostname, authenticated session and prepar
   assert.equal(session.closed,true);
 });
 
+live('verified MySQL TLS preserves exact scalars in text and prepared results',async()=>{
+  const session=await connectDatabase(trustedTarget());
+  try{
+    assert.equal(session.info.transport,'verified-tls');
+    assert.ok(session.info.version===expectedVersion||
+      session.info.version.startsWith(expectedVersion+'-'));
+    await session.queryText(`CREATE TEMPORARY TABLE nbx_tls_scalars (
+      id INT PRIMARY KEY,
+      wide_integer BIGINT UNSIGNED,
+      exact_amount DECIMAL(65,30),
+      elapsed TIME(6),
+      bits BIT(9)
+    )`);
+    const maxUnsigned=18446744073709551615n;
+    const amount='-12345678901234567890123456789012345.012345678901234567890123456789';
+    const elapsed='-26:03:04.123456';
+    await session.query("INSERT INTO nbx_tls_scalars VALUES (1,?,?,?,b'100000001')",
+      [maxUnsigned,amount,elapsed]);
+    await session.queryText('INSERT INTO nbx_tls_scalars VALUES (2,NULL,NULL,NULL,NULL)');
+
+    const select='SELECT wide_integer,exact_amount,elapsed,bits FROM nbx_tls_scalars';
+    const text=await session.queryText(select+' ORDER BY id');
+    const prepared=await session.query(select+' WHERE id >= ? ORDER BY id',[1]);
+    const expected=[
+      [maxUnsigned,amount,elapsed,Buffer.from([1,1])],
+      [null,null,null,null]
+    ];
+    assert.deepEqual(text.rowValues,expected);
+    assert.deepEqual(prepared.rowValues,expected);
+  }finally{
+    await session.close();
+  }
+});
+
 live('verified MySQL TLS: untrusted CA fails closed',async()=>{
   const target={...trustedTarget(),ca:readFileSync(process.env.NUBLOX_TLS_OTHER_CA_FILE,'utf8')};
   await assert.rejects(connectDatabase(target),error=>error?.code==='TLS_FAILED');
