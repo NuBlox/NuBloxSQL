@@ -110,6 +110,25 @@ test('inbound exact-multiple message requires an empty final frame before read s
   packets.reset();
   packets.destroy();
 });
+test('a maximum-size inbound frame can terminate at sequence zero after wrap',async()=>{
+  const socket=new PassThrough(),packets=new PacketStream(socket);
+  try{
+    for(let sequence=0;sequence<255;sequence++){
+      incoming(socket,1,sequence,sequence);
+      assert.deepEqual(await packets.read(),Buffer.from([sequence]));
+    }
+    const pending=packets.read();
+    incoming(socket,MAX_FRAME_PAYLOAD,255,0x34);
+    socket.write(header(0,0));
+    incoming(socket,1,1,0x78);
+    const logical=await pending;
+    assert.equal(logical.length,MAX_FRAME_PAYLOAD);
+    assert.equal(logical[0],0x34);
+    assert.equal(logical.at(-1),0x34);
+    assert.deepEqual(await packets.read(),Buffer.from([0x78]));
+    packets.reset();
+  }finally{packets.destroy();}
+});
 test('a wrong continuation sequence fails closed even when first frame is valid',async()=>{
   const socket=new PassThrough(),packets=new PacketStream(socket);
   const pending=packets.read();
