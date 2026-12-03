@@ -208,6 +208,51 @@ live('UTF-8 column aliases and physical identifiers retain exact identity in bot
  }finally{await db.close();}
 });
 
+live('MySQL result charset controls identifier bytes independently of value collation',async()=>{
+ for(const [charset,alias] of [
+  ['utf8mb4',Buffer.from('café','utf8')],
+  ['latin1',Buffer.from('café','latin1')],
+  ['binary',Buffer.from('café','utf8')],
+  ['NULL',Buffer.from('café','utf8')]
+ ]){
+  for(const method of ['queryText','query']){
+   const db=await connectDatabase(target);
+   try{
+    await db.queryText('SET SESSION character_set_results = '+charset);
+    const read=db.stream.read;
+    const definitions=[];
+    db.stream.read=async function(...args){
+     const packet=await read.apply(this,args);
+     // ColumnDefinition41 begins with the length-coded catalog "def".
+     if(packet.subarray(0,4).equals(Buffer.from([3,0x64,0x65,0x66])))
+      definitions.push(Buffer.from(packet));
+     return packet;
+    };
+    try{
+     const result=db[method]('SELECT 42 AS `café`');
+     if(charset==='latin1'){
+      await assert.rejects(result,{
+       code:'PROTOCOL_ERROR',message:'Invalid UTF-8 in MySQL column metadata'
+      });
+     }else{
+      assert.deepEqual((await result).columnKeys,['café']);
+     }
+    }finally{db.stream.read=read;}
+
+    const label=charset+' '+method;
+    assert.equal(definitions.length,method==='query'&&charset!=='latin1'?2:1,label);
+    const prefix=Buffer.concat([
+     Buffer.from([3,0x64,0x65,0x66,0,0,0,alias.length]),alias,Buffer.from([0,12])
+    ]);
+    for(const packet of definitions){
+     assert.deepEqual(packet.subarray(0,prefix.length),prefix,label);
+     assert.equal(packet.readUInt16LE(prefix.length),63,label+' numeric value collation');
+    }
+   }finally{await db.close();}
+  }
+ }
+});
+
 live('prepared rows preserve decimal and NULL values across bitmap bytes',async()=>{
  const db=await connectDatabase(target);
  try{
