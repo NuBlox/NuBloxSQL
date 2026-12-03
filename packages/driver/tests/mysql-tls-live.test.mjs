@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {connectDatabase} from '../dist/index.js';
 import {F,T} from '../dist/vendors/mysql/protocol/primitives.js';
 import {assertNumericDomains} from './fixtures/numeric-domains.mjs';
+import {assertUnicodeAndBinaryBoundaries} from './fixtures/unicode-binary-boundaries.mjs';
 import {assertTemporalBoundaries} from './fixtures/temporal-boundaries.mjs';
 import {assertWireRowStatus} from './fixtures/replacement-eof-wire.mjs';
 
@@ -171,6 +172,16 @@ live('verified MySQL TLS preserves exact JSON text and distinguishes SQL NULL',a
         [document,document],['null','null'],['"null"','"null"'],[null,null]
       ]);
     }
+  }finally{await session.close();}
+});
+
+live('verified MySQL TLS preserves leading U+FEFF and binary value boundaries',async()=>{
+  const session=await connectDatabase(trustedTarget());
+  try{
+    assert.equal(session.info.transport,'verified-tls');
+    assert.ok(session.info.version===expectedVersion||
+      session.info.version.startsWith(expectedVersion+'-'));
+    await assertUnicodeAndBinaryBoundaries(session);
   }finally{await session.close();}
 });
 
