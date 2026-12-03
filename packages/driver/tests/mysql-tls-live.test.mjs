@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {connectDatabase} from '../dist/index.js';
 import {F,T} from '../dist/vendors/mysql/protocol/primitives.js';
 import {assertNumericDomains} from './fixtures/numeric-domains.mjs';
@@ -397,6 +398,19 @@ live('verified TLS consumes the empty terminator of an exact-size binary result 
    assert.equal(result.rowValues.length,1);
    assert.equal(result.rows[0].payload,'z'.repeat(size));
    assert.equal((await db.query('SELECT ? AS usable',[19])).rows[0].usable,19n);
+ }finally{await db.close();}
+});
+
+live('verified TLS terminates an exact-size prepared command with an empty frame',async()=>{
+ const db=await connectDatabase({...trustedTarget(),timeoutMs:30000});
+ // The command header, one parameter's flags and type, and its
+ // four-byte length prefix contribute 18 bytes before the BLOB.
+ const payload=Buffer.alloc(0xffffff-18,0xa5);
+ const digest=createHash('sha256').update(payload).digest('hex');
+ try{
+   const result=await db.query('SELECT SHA2(?,256) AS digest',[payload]);
+   assert.equal(result.rows[0].digest,digest);
+   assert.equal((await db.query('SELECT ? AS usable',[20])).rows[0].usable,20n);
  }finally{await db.close();}
 });
 
