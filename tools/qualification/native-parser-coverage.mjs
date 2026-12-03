@@ -37,6 +37,17 @@ assert.deepEqual(binaryValues(binaryScalarSeed,scalarColumns),scalarValues);
 const charsetRecord=Buffer.concat([
   Buffer.from([0]),sized(Buffer.concat([sized(Buffer.from('character_set_results')),sized(Buffer.from('latin1'))]))
 ]);
+// Columns 5 and 6 straddle the byte boundary after the two reserved bits.
+const bitmapColumns=Array.from({length:8},()=>({...column,type:T.TINY,unsigned:true}));
+const bitmapSeed=Buffer.from([0,0x80,0x01,10,20,30,40,50,80]);
+assert.deepEqual(binaryValues(bitmapSeed,bitmapColumns),[10,20,30,40,50,null,null,80]);
+function checkBitmapRow(values,bytes){
+  const nullBits=bytes.readUInt16LE(1)>>>2;
+  let offset=3;
+  const expected=bitmapColumns.map((_,index)=>(nullBits&(1<<index))?null:bytes[offset++]);
+  assert.equal(offset,bytes.length);
+  assert.deepEqual(values,expected);
+}
 const trackedTail=Buffer.concat([Buffer.from([0,0,2,64,0,0,0]),sized(charsetRecord)]);
 const trackedOkSeed=Buffer.concat([Buffer.from([0]),trackedTail]);
 const replacementEofSeed=Buffer.concat([Buffer.from([0xfe]),trackedTail]);
@@ -103,7 +114,9 @@ const targets=[
     assert.equal(r.seed.length,20);
   }},
   {name:'authentication continuation',seed:Buffer.from([1,3]),parse:cachingSha2AuthMore,
-    check:r=>assert.ok(r===3||r===4)}
+    check:r=>assert.ok(r===3||r===4)},
+  {name:'binary row multi-byte NULL bitmap',seed:bitmapSeed,
+    parse:b=>binaryValues(b,bitmapColumns),check:checkBitmapRow}
 ];
 const attempts=Number(process.argv[2]??1500);
 assert.ok(Number.isInteger(attempts)&&attempts>=100&&attempts<=20000);
@@ -151,7 +164,7 @@ function decode(target,bytes){
       assert.ok(['PROTOCOL_ERROR','RESOURCE_LIMIT','UNSUPPORTED_FEATURE','AUTH_UNSUPPORTED'].includes(error.code));
     return false;
   }
-  target.check(result);
+  target.check(result,bytes);
   return true;
 }
 const start=performance.now();
