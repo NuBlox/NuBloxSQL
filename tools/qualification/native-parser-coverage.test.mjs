@@ -5,14 +5,15 @@ import {test} from 'node:test';
 
 test('bounded coverage-guided inputs exercise each native parser offline',()=>{
   const script=fileURLToPath(new URL('./native-parser-coverage.mjs',import.meta.url));
-  const output=execFileSync(process.execPath,[script,'1350'],{
+  const output=execFileSync(process.execPath,[script,'1650'],{
     encoding:'utf8',timeout:20000,maxBuffer:64*1024
   });
   const report=JSON.parse(output);
-  assert.equal(report.attempts,1350);
+  assert.equal(report.attempts,1650);
   assert.equal(report.maxInputBytes,96);
   assert.deepEqual(report.targets.map(x=>x.name),
-    ['greeting','metadata','column count','error','OK','binary row','text row','binary exact scalars','text exact scalars']);
+    ['greeting','metadata','column count','error','OK','binary row','text row','binary exact scalars','text exact scalars',
+      'tracked OK','tracked replacement EOF']);
   for(const target of report.targets){
     assert.equal(target.accepted+target.rejected,150);
     assert.ok(target.corpusInputs>=2&&target.corpusInputs<=64,target.name);
