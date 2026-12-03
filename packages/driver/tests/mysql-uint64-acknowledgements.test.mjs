@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {Cursor} from '../dist/vendors/mysql/protocol/primitives.js';
 import {ok,acknowledgedOk,binaryResultColumnCount} from '../dist/vendors/mysql/protocol/results.js';
 import {connectDatabase} from '../dist/index.js';
@@ -62,14 +63,18 @@ test('both acknowledgement fields independently preserve exact uint64 values',()
  assert.throws(()=>acknowledgedOk(multi),e=>e.code==='UNSUPPORTED_FEATURE');
  assert.equal(ok(multi,true).insertId,18446744073709551615n);
 });
-const live=process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
+const tls=process.env.NUBLOX_LIVE_MYSQL_TLS==='1';
+const live=tls||process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
 live('large AUTO_INCREMENT acknowledgements remain exact across prepared and text queries',async()=>{
  const db=await connectDatabase({
-  engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
+  engine:'mysql',host:'127.0.0.1',
+  port:Number(tls?process.env.MYSQL_TLS_PORT||3307:process.env.MYSQL_PORT||3306),
   user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
-  database:'nublox_test',security:'isolated-local',timeoutMs:15000
+  database:'nublox_test',security:tls?'verified-tls':'isolated-local',timeoutMs:15000,
+  ...(tls?{serverName:'localhost',ca:readFileSync(process.env.NUBLOX_TLS_CA_FILE,'utf8')}:{})
  });
  try{
+  assert.equal(db.info.transport,tls?'verified-tls':'isolated-local');
   await db.query('CREATE TEMPORARY TABLE nublox_exact_ack (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, payload INT NOT NULL) ENGINE=InnoDB AUTO_INCREMENT=9007199254740992');
   const prepared=await db.query('INSERT INTO nublox_exact_ack (payload) VALUES (?)',[11]);
   assert.equal(prepared.affectedRows,1);
