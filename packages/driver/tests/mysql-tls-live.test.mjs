@@ -149,7 +149,7 @@ live('verified MySQL TLS preserves MEDIUMINT, YEAR and finite floating-point res
   }finally{await session.close();}
 });
 
-live('verified MySQL TLS preserves exact JSON text and distinguishes SQL NULL',async()=>{
+live('verified MySQL TLS preserves exact JSON and NULL distinctions in text, prepared, and cursor results',async()=>{
   const session=await connectDatabase(trustedTarget());
   try{
     assert.equal(session.info.transport,'verified-tls');
@@ -162,16 +162,26 @@ live('verified MySQL TLS preserves exact JSON text and distinguishes SQL NULL',a
       await session.query(insert,[id,value]);
 
     const select='SELECT document, CAST(document AS CHAR CHARACTER SET utf8mb4) AS server_text FROM nbx_tls_json';
+    const expected=[
+      [document,document],['null','null'],['"null"','"null"'],[null,null]
+    ];
     const results=[
       await session.queryText(select+' ORDER BY id'),
       await session.query(select+' WHERE id >= ? ORDER BY id',[0])
     ];
     for(const result of results){
       assert.equal(result.columns[0].type,T.JSON);
-      assert.deepEqual(result.rowValues,[
-        [document,document],['null','null'],['"null"','"null"'],[null,null]
-      ]);
+      assert.deepEqual(result.rowValues,expected);
     }
+    // The exact-integer document is the only row in the final fetch batch.
+    const rows=await session.withCursor(select+' WHERE id >= ? ORDER BY id = 0, id',[0],async cursor=>{
+      assert.equal(cursor.columns[0].type,T.JSON);
+      const values=[];
+      for await(const row of cursor)values.push(row.values);
+      return values;
+    },{fetchSize:3});
+    assert.deepEqual(rows,[...expected.slice(1),expected[0]]);
+    assert.deepEqual((await session.query(select+' WHERE id = ?',[0])).rowValues,[expected[0]]);
   }finally{await session.close();}
 });
 
