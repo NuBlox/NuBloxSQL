@@ -40,6 +40,23 @@ test('exact 0xffffff outbound payload requires a terminating zero-length frame',
   assert.deepEqual(socket.writes[2],header(0,1));
   packets.destroy();
 });
+test('an exact maximum-size outbound frame terminates at sequence zero after wrap',async()=>{
+  const socket=new CaptureSocket(),packets=new PacketStream(socket);
+  try{
+    for(let sequence=0;sequence<255;sequence++)
+      await packets.send(Buffer.alloc(0));
+    assert.deepEqual(socket.writes.at(-1),header(0,254));
+    socket.writes.length=0;
+
+    const payload=Buffer.alloc(MAX_FRAME_PAYLOAD,0x21);
+    await packets.send(payload);
+    await packets.send(Buffer.from([0x78]));
+    assert.deepEqual(socket.writes,[
+      header(MAX_FRAME_PAYLOAD,255),payload,header(0,0),
+      Buffer.concat([header(1,1),Buffer.from([0x78])])
+    ]);
+  }finally{packets.destroy();}
+});
 test('zero-length logical MySQL messages still have a 4-byte frame header',async()=>{
   const socket=new CaptureSocket(),packets=new PacketStream(socket);
   await packets.send(Buffer.alloc(0));
