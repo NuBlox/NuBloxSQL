@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {connectDatabase} from '../dist/index.js';
+import {parseReplacementEof,parseTrackedOk} from '../dist/vendors/mysql/protocol/results.js';
 
 const live=process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
 const target={
@@ -301,6 +302,54 @@ live('successive procedure results can use different identifier charsets',async(
     }finally{await db.close();}
    }
   }finally{await setup.queryText('DROP PROCEDURE nbx_result_charset_timing');}
+ }finally{await setup.close();}
+});
+
+live('procedure charset tracking arrives after the changed result metadata',async()=>{
+ const setup=await connectDatabase(target);
+ const call='CALL nbx_result_charset_notification()';
+ try{
+  await setup.queryText(`CREATE PROCEDURE nbx_result_charset_notification() BEGIN
+    SELECT 1 AS nbx_phase_a;
+    SET SESSION character_set_results='latin1';
+    SELECT 2 AS nbx_phase_b;
+   END`);
+  try{
+   for(const prepared of [false,true]){
+    const db=await connectDatabase(target);
+    try{
+     await db.queryText("SET SESSION character_set_results='utf8mb4'");
+     await db.queryText("SET SESSION session_track_system_variables='character_set_results'");
+     const statement=prepared?await db.prepare(call):undefined;
+     try{
+      const read=db.stream.read;
+      const packets=[];
+      db.stream.read=async function(...args){
+       const packet=await read.apply(this,args);
+       packets.push(Buffer.from(packet));
+       return packet;
+      };
+      try{
+       const sets=statement?await statement.executeResults([]):await db.queryTextResults(call);
+       assert.equal(sets.length,3);
+       assert.deepEqual(sets.slice(0,2).map(set=>set.columnKeys),[['nbx_phase_a'],['nbx_phase_b']]);
+      }finally{db.stream.read=read;}
+
+      const events=[];
+      const charset=(records)=>records.filter(record=>record.kind==='system-variable'&&
+       record.name.equals(Buffer.from('character_set_results'))).map(record=>record.value.toString('ascii'));
+      for(const packet of packets.slice(0,-1)){
+       if(packet.subarray(0,4).equals(Buffer.from([3,0x64,0x65,0x66])))
+        events.push('metadata');
+       else if(packet[0]===0xfe&&packet.length>=7)
+        events.push(['result end',...charset(parseReplacementEof(packet,true,true).records)]);
+      }
+      events.push(['call end',...charset(parseTrackedOk(packets.at(-1),true).records)]);
+      assert.deepEqual(events,['metadata',['result end'],'metadata',['result end','latin1'],['call end']]);
+     }finally{await statement?.close();}
+    }finally{await db.close();}
+   }
+  }finally{await setup.queryText('DROP PROCEDURE nbx_result_charset_notification');}
  }finally{await setup.close();}
 });
 
