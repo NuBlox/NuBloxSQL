@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {connectDatabase} from '../dist/index.js';
 import {F} from '../dist/vendors/mysql/protocol/primitives.js';
+import {assertTemporalBoundaries} from './fixtures/temporal-boundaries.mjs';
 import {assertWireRowStatus} from './fixtures/replacement-eof-wire.mjs';
 
 const live=process.env.NUBLOX_LIVE_MYSQL_TLS==='1'?test:test.skip;
@@ -91,6 +92,16 @@ live('verified MySQL TLS preserves exact scalars in text and prepared results',a
   }finally{
     await session.close();
   }
+});
+
+live('verified MySQL TLS preserves temporal boundaries and NULL in text and prepared results',async()=>{
+  const session=await connectDatabase(trustedTarget());
+  try{
+    assert.equal(session.info.transport,'verified-tls');
+    assert.ok(session.info.version===expectedVersion||
+      session.info.version.startsWith(expectedVersion+'-'));
+    await assertTemporalBoundaries(session);
+  }finally{await session.close();}
 });
 
 live('verified MySQL TLS: untrusted CA fails closed',async()=>{
