@@ -18,7 +18,7 @@ class FixtureSocket extends EventEmitter{
   }
 }
 
-function fixture(header,negotiatedFlags=0,buffered=false){
+function fixture(header,negotiatedFlags=0,buffered=false,nativePrepare=false){
   const replies=Array.isArray(header)?[...header]:[header];
   const socket=new FixtureSocket();
   const stream=new PacketStream(socket);
@@ -31,11 +31,13 @@ function fixture(header,negotiatedFlags=0,buffered=false){
   },negotiatedFlags);
   const sent=[];
   let preparedClosed=false;
-  session.prepareNative=async()=>({id:17,parameterCount:0});
-  session.closeNative=async()=>{
-    preparedClosed=true;
-    sent.push(Buffer.from([0x19]));
-  };
+  if(!nativePrepare){
+    session.prepareNative=async()=>({id:17,parameterCount:0});
+    session.closeNative=async()=>{
+      preparedClosed=true;
+      sent.push(Buffer.from([0x19]));
+    };
+  }
   stream.send=async packet=>{
     sent.push(Buffer.from(packet));
     if(buffered){
@@ -112,6 +114,43 @@ test('malformed cursor column metadata and EOF fail closed before statement clea
 });
 
 const metadataEof=Buffer.from([0xfe,0,0,2,0]);
+
+const prepareWithParametersAndColumns=Buffer.concat([
+  Buffer.from([0]),u32(17),u16(1),u16(2),Buffer.from([0]),u16(0)
+]);
+
+for(const [profile,flags] of [['legacy EOF',0],['deprecated EOF',F.DEPRECATE_EOF]]){
+  const end=flags?[]:[metadataEof];
+  const parameters=[validColumn,validColumn,...end];
+
+  test(`prepare consumes both metadata groups with ${profile}`,async()=>{
+    const f=fixture([prepareWithParametersAndColumns,...parameters,validColumn,...end],
+      flags,false,true);
+    const statement=await f.session.prepare('SELECT ? + ?');
+    assert.equal(statement.parameterCount,2);
+    assert.equal(f.remainingReplies,0);
+    assert.deepEqual(f.sent.map(packet=>packet[0]),[0x16]);
+
+    await statement.close();
+    assert.deepEqual(f.sent[1],Buffer.concat([Buffer.from([0x19]),u32(17)]));
+    assert.equal(f.socket.destroyed,false);
+    f.stream.destroy();
+  });
+
+  test(`server ERR in either prepare metadata group retires the session with ${profile}`,async()=>{
+    const err=Buffer.concat([Buffer.from([0xff]),u16(1105),Buffer.from('#HY000fixture')]);
+    for(const prefix of [[validColumn],parameters]){
+      const f=fixture([prepareWithParametersAndColumns,...prefix,err,validColumn],
+        flags,false,true);
+      await assert.rejects(f.session.prepare('SELECT ? + ?'),
+        error=>error.code==='DATABASE_ERROR'&&error.sqlState==='HY000');
+      assert.equal(f.remainingReplies,1);
+      assert.equal(f.socket.destroyed,true);
+      await assert.rejects(f.session.prepare('SELECT ?'),{code:'CONNECTION_CLOSED'});
+      assert.deepEqual(f.sent.map(packet=>packet[0]),[0x16]);
+    }
+  });
+}
 const firstResultEof=Buffer.from([0xfe,0,0,8,0]);
 const lastResultEof=Buffer.from([0xfe,0,0,2,0]);
 test('invalid binary row encoding returns a redacted protocol error and retires the session',async()=>{
