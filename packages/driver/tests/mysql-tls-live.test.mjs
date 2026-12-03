@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {connectDatabase} from '../dist/index.js';
-import {F} from '../dist/vendors/mysql/protocol/primitives.js';
+import {F,T} from '../dist/vendors/mysql/protocol/primitives.js';
 import {assertNumericDomains} from './fixtures/numeric-domains.mjs';
 import {assertTemporalBoundaries} from './fixtures/temporal-boundaries.mjs';
 import {assertWireRowStatus} from './fixtures/replacement-eof-wire.mjs';
@@ -145,6 +145,32 @@ live('verified MySQL TLS preserves MEDIUMINT, YEAR and finite floating-point res
     assert.ok(session.info.version===expectedVersion||
       session.info.version.startsWith(expectedVersion+'-'));
     await assertNumericDomains(session);
+  }finally{await session.close();}
+});
+
+live('verified MySQL TLS preserves exact JSON text and distinguishes SQL NULL',async()=>{
+  const session=await connectDatabase(trustedTarget());
+  try{
+    assert.equal(session.info.transport,'verified-tls');
+    assert.ok(session.info.version===expectedVersion||
+      session.info.version.startsWith(expectedVersion+'-'));
+    await session.queryText('CREATE TEMPORARY TABLE nbx_tls_json (id INT PRIMARY KEY, document JSON)');
+    const document='[9007199254740993, -9223372036854775808, 18446744073709551615, "café", null]';
+    const insert='INSERT INTO nbx_tls_json VALUES (?,?)';
+    for(const [id,value] of [document,'null','"null"',null].entries())
+      await session.query(insert,[id,value]);
+
+    const select='SELECT document, CAST(document AS CHAR CHARACTER SET utf8mb4) AS server_text FROM nbx_tls_json';
+    const results=[
+      await session.queryText(select+' ORDER BY id'),
+      await session.query(select+' WHERE id >= ? ORDER BY id',[0])
+    ];
+    for(const result of results){
+      assert.equal(result.columns[0].type,T.JSON);
+      assert.deepEqual(result.rowValues,[
+        [document,document],['null','null'],['"null"','"null"'],[null,null]
+      ]);
+    }
   }finally{await session.close();}
 });
 
