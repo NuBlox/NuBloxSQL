@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {connectDatabase,createDatabasePool} from '../dist/index.js';
 import {startMysqlFaultProxy} from './fixtures/mysql-fault-proxy.mjs';
 
@@ -449,19 +450,27 @@ live('pooled mid-result server ERR discards the connection and never replays the
  });
 });
 
-live('ordinary first-packet SQL errors remain recoverable on an existing prepared handle',async()=>{
- const db=await connectDatabase(base);
+const tls=process.env.NUBLOX_LIVE_MYSQL_TLS==='1';
+(tls?test:live)('ordinary first-packet SQL errors remain recoverable on an existing prepared handle',async()=>{
+ const target=tls?{
+  ...base,port:Number(process.env.MYSQL_TLS_PORT||3307),security:'verified-tls',
+  serverName:'localhost',ca:readFileSync(process.env.NUBLOX_TLS_CA_FILE,'utf8')
+ }:base;
+ const db=await connectDatabase(target);
  try{
+  assert.equal(db.info.transport,target.security);
   await db.query('CREATE TEMPORARY TABLE nublox_first_packet_error (id INT PRIMARY KEY) ENGINE=InnoDB');
   const statement=await db.prepare('INSERT INTO nublox_first_packet_error (id) VALUES (?)');
   try{
    assert.equal((await statement.execute([121])).affectedRows,1);
-   await assert.rejects(statement.execute([121]),
-     error=>error.code==='DATABASE_ERROR'&&error.vendorCode===1062);
+   const duplicate={code:'DATABASE_ERROR',vendorCode:1062,sqlState:'23000'};
+   await assert.rejects(statement.execute([121]),duplicate);
+   await assert.rejects(db.queryText('INSERT INTO nublox_first_packet_error (id) VALUES (121)'),duplicate);
    assert.equal(statement.closed,false);
    assert.equal(db.closed,false,'normal SQL constraint error must not destroy a healthy session');
    assert.equal((await statement.execute([122])).affectedRows,1);
-   assert.equal((await db.query('SELECT COUNT(*) AS n FROM nublox_first_packet_error')).rows[0].n,2n);
+   assert.deepEqual((await db.queryText('SELECT id FROM nublox_first_packet_error ORDER BY id')).rowValues,
+     [[121],[122]]);
   }finally{await statement.close();}
  }finally{await db.close();}
 });
