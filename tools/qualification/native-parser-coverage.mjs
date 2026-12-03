@@ -3,7 +3,7 @@ import {Session} from 'node:inspector';
 import {performance} from 'node:perf_hooks';
 import {F,T,sized,u16,u32} from '../../packages/driver/dist/vendors/mysql/protocol/primitives.js';
 import {greeting} from '../../packages/driver/dist/vendors/mysql/protocol/handshake.js';
-import {binaryResultColumnCount,errorPacket,field,ok} from '../../packages/driver/dist/vendors/mysql/protocol/results.js';
+import {binaryResultColumnCount,errorPacket,field,ok,parseReplacementEof,parseTrackedOk} from '../../packages/driver/dist/vendors/mysql/protocol/results.js';
 import {binaryValues} from '../../packages/driver/dist/vendors/mysql/types.js';
 import {textValues} from '../../packages/driver/dist/vendors/mysql/text-results.js';
 
@@ -34,6 +34,23 @@ const binaryScalarSeed=Buffer.concat([
 ]);
 assert.deepEqual(textValues(textScalarSeed,scalarColumns),scalarValues);
 assert.deepEqual(binaryValues(binaryScalarSeed,scalarColumns),scalarValues);
+const charsetRecord=Buffer.concat([
+  Buffer.from([0]),sized(Buffer.concat([sized(Buffer.from('character_set_results')),sized(Buffer.from('latin1'))]))
+]);
+const trackedTail=Buffer.concat([Buffer.from([0,0,2,64,0,0,0]),sized(charsetRecord)]);
+const trackedOkSeed=Buffer.concat([Buffer.from([0]),trackedTail]);
+const replacementEofSeed=Buffer.concat([Buffer.from([0xfe]),trackedTail]);
+const expectedCharsetRecord={
+  kind:'system-variable',name:Buffer.from('character_set_results'),value:Buffer.from('latin1')
+};
+assert.deepEqual(parseTrackedOk(trackedOkSeed).records,[expectedCharsetRecord]);
+assert.deepEqual(parseReplacementEof(replacementEofSeed,true).records,[expectedCharsetRecord]);
+function checkTrackedEnvelope(envelope){
+  assert.deepEqual(envelope.result.rows,[]);
+  assert.ok(Buffer.isBuffer(envelope.info));
+  assert.ok(Array.isArray(envelope.records));
+  if(!(envelope.result.status&0x4000))assert.deepEqual(envelope.records,[]);
+}
 function checkExactScalars(values){
   assert.equal(values.length,3);
   const [uint,decimal,time]=values;
@@ -67,7 +84,10 @@ const targets=[
   {name:'binary exact scalars',seed:binaryScalarSeed,
     parse:b=>binaryValues(b,scalarColumns),check:checkExactScalars},
   {name:'text exact scalars',seed:textScalarSeed,
-    parse:b=>textValues(b,scalarColumns),check:checkExactScalars}
+    parse:b=>textValues(b,scalarColumns),check:checkExactScalars},
+  {name:'tracked OK',seed:trackedOkSeed,parse:parseTrackedOk,check:checkTrackedEnvelope},
+  {name:'tracked replacement EOF',seed:replacementEofSeed,
+    parse:b=>parseReplacementEof(b,true),check:checkTrackedEnvelope}
 ];
 const attempts=Number(process.argv[2]??1500);
 assert.ok(Number.isInteger(attempts)&&attempts>=100&&attempts<=20000);
