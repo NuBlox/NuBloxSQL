@@ -46,6 +46,13 @@ if(process.env.NUBLOX_LIVE_MYSQL_TLS==='1'){
         const result=await statement.execute([parameter,blob]);
         assert.deepEqual(result.rowValues,[[exact,Buffer.from([0,255])]]);
       }finally{await statement.close();}
+      await session.queryText('CREATE TEMPORARY TABLE nbx_package_ack (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, payload INT) AUTO_INCREMENT=9007199254740992');
+      const prepared=await session.query('INSERT INTO nbx_package_ack (payload) VALUES (?)',[11]);
+      const text=await session.queryText('INSERT INTO nbx_package_ack (payload) VALUES (22)');
+      assert.deepEqual([prepared.insertId,text.insertId],[9007199254740992n,9007199254740993n]);
+      assert.deepEqual([prepared.affectedRows,text.affectedRows],[1,1]);
+      assert.deepEqual((await session.queryText('SELECT id FROM nbx_package_ack ORDER BY id')).rowValues,
+        [[9007199254740992n],[9007199254740993n]]);
       await session.queryText('SET @nublox_tls_consumer = 1');
       return (await session.queryText('SELECT CONNECTION_ID()')).rowValues[0][0];
     });
