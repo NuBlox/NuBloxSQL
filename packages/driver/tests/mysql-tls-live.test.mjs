@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {connectDatabase} from '../dist/index.js';
 import {F} from '../dist/vendors/mysql/protocol/primitives.js';
+import {assertNumericDomains} from './fixtures/numeric-domains.mjs';
 import {assertTemporalBoundaries} from './fixtures/temporal-boundaries.mjs';
 import {assertWireRowStatus} from './fixtures/replacement-eof-wire.mjs';
 
@@ -134,6 +135,16 @@ live('verified MySQL TLS preserves temporal boundaries and NULL in text and prep
     assert.ok(session.info.version===expectedVersion||
       session.info.version.startsWith(expectedVersion+'-'));
     await assertTemporalBoundaries(session);
+  }finally{await session.close();}
+});
+
+live('verified MySQL TLS preserves MEDIUMINT, YEAR and finite floating-point results',async()=>{
+  const session=await connectDatabase(trustedTarget());
+  try{
+    assert.equal(session.info.transport,'verified-tls');
+    assert.ok(session.info.version===expectedVersion||
+      session.info.version.startsWith(expectedVersion+'-'));
+    await assertNumericDomains(session);
   }finally{await session.close();}
 });
 
