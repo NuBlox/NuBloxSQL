@@ -208,6 +208,29 @@ live('UTF-8 column aliases and physical identifiers retain exact identity in bot
  }finally{await db.close();}
 });
 
+async function observeColumnDefinitions(db,definitions,work){
+ const read=db.stream.read;
+ db.stream.read=async function(...args){
+  const packet=await read.apply(this,args);
+  // ColumnDefinition41 begins with the length-coded catalog "def".
+  if(packet.subarray(0,4).equals(Buffer.from([3,0x64,0x65,0x66])))
+   definitions.push(Buffer.from(packet));
+  return packet;
+ };
+ try{return await work();}
+ finally{db.stream.read=read;}
+}
+
+function assertNumericAlias(packet,alias,label){
+ const prefix=Buffer.concat([
+  Buffer.from([3,0x64,0x65,0x66,0,0,0,alias.length]),alias,Buffer.from([0,12])
+ ]);
+ assert.deepEqual(packet.subarray(0,prefix.length),prefix,label);
+ assert.equal(packet.readUInt16LE(prefix.length),63,label+' numeric value collation');
+}
+
+const unsupportedMetadata={code:'PROTOCOL_ERROR',message:'Invalid UTF-8 in MySQL column metadata'};
+
 live('MySQL result charset controls identifier bytes independently of value collation',async()=>{
  for(const [charset,alias] of [
   ['utf8mb4',Buffer.from('café','utf8')],
@@ -219,38 +242,66 @@ live('MySQL result charset controls identifier bytes independently of value coll
    const db=await connectDatabase(target);
    try{
     await db.queryText('SET SESSION character_set_results = '+charset);
-    const read=db.stream.read;
     const definitions=[];
-    db.stream.read=async function(...args){
-     const packet=await read.apply(this,args);
-     // ColumnDefinition41 begins with the length-coded catalog "def".
-     if(packet.subarray(0,4).equals(Buffer.from([3,0x64,0x65,0x66])))
-      definitions.push(Buffer.from(packet));
-     return packet;
-    };
-    try{
+    await observeColumnDefinitions(db,definitions,async()=>{
      const result=db[method]('SELECT 42 AS `café`');
      if(charset==='latin1'){
-      await assert.rejects(result,{
-       code:'PROTOCOL_ERROR',message:'Invalid UTF-8 in MySQL column metadata'
-      });
+      await assert.rejects(result,unsupportedMetadata);
      }else{
       assert.deepEqual((await result).columnKeys,['café']);
      }
-    }finally{db.stream.read=read;}
+    });
 
     const label=charset+' '+method;
     assert.equal(definitions.length,method==='query'&&charset!=='latin1'?2:1,label);
-    const prefix=Buffer.concat([
-     Buffer.from([3,0x64,0x65,0x66,0,0,0,alias.length]),alias,Buffer.from([0,12])
-    ]);
-    for(const packet of definitions){
-     assert.deepEqual(packet.subarray(0,prefix.length),prefix,label);
-     assert.equal(packet.readUInt16LE(prefix.length),63,label+' numeric value collation');
-    }
+    for(const packet of definitions)assertNumericAlias(packet,alias,label);
    }finally{await db.close();}
   }
  }
+});
+
+live('prepared execution emits identifier metadata in the current result charset',async()=>{
+ const db=await connectDatabase(target);
+ try{
+  await db.queryText("SET SESSION character_set_results='utf8mb4'");
+  const definitions=[];
+  const statement=await observeColumnDefinitions(db,definitions,()=>db.prepare('SELECT 42 AS `café`'));
+  assert.equal(definitions.length,1);
+  assertNumericAlias(definitions[0],Buffer.from('café','utf8'),'prepare');
+  await db.queryText("SET SESSION character_set_results='latin1'");
+  definitions.length=0;
+  await observeColumnDefinitions(db,definitions,()=>
+   assert.rejects(statement.execute([]),unsupportedMetadata));
+  assert.equal(definitions.length,1);
+  assertNumericAlias(definitions[0],Buffer.from('café','latin1'),'execute');
+  assert.equal(db.closed,true);
+ }finally{await db.close();}
+});
+
+live('successive procedure results can use different identifier charsets',async()=>{
+ const setup=await connectDatabase(target);
+ try{
+  await setup.queryText(`CREATE PROCEDURE nbx_result_charset_timing() BEGIN
+    SET SESSION character_set_results='utf8mb4';
+    SELECT 1 AS \`café\`;
+    SET SESSION character_set_results='latin1';
+    SELECT 2 AS \`café\`;
+   END`);
+  try{
+   for(const method of ['queryTextResults','queryResults']){
+    const db=await connectDatabase(target);
+    try{
+     const definitions=[];
+     await observeColumnDefinitions(db,definitions,()=>
+      assert.rejects(db[method]('CALL nbx_result_charset_timing()'),unsupportedMetadata));
+     assert.equal(definitions.length,2,method);
+     assertNumericAlias(definitions[0],Buffer.from('café','utf8'),method+' first result');
+     assertNumericAlias(definitions[1],Buffer.from('café','latin1'),method+' second result');
+     assert.equal(db.closed,true);
+    }finally{await db.close();}
+   }
+  }finally{await setup.queryText('DROP PROCEDURE nbx_result_charset_timing');}
+ }finally{await setup.close();}
 });
 
 live('prepared rows preserve decimal and NULL values across bitmap bytes',async()=>{
