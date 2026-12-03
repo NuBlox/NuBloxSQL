@@ -16,6 +16,10 @@ test('tablespace inventory preserves unsigned sizes and never requests storage p
  assert.deepEqual(page,{tablespaces:[{id:0,name:'app/items',type:'Single',rowFormat:'Compressed',
   pageSizeBytes:16384,compressedPageSizeBytes:8192,fileSizeBytes:size,allocatedSizeBytes:null,
   encrypted:false,state:'normal'}],nextOffset:null});
+ rows=[row.map((value,index)=>index===9?size-1n:value)];
+ const allocated=await listMysqlInnoDbTablespaces(session);
+ assert.equal(allocated.tablespaces[0].fileSizeBytes,size);
+ assert.equal(allocated.tablespaces[0].allocatedSizeBytes,size-1n);
  rows=[row.map((value,index)=>index===8?size+1n:value)];
  await assert.rejects(listMysqlInnoDbTablespaces(session),e=>e.code==='PROTOCOL_ERROR');
 });
@@ -31,14 +35,27 @@ live('MySQL InnoDB compressed partition tablespaces retain native page and size 
   await db.queryText('CREATE DATABASE nbx_catalogue_spaces');
   created=true;
   await db.queryText('CREATE TABLE nbx_catalogue_spaces.items (id INT PRIMARY KEY) ENGINE=InnoDB ROW_FORMAT=COMPRESSED KEY_BLOCK_SIZE=8 PARTITION BY HASH(id) PARTITIONS 2');
-  const expected=(await db.query('SELECT SPACE, NAME, PAGE_SIZE, ZIP_PAGE_SIZE, FILE_SIZE, ALLOCATED_SIZE FROM INFORMATION_SCHEMA.INNODB_TABLESPACES WHERE SUBSTRING_INDEX(NAME, CHAR(47), 1)=? ORDER BY SPACE',[schema])).rowValues;
+  const expected=(await db.query('SELECT SPACE, NAME, PAGE_SIZE, ZIP_PAGE_SIZE FROM INFORMATION_SCHEMA.INNODB_TABLESPACES WHERE SUBSTRING_INDEX(NAME, CHAR(47), 1)=? ORDER BY SPACE',[schema])).rowValues;
   assert.equal(expected.length,2);
   await db.queryText("SET SESSION character_set_results='binary'");
-  const {tablespaces}=await listMysqlInnoDbTablespaces(db,{limit:256});
+  // InnoDB can update disk allocation between reads. Compare sizes to the
+  // rows from the same catalogue query that supplied the public result.
+  const sizes=new Map();
+  const observedSession={info:db.info,query:async(...args)=>{
+   const result=await db.query(...args);
+   for(const row of result.rowValues)sizes.set(Number(row[0]),row.slice(8,10));
+   return result;
+  }};
+  const {tablespaces}=await listMysqlInnoDbTablespaces(observedSession,{limit:256});
   const spaces=tablespaces.filter(space=>space.name.startsWith(schema+'/'));
-  assert.deepEqual(spaces.map(space=>[space.id,space.name,space.pageSizeBytes,space.compressedPageSizeBytes,
-   space.fileSizeBytes,space.allocatedSizeBytes]),expected.map(([id,name,page,zip,size,allocated])=>
-   [Number(id),name,Number(page),Number(zip),BigInt(size),BigInt(allocated)]));
+  assert.deepEqual(spaces.map(space=>[space.id,space.name,space.pageSizeBytes,space.compressedPageSizeBytes]),
+   expected.map(([id,name,page,zip])=>[Number(id),name,Number(page),Number(zip)]));
+  for(const space of spaces){
+   const native=sizes.get(space.id);
+   assert.equal(native.length,2);
+   assert.deepEqual([space.fileSizeBytes,space.allocatedSizeBytes],
+    native.map(size=>size===null?null:BigInt(size)));
+  }
   assert.ok(spaces.every(space=>space.rowFormat==='Compressed'&&space.compressedPageSizeBytes===8192));
  }finally{
   try{if(created)await db.queryText('DROP DATABASE nbx_catalogue_spaces');}
