@@ -387,6 +387,19 @@ live('verified TLS preserves fragmented 17 MB MySQL Classic commands and result 
 });
 
 
+live('verified TLS consumes the empty terminator of an exact-size binary result frame',async()=>{
+ const db=await connectDatabase({...trustedTarget(),timeoutMs:30000});
+ // One binary-row header byte, one NULL bitmap byte, and a four-byte
+ // length-encoded prefix bring this single column to exactly 0xffffff bytes.
+ const size=0xffffff-6;
+ try{
+   const result=await db.query('SELECT REPEAT(?,?) AS payload',['z',size]);
+   assert.equal(result.rowValues.length,1);
+   assert.equal(result.rows[0].payload,'z'.repeat(size));
+   assert.equal((await db.query('SELECT ? AS usable',[19])).rows[0].usable,19n);
+ }finally{await db.close();}
+});
+
 live('verified TLS cursor iterates bounded native fetch batches and closes cleanly',async()=>{
  const db=await connectDatabase(trustedTarget());
  try{
