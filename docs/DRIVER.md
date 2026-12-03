@@ -8,7 +8,7 @@ The **NuBloxSQL Driver** is a first-party, independently usable database access 
 
 **Universal** means one coherent developer experience across multiple **native database providers**, *not* that every provider has the same wire protocol, SQL dialect, types or data model. The Driver must maintain native fidelity and explicitly disclose portability limits.
 
-We will develop **NuBloxSQL-owned implementations** of native protocol behaviour, not rebrand a dependency on another database driver. Generic runtimes, sockets, TLS, crypto and documented embedded-engine interfaces may be used. Implementation language, binary acceleration and packaging remain design decisions to be validated, not product promises.
+We will develop **NuBloxSQL-owned implementations** of native protocol behaviour, not rebrand a dependency on another database driver. Every native adapter follows the [runtime portability contract](DRIVER-PORTABILITY.md). The Driver ships as one Node.js package with one implementation, portable built-in APIs and zero external runtime dependencies.
 
 ## 2. Three axes: vendor, model and deployment
 
