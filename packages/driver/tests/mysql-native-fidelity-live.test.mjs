@@ -12,9 +12,10 @@ const target={
   database:'nublox_test',security:tls?'verified-tls':'isolated-local',
   ...(tls?{serverName:'localhost',ca:readFileSync(process.env.NUBLOX_TLS_CA_FILE,'utf8')}:{})
  };
-live('MySQL spatial values preserve native SRID, WKB and NULL across both result protocols',async()=>{
+live('MySQL spatial values preserve native SRID, WKB and NULL in text, prepared and cursor results',async()=>{
  const db=await connectDatabase(target);
  try{
+  assert.equal(db.info.transport,tls?'verified-tls':'isolated-local');
   await db.queryText('CREATE TEMPORARY TABLE nbx_spatial_probe (id INT PRIMARY KEY, pt POINT SRID 3857)');
   await db.queryText("INSERT INTO nbx_spatial_probe VALUES (1,ST_PointFromText('POINT(1 2)',3857)),(2,NULL)");
   const sql='SELECT pt,ST_AsWKB(pt),ST_SRID(pt) FROM nbx_spatial_probe ORDER BY id';
@@ -29,6 +30,14 @@ live('MySQL spatial values preserve native SRID, WKB and NULL across both result
   assert.deepEqual(native.subarray(4),wkb);
   assert.equal(wkb.toString('hex'),'0101000000000000000000f03f0000000000000040');
   await db.query('INSERT INTO nbx_spatial_probe VALUES (3,ST_GeomFromWKB(?,?))',[wkb,srid]);
+  const cursorRows=await db.withCursor(sql,[],async cursor=>{
+   const rows=[];
+   for await(const row of cursor)rows.push(row.values);
+   return rows;
+  },{fetchSize:2});
+  // With three rows and a fetch size of two, the round-tripped geometry is
+  // delivered in a partial final batch.
+  assert.deepEqual(cursorRows,[[native,wkb,srid],nulls,[native,wkb,srid]]);
   assert.deepEqual((await db.query('SELECT pt FROM nbx_spatial_probe WHERE id=3')).rowValues,[[native]]);
  }finally{await db.close();}
 });
