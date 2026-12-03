@@ -2,7 +2,8 @@ import {Cursor,T,vectorBytes} from './protocol/primitives.js';
 import type {MysqlColumn} from '../../core/contracts.js';
 import {fail} from '../../core/errors.js';
 
-const pad=(n:number,width=2):string=>String(n).padStart(width,'0');
+// Wire component bounds are checked before indexing these two-digit strings.
+const decimalPairs=Array.from({length:100},(_,value)=>String(value).padStart(2,'0'));
 // Preserve leading U+FEFF in serialized values and binary-collated ENUM/SET.
 const utf8=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
 export {decodeMysqlText as textValue} from './collations.js';
@@ -42,7 +43,7 @@ function fraction(microseconds:number,precision:number):string{
   // digits indicate inconsistent wire metadata, not permission to round.
   if(microseconds%10**(6-digits)!==0)
     throw fail('PROTOCOL_ERROR','MySQL fractional seconds exceed declared precision');
-  return digits?'.'+pad(microseconds,6).slice(0,digits):'';
+  return digits?'.'+String(microseconds).padStart(6,'0').slice(0,digits):'';
 }
 /** Never coerce MySQL calendar/time values into JS Date: zero dates, negative
  * durations, microseconds and zone-free DATETIME cannot safely roundtrip. */
@@ -58,17 +59,18 @@ function temporal(c:Cursor,column:MysqlColumn):string{
       throw Error('Invalid MySQL TIME fields');
     const totalHours=days*24+hour;
     if(totalHours>838)throw fail('PROTOCOL_ERROR','MySQL TIME duration exceeds supported range');
-    return (negative?'-':'')+pad(totalHours)+':'+pad(minute)+':'+pad(second)+fraction(microseconds,column.decimals);
+    const hours=totalHours<100?decimalPairs[totalHours]:String(totalHours);
+    return (negative?'-':'')+hours+':'+decimalPairs[minute]+':'+decimalPairs[second]+fraction(microseconds,column.decimals);
   }
   if(length===0){
     return type===T.DATE?'0000-00-00':'0000-00-00 00:00:00'+fraction(0,column.decimals);
   }
   if(type===T.DATE&&length!==4)throw Error('Invalid MySQL DATE length');
-  if(type!==T.DATE&&![4,7,11].includes(length))throw Error('Invalid MySQL DATETIME length');
+  if(type!==T.DATE&&length!==4&&length!==7&&length!==11)throw Error('Invalid MySQL DATETIME length');
   const year=c.two(),month=c.byte(),day=c.byte();
   if(year>9999||month>12||day>31)
     throw fail('PROTOCOL_ERROR','Invalid MySQL date fields');
-  let value=pad(year,4)+'-'+pad(month)+'-'+pad(day);
+  let value=String(year).padStart(4,'0')+'-'+decimalPairs[month]+'-'+decimalPairs[day];
   if(type===T.DATE)return value;
   let hour=0,minute=0,second=0,microseconds=0;
   if(length>=7){
@@ -76,7 +78,7 @@ function temporal(c:Cursor,column:MysqlColumn):string{
     if(hour>23||minute>59||second>59)throw Error('Invalid MySQL datetime fields');
   }
   if(length===11)microseconds=c.four();
-  value+=' '+pad(hour)+':'+pad(minute)+':'+pad(second);
+  value+=' '+decimalPairs[hour]+':'+decimalPairs[minute]+':'+decimalPairs[second];
   return value+fraction(microseconds,column.decimals);
 }
 /** Decode fixed-width numeric values in place without creating a transient
@@ -129,11 +131,11 @@ export function binaryValues(buf:Buffer,cols:readonly MysqlColumn[]):unknown[]{
   // place, including its reserved leading bits, without creating a view.
   if((buf[bitmapOffset]&0x03)!==0)
     throw Error('Invalid MySQL binary result NULL bitmap reserved bits');
-  const values:unknown[]=[];
+  const values=new Array<unknown>(cols.length);
   for(let i=0;i<cols.length;i++){
     const column=cols[i];
     if(buf[bitmapOffset+((i+2)>>3)]&(1<<((i+2)&7))){
-      values.push(null);
+      values[i]=null;
       continue;
     }
     const type=column.type;
@@ -168,7 +170,7 @@ export function binaryValues(buf:Buffer,cols:readonly MysqlColumn[]):unknown[]{
     }else{
       throw Error('Unsupported MySQL binary result type '+type);
     }
-    values.push(value);
+    values[i]=value;
   }
   if(cursor.remaining()!==0)throw Error('Trailing MySQL binary row bytes');
   return values;

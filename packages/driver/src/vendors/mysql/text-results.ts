@@ -1,6 +1,7 @@
 import {Cursor,T,vectorBytes} from './protocol/primitives.js';
 import type {MysqlColumn} from '../../core/contracts.js';
 import {decodeDecimal,textValue} from './types.js';
+import {isUtf8mb4Collation} from './collations.js';
 import {DriverError,fail} from '../../core/errors.js';
 
 const utf8=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
@@ -18,46 +19,95 @@ const ascii=(bytes:Buffer):string=>{
   return bytes.toString('ascii');
 };
 
-function numeric(bytes:Buffer,column:MysqlColumn):number|bigint{
-  const string=ascii(bytes);
-  const type=column.type;
-  if(type===T.FLOAT||type===T.DOUBLE){
-    if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(string))
-      throw Error('Invalid MySQL floating-point text');
-    const number=Number(string);
-    // A finite JavaScript double can still overflow the FLOAT wire domain.
-    // Check rounded binary32 representability, but retain the server's
-    // textual approximation rather than re-rounding valid display values.
-    if(!Number.isFinite(number)||(type===T.FLOAT&&!Number.isFinite(Math.fround(number))))
-      throw Error('MySQL floating-point text overflow');
-    return number;
-  }
-  if(!/^-?\d+$/.test(string))
-    throw Error('Invalid MySQL integral text');
-  let digits=string;
-  if(string.length>21){
-    const negative=string[0]==='-';
-    let start=negative?1:0;
-    // MySQL ZEROFILL may pad valid integer fields to their display width.
-    // Bound significant digits before invoking the native bigint parser.
-    while(start<string.length-1&&string[start]==='0')start++;
-    if(string.length-start>20)throw Error('MySQL integral text exceeds declared column width');
-    digits=(negative?'-':'')+string.slice(start);
-  }
-  const number=BigInt(digits);
-  const width=type===T.TINY?8:type===T.SHORT||type===T.YEAR?16:
-    type===T.INT24?24:type===T.LONG?32:64;
-  // YEAR is logically an unsigned calendar component (0000–2155) in
-  // MySQL, including when a server omits the UNSIGNED field flag.
+const isIntegralType=(type:number):boolean=>
+  type===T.TINY||type===T.SHORT||type===T.LONG||type===T.INT24||
+  type===T.LONGLONG||type===T.YEAR;
+
+type TextFieldReader=(cursor:Cursor)=>unknown;
+type IntegerReader=(bytes:Buffer,start:number,end:number)=>number|bigint;
+
+function integerReader(column:MysqlColumn):IntegerReader{
+  const {type}=column;
   const unsigned=column.unsigned||type===T.YEAR;
-  const min=unsigned?0n:-(1n<<BigInt(width-1));
-  const max=unsigned?(1n<<BigInt(width))-1n:
-    (1n<<BigInt(width-1))-1n;
-  if(number<min||number>max)
-    throw Error('MySQL integral text exceeds declared column width');
-  if(type===T.YEAR&&number!==0n&&(number<1901n||number>2155n))
-    throw Error('Invalid MySQL YEAR value');
-  return type===T.LONGLONG?number:Number(number);
+  if(type===T.LONGLONG){
+    const min=unsigned?0n:-(1n<<63n);
+    const max=unsigned?(1n<<64n)-1n:(1n<<63n)-1n;
+    return (bytes,start,end)=>{
+      const negative=start<end&&bytes[start]===0x2d;
+      const digits=start+(negative?1:0);
+      if(digits===end)throw Error('Invalid MySQL integral text');
+      let significant=digits;
+      while(significant<end-1&&bytes[significant]===0x30)significant++;
+      if(end-significant>20)throw Error('MySQL integral text exceeds declared column width');
+      for(let i=significant;i<end;i++){
+        const digit=bytes[i]-0x30;
+        if(digit<0||digit>9)throw Error('Invalid MySQL integral text');
+      }
+      const magnitude=BigInt(bytes.toString('ascii',significant,end));
+      const value=negative?-magnitude:magnitude;
+      if(value<min||value>max)throw Error('MySQL integral text exceeds declared column width');
+      return value;
+    };
+  }
+  const width=type===T.TINY?8:type===T.SHORT||type===T.YEAR?16:type===T.INT24?24:32;
+  const positiveLimit=2**(unsigned?width:width-1)-1;
+  const negativeLimit=unsigned?0:2**(width-1);
+  return (bytes,start,end)=>{
+    const negative=start<end&&bytes[start]===0x2d;
+    let i=start+(negative?1:0);
+    if(i===end)throw Error('Invalid MySQL integral text');
+    const limit=negative?negativeLimit:positiveLimit;
+    let magnitude=0;
+    for(;i<end;i++){
+      const digit=bytes[i]-0x30;
+      if(digit<0||digit>9)throw Error('Invalid MySQL integral text');
+      magnitude=magnitude*10+digit;
+      // Refuse overflow while accumulation is still exact as a number.
+      if(magnitude>limit)throw Error('MySQL integral text exceeds declared column width');
+    }
+    if(type===T.YEAR&&magnitude!==0&&(magnitude<1901||magnitude>2155))
+      throw Error('Invalid MySQL YEAR value');
+    return negative&&magnitude!==0?-magnitude:magnitude;
+  };
+}
+
+function numeric(bytes:Buffer,column:MysqlColumn):number|bigint{
+  if(isIntegralType(column.type))return integerReader(column)(bytes,0,bytes.length);
+  const string=ascii(bytes);
+  if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(string))
+    throw Error('Invalid MySQL floating-point text');
+  const number=Number(string);
+  // Preserve valid server display values and reject binary32 overflow.
+  if(!Number.isFinite(number)||(column.type===T.FLOAT&&!Number.isFinite(Math.fround(number))))
+    throw Error('MySQL floating-point text overflow');
+  return number;
+}
+
+function isCharacterType(type:number):boolean{
+  return type===T.VARCHAR||type===T.VAR_STRING||type===T.STRING||
+    type===T.BLOB||type===T.TINY_BLOB||type===T.MEDIUM_BLOB||type===T.LONG_BLOB;
+}
+
+export function hasOnlyUtf8mb4TextColumns(columns:readonly MysqlColumn[]):boolean{
+  return columns.every(column=>isCharacterType(column.type)&&isUtf8mb4Collation(column.charset));
+}
+
+function utf8mb4Field(cursor:Cursor):string|null{
+  const length=cursor.len();
+  if(length===null)return null;
+  if(length>cursor.remaining())throw Error('Malformed MySQL packet');
+  const buf=cursor.b,start=cursor.p,end=start+length;
+  cursor.p=end;
+  // Decode small ASCII fields directly from the packet. Longer or
+  // non-ASCII fields still use the fatal UTF-8 decoder.
+  if(length>64)return utf8.decode(buf.subarray(start,end));
+  let i=start;
+  for(;i+4<=end;i+=4)
+    if((buf[i]|buf[i+1]|buf[i+2]|buf[i+3])&0x80)
+      return utf8.decode(buf.subarray(start,end));
+  for(;i<end;i++)
+    if(buf[i]&0x80)return utf8.decode(buf.subarray(start,end));
+  return buf.toString('ascii',start,end);
 }
 
 function scalar(bytes:Buffer,column:MysqlColumn):unknown{
@@ -101,9 +151,7 @@ function scalar(bytes:Buffer,column:MysqlColumn):unknown{
     // including a leading U+FEFF if present in the wire bytes.
     return utf8.decode(bytes);
   }
-  if(type===T.VARCHAR||type===T.VAR_STRING||type===T.STRING||
-     type===T.BLOB||type===T.TINY_BLOB||type===T.MEDIUM_BLOB||
-     type===T.LONG_BLOB)
+  if(isCharacterType(type))
     return column.charset===63?bytes:textValue(bytes,column.charset);
   if(type===T.ENUM||type===T.SET)
     return column.charset===63?utf8.decode(bytes):
@@ -113,14 +161,47 @@ function scalar(bytes:Buffer,column:MysqlColumn):unknown{
   throw Error('Unsupported MySQL text-protocol column type '+type);
 }
 
+function rangedField(read:(bytes:Buffer,start:number,end:number)=>unknown):TextFieldReader{
+  return cursor=>{
+    const length=cursor.len();
+    if(length===null)return null;
+    if(length>cursor.remaining())throw Error('Malformed MySQL packet');
+    const start=cursor.p;
+    cursor.p+=length;
+    return read(cursor.b,start,cursor.p);
+  };
+}
+
+/** Resolve strict native readers once per heterogeneous result set. */
+export function planTextFields(columns:readonly MysqlColumn[]):readonly TextFieldReader[]{
+  return columns.map(column=>{
+    const type=column.type;
+    if(isIntegralType(type))return rangedField(integerReader(column));
+    if(type===T.DECIMAL||type===T.NEWDECIMAL)return rangedField(decodeDecimal);
+    if(isCharacterType(type)&&isUtf8mb4Collation(column.charset))return utf8mb4Field;
+    return cursor=>{
+      const bytes=cursor.lbytes();
+      return bytes===null?null:scalar(bytes,column);
+    };
+  });
+}
+
 /** Strict count and trailing-byte validation prevents field-shift ambiguity. */
-export function textValues(packet:Buffer,columns:readonly MysqlColumn[]):unknown[]{
+export function textValues(
+  packet:Buffer,columns:readonly MysqlColumn[],utf8mb4Only=false,plan?:readonly TextFieldReader[]
+):unknown[]{
   try{
     const c=new Cursor(packet);
-    const values:unknown[]=[];
-    for(const column of columns){
-      const bytes=c.lbytes();
-      values.push(bytes===null?null:scalar(bytes,column));
+    const values=new Array<unknown>(columns.length);
+    if(utf8mb4Only){
+      for(let i=0;i<columns.length;i++)values[i]=utf8mb4Field(c);
+    }else if(plan){
+      for(let i=0;i<columns.length;i++)values[i]=plan[i](c);
+    }else{
+      for(let i=0;i<columns.length;i++){
+        const bytes=c.lbytes();
+        values[i]=bytes===null?null:scalar(bytes,columns[i]);
+      }
     }
     if(c.remaining()!==0)
       throw Error('Trailing bytes after MySQL text result row');

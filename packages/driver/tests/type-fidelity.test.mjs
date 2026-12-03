@@ -286,3 +286,15 @@ test('temporal component bounds agree without imposing calendar validity or time
    assert.throws(()=>textValues(bytes(value+tail),[col('value',type)]),e=>e.code==='PROTOCOL_ERROR');
  }
 });
+
+test('binary temporal components keep two-digit padding across hour and year boundaries',()=>{
+ const columns=[col('duration',T.TIME,{decimals:6}),col('recorded',T.DATETIME,{decimals:6})];
+ const recorded=Buffer.concat([Buffer.from([11]),u16(1),Buffer.from([2,3,4,5,6]),u32(12300)]);
+ for(const hours of [9,99,100,838]){
+  const duration=Buffer.concat([Buffer.from([12,1]),u32(Math.floor(hours/24)),
+   Buffer.from([hours%24,5,6]),u32(12300)]);
+  const row=decode(columns,[duration,recorded]);
+  assert.equal(row.duration,'-'+String(hours).padStart(2,'0')+':05:06.012300');
+  assert.equal(row.recorded,'0001-02-03 04:05:06.012300');
+ }
+});

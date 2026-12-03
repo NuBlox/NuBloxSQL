@@ -4,6 +4,9 @@ Audit date: 2026-11-25. Audited source: [aa0e3b94a5ce5ab52e4ec29d03d6543bbf16524
 
 This is an engineering traceability baseline, not a commercial support declaration or exhaustive conformance verdict. It supplements, rather than replaces, [RELEASE.md](RELEASE.md), [DRIVER.md](DRIVER.md), [PRODUCT.md](PRODUCT.md), and the blocked commercial decision. Source paths and test names below were checked against the non-truncated Git tree; public contracts and selected protocol files were inspected. Individual test assertions have not all been audited. Status codes: E = implemented with relevant passing engineering CI; P = partial implementation or evidence; N = no dedicated public implementation observed; U = not yet established. A successful job is not proof of every feature or scenario in its category.
 
+The [native MySQL requirements index](MYSQL-REQUIREMENTS.md) maps the
+30 NBX requirements to this ledger and programme work.
+
 ## Baseline inventory
 
 265 tracked blobs; 28 driver source files; 56 driver test files matching *.test.mjs; 20 workflow definitions. 56 main-revision check runs: 54 succeeded, 2 schedule-only extended soak checks skipped, none failed. [Exact main revision checks](https://github.com/NuBlox/NuBloxSQL/commit/aa0e3b94a5ce5ab52e4ec29d03d6543bbf165248/checks). PR #489 is outside this source baseline and requires fresh checks after updating its branch to main. No local working tree was available for inspection.

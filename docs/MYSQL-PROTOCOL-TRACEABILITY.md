@@ -276,3 +276,40 @@ slice of buffered processing. Waiting for new socket data starts a new
 time slice. Regression coverage
 exercises cancellation, synchronous receive failure, and late server ERR
 while checking that neither protocol reuses the socket.
+
+### Positional row allocation
+
+Text and binary decoders allocate one positional array at the validated
+column count and assign each index, including SQL NULL values. Result width,
+trailing-byte rejection and type conversions retain their existing checks.
+The native fidelity fixture covers dense enumeration, duplicate aliases,
+null prototypes, independent container mutation and shared binary value
+identity across named and positional rows for both protocols.
+
+### Complete inbound frames
+
+A nonempty, complete Classic frame below the maximum payload size can go
+straight to packet delivery when no continuation is open. The decoder
+validates the sequence and byte budget before exposing the payload. The
+same delivery and backpressure logic handles both complete packets and
+reassembled fragments. The regression mixes complete frames, a split
+header and payload, and an empty packet in order on one stream.
+
+### Mixed-column text decoding
+
+The text result reader resolves integer widths and signedness, DECIMAL
+ranges and UTF8MB4 readers once per result set. Validated length-encoded
+field ranges are decoded directly. All other types keep their existing
+wire conversions and binary fields retain their Buffer views. Integral
+syntax must consume its full range, including for zero-padded display
+values. Regressions cover exact integer widths and zero, malformed
+trailing whitespace, field boundaries, SQL NULL, and unchanged binary
+view identity.
+
+### Binary temporal formatting
+
+Binary TIME, DATE, DATETIME and TIMESTAMP use shared two-digit strings
+for already validated components. Length checks, signed durations,
+year padding, exact fractional precision, and invalid component
+rejection remain in the decoder. Regression coverage crosses the
+99- to 100-hour boundary and preserves padding on low calendar years.
