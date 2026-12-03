@@ -71,21 +71,34 @@ live('verified MySQL TLS preserves exact scalars in text and prepared results',a
       wide_integer BIGINT UNSIGNED,
       exact_amount DECIMAL(65,30),
       elapsed TIME(6),
-      bits BIT(9)
+      bits BIT(9),
+      small_integer SMALLINT,
+      label VARCHAR(32) CHARACTER SET utf8mb4,
+      payload VARBINARY(8),
+      day_value DATE,
+      signed_tail BIGINT
     )`);
     const maxUnsigned=18446744073709551615n;
     const amount='-12345678901234567890123456789012345.012345678901234567890123456789';
     const elapsed='-26:03:04.123456';
-    await session.query("INSERT INTO nbx_tls_scalars VALUES (1,?,?,?,b'100000001')",
-      [maxUnsigned,amount,elapsed]);
-    await session.queryText('INSERT INTO nbx_tls_scalars VALUES (2,NULL,NULL,NULL,NULL)');
+    const minSigned=-9223372036854775808n;
+    await session.query("INSERT INTO nbx_tls_scalars VALUES (1,?,?,?,b'100000001',?,?,?,?,?)",
+      [maxUnsigned,amount,elapsed,-32768,'café',Buffer.from([0,255]),'2024-02-29',minSigned]);
+    await session.query("INSERT INTO nbx_tls_scalars VALUES (2,?,?,NULL,NULL,?,NULL,?,NULL,?)",
+      [0n,'0.000000000000000000000000000000',0,Buffer.alloc(0),minSigned]);
+    await session.queryText("INSERT INTO nbx_tls_scalars VALUES (3,NULL,NULL,NULL,NULL,NULL,'',NULL,'2024-02-29',0)");
+    await session.queryText('INSERT INTO nbx_tls_scalars (id) VALUES (4)');
 
-    const select='SELECT wide_integer,exact_amount,elapsed,bits FROM nbx_tls_scalars';
+    const select='SELECT wide_integer,exact_amount,elapsed,bits,small_integer,label,payload,day_value,signed_tail FROM nbx_tls_scalars';
     const text=await session.queryText(select+' ORDER BY id');
     const prepared=await session.query(select+' WHERE id >= ? ORDER BY id',[1]);
     const expected=[
-      [maxUnsigned,amount,elapsed,Buffer.from([1,1])],
-      [null,null,null,null]
+      [maxUnsigned,amount,elapsed,Buffer.from([1,1]),-32768,'café',Buffer.from([0,255]),'2024-02-29',minSigned],
+      // The binary result bitmap starts at bit two. The label and payload
+      // columns straddle its byte boundary and exchange NULL positions.
+      [0n,'0.000000000000000000000000000000',null,null,0,null,Buffer.alloc(0),null,minSigned],
+      [null,null,null,null,null,'',null,'2024-02-29',0n],
+      [null,null,null,null,null,null,null,null,null]
     ];
     assert.deepEqual(text.rowValues,expected);
     assert.deepEqual(prepared.rowValues,expected);
