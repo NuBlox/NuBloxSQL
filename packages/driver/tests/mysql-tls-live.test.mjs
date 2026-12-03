@@ -60,7 +60,7 @@ live('verified MySQL TLS: trusted CA, hostname, authenticated session and prepar
   assert.equal(session.closed,true);
 });
 
-live('verified MySQL TLS preserves exact scalars in text and prepared results',async()=>{
+live('verified MySQL TLS preserves exact scalars in text, prepared, and cursor results',async()=>{
   const session=await connectDatabase(trustedTarget());
   try{
     assert.equal(session.info.transport,'verified-tls');
@@ -102,6 +102,26 @@ live('verified MySQL TLS preserves exact scalars in text and prepared results',a
     ];
     assert.deepEqual(text.rowValues,expected);
     assert.deepEqual(prepared.rowValues,expected);
+
+    const connection=(await session.queryText('SELECT CONNECTION_ID() AS id')).rows[0].id;
+    const fetchSizes=[];
+    const send=session.stream.send;
+    session.stream.send=function(packet,...args){
+      if(packet[0]===0x1c)fetchSizes.push(packet.readUInt32LE(5));
+      return send.call(this,packet,...args);
+    };
+    try{
+      // Read the all-NULL row first so the final partial batch has mixed values.
+      const cursorSql=select+' WHERE id >= ? ORDER BY id = 4 DESC, id';
+      const rows=await session.withCursor(cursorSql,[1],async cursor=>{
+        const values=[];
+        for await(const row of cursor)values.push(row.values);
+        return values;
+      },{fetchSize:3});
+      assert.deepEqual(rows,[expected[3],...expected.slice(0,3)]);
+      assert.deepEqual(fetchSizes,[3,3]);
+    }finally{session.stream.send=send;}
+    assert.equal((await session.queryText('SELECT CONNECTION_ID() AS id')).rows[0].id,connection);
   }finally{
     await session.close();
   }
