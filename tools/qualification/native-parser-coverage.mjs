@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {Session} from 'node:inspector';
 import {performance} from 'node:perf_hooks';
 import {F,T,sized,u16,u32} from '../../packages/driver/dist/vendors/mysql/protocol/primitives.js';
-import {greeting} from '../../packages/driver/dist/vendors/mysql/protocol/handshake.js';
-import {binaryResultColumnCount,errorPacket,field,ok,parseReplacementEof,parseTrackedOk} from '../../packages/driver/dist/vendors/mysql/protocol/results.js';
+import {authSwitchRequest,cachingSha2AuthMore,greeting} from '../../packages/driver/dist/vendors/mysql/protocol/handshake.js';
+import {binaryResultColumnCount,errorPacket,field,ok,parseReplacementEof,parseTrackedOk,prepareOk} from '../../packages/driver/dist/vendors/mysql/protocol/results.js';
 import {binaryValues} from '../../packages/driver/dist/vendors/mysql/types.js';
 import {textValues} from '../../packages/driver/dist/vendors/mysql/text-results.js';
 
@@ -51,6 +51,11 @@ function checkTrackedEnvelope(envelope){
   assert.ok(Array.isArray(envelope.records));
   if(!(envelope.result.status&0x4000))assert.deepEqual(envelope.records,[]);
 }
+const prepareSeed=Buffer.from('007856341202000300000100','hex');
+assert.deepEqual(prepareOk(prepareSeed),{id:0x12345678,columnCount:2,parameterCount:3,warnings:1});
+const switchSeed=Buffer.concat([Buffer.from([0xfe]),Buffer.from('caching_sha2_password\0'),Buffer.alloc(20,7)]);
+assert.deepEqual(authSwitchRequest(switchSeed),{plugin:'caching_sha2_password',seed:Buffer.alloc(20,7)});
+assert.equal(cachingSha2AuthMore(Buffer.from([1,4])),4);
 function checkExactScalars(values){
   assert.equal(values.length,3);
   const [uint,decimal,time]=values;
@@ -87,7 +92,18 @@ const targets=[
     parse:b=>textValues(b,scalarColumns),check:checkExactScalars},
   {name:'tracked OK',seed:trackedOkSeed,parse:parseTrackedOk,check:checkTrackedEnvelope},
   {name:'tracked replacement EOF',seed:replacementEofSeed,
-    parse:b=>parseReplacementEof(b,true),check:checkTrackedEnvelope}
+    parse:b=>parseReplacementEof(b,true),check:checkTrackedEnvelope},
+  {name:'prepare acknowledgement',seed:prepareSeed,parse:prepareOk,check:r=>{
+    assert.ok(Number.isInteger(r.id)&&r.id>=0&&r.id<=0xffffffff);
+    for(const count of [r.columnCount,r.parameterCount,r.warnings])
+      assert.ok(Number.isInteger(count)&&count>=0&&count<=0xffff);
+  }},
+  {name:'authentication switch',seed:switchSeed,parse:authSwitchRequest,check:r=>{
+    assert.ok(['caching_sha2_password','mysql_native_password'].includes(r.plugin));
+    assert.equal(r.seed.length,20);
+  }},
+  {name:'authentication continuation',seed:Buffer.from([1,3]),parse:cachingSha2AuthMore,
+    check:r=>assert.ok(r===3||r===4)}
 ];
 const attempts=Number(process.argv[2]??1500);
 assert.ok(Number.isInteger(attempts)&&attempts>=100&&attempts<=20000);
