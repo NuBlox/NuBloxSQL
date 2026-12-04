@@ -388,15 +388,34 @@ live('verified TLS preserves fragmented 17 MB MySQL Classic commands and result 
 });
 
 
-live('verified TLS consumes the empty terminator of an exact-size binary result frame',async()=>{
+live('verified TLS consumes the empty terminator of an exact-size prepared and cursor result frames',async()=>{
  const db=await connectDatabase({...trustedTarget(),timeoutMs:30000});
  // One binary-row header byte, one NULL bitmap byte, and a four-byte
  // length-encoded prefix bring this single column to exactly 0xffffff bytes.
  const size=0xffffff-6;
  try{
-   const result=await db.query('SELECT REPEAT(?,?) AS payload',['z',size]);
+   const sql='SELECT REPEAT(?,?) AS payload';
+   const parameters=['z',size];
+   const expected='z'.repeat(size);
+   const result=await db.query(sql,parameters);
    assert.equal(result.rowValues.length,1);
-   assert.equal(result.rows[0].payload,'z'.repeat(size));
+   assert.equal(result.rows[0].payload,expected);
+
+   const fetchSizes=[];
+   const send=db.stream.send;
+   db.stream.send=function(packet,...args){
+     if(packet[0]===0x1c)fetchSizes.push(packet.readUInt32LE(5));
+     return send.call(this,packet,...args);
+   };
+   try{
+     const rows=await db.withCursor(sql,parameters,async cursor=>{
+       const values=[];
+       for await(const row of cursor)values.push(row.values);
+       return values;
+     },{fetchSize:2});
+     assert.deepEqual(rows,[[expected]]);
+     assert.deepEqual(fetchSizes,[2]);
+   }finally{db.stream.send=send;}
    assert.equal((await db.query('SELECT ? AS usable',[19])).rows[0].usable,19n);
  }finally{await db.close();}
 });
