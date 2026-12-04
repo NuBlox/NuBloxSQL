@@ -34,6 +34,12 @@ const binaryScalarSeed=Buffer.concat([
 ]);
 assert.deepEqual(textValues(textScalarSeed,scalarColumns),scalarValues);
 assert.deepEqual(binaryValues(binaryScalarSeed,scalarColumns),scalarValues);
+const calendarColumns=[{...column,type:T.DATE},{...column,type:T.DATETIME,decimals:6}];
+const calendarSeed=Buffer.concat([
+  Buffer.from([0,0,4]),u16(2024),Buffer.from([2,29,11]),u16(2024),
+  Buffer.from([2,29,23,59,58]),u32(123456)
+]);
+assert.deepEqual(binaryValues(calendarSeed,calendarColumns),['2024-02-29','2024-02-29 23:59:58.123456']);
 const charsetRecord=Buffer.concat([
   Buffer.from([0]),sized(Buffer.concat([sized(Buffer.from('character_set_results')),sized(Buffer.from('latin1'))]))
 ]);
@@ -116,7 +122,15 @@ const targets=[
   {name:'authentication continuation',seed:Buffer.from([1,3]),parse:cachingSha2AuthMore,
     check:r=>assert.ok(r===3||r===4)},
   {name:'binary row multi-byte NULL bitmap',seed:bitmapSeed,
-    parse:b=>binaryValues(b,bitmapColumns),check:checkBitmapRow}
+    parse:b=>binaryValues(b,bitmapColumns),check:checkBitmapRow},
+  {name:'binary calendar values',seed:calendarSeed,parse:b=>binaryValues(b,calendarColumns),
+    check:values=>{
+      const [date,datetime]=values;
+      assert.equal(values.length,2);
+      if(date!==null)assert.match(date,/^\d{4}-(?:0\d|1[0-2])-(?:[0-2]\d|3[01])$/);
+      if(datetime!==null)assert.match(datetime,
+        /^\d{4}-(?:0\d|1[0-2])-(?:[0-2]\d|3[01]) (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{6}$/);
+    }}
 ];
 const attempts=Number(process.argv[2]??1500);
 assert.ok(Number.isInteger(attempts)&&attempts>=100&&attempts<=20000);
