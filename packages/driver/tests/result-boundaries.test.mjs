@@ -4,7 +4,7 @@ import {T,sized,u16,u32} from '../dist/vendors/mysql/protocol/primitives.js';
 import {binaryValues,binaryRow,columnKeys,objectRow} from '../dist/vendors/mysql/types.js';
 import {eofStatus,assertSingleResult,acknowledgedOk,prepareOk,ok,field,errorPacket} from '../dist/vendors/mysql/protocol/results.js';
 import {serverPacket} from '../dist/vendors/mysql/errors.js';
-import {readMetadata,readMetadataWithStatus} from '../dist/vendors/mysql/metadata.js';
+import {MysqlTextMetadataCache,readMetadata,readMetadataWithStatus} from '../dist/vendors/mysql/metadata.js';
 import {MAX_PACKET_BYTES} from '../dist/core/resources.js';
 
 const column=name=>({name,type:T.LONGLONG,charset:63,unsigned:false,
@@ -50,6 +50,35 @@ test('MySQL protocol 4.1 metadata keeps physical column origin, name and alias',
  assert.equal(result.originalTable,'original_t');
  assert.equal(result.schema,'test');
  assert.throws(()=>field(Buffer.concat([definition('x'),Buffer.from([0])])),/Trailing/);
+});
+
+test('text metadata reuse is byte-exact and isolated from callers and packet storage',()=>{
+ const cache=new MysqlTextMetadataCache();
+ const wire=definition('alias');
+ const original=field(wire);
+ const result=cache.read(wire,0);
+ result.name='caller mutation';
+ assert.deepEqual(cache.read(wire,0),original);
+ wire[1]=0x78; // Change the catalog from def to xef.
+ assert.throws(()=>cache.read(wire,0),/Invalid MySQL column metadata catalog/);
+ assert.deepEqual(cache.read(definition('alias'),0),original);
+ assert.equal(cache.read(definition('other'),0).name,'other');
+ assert.deepEqual(cache.read(definition('alias'),0),original);
+});
+
+test('text metadata plan changes with aliases, duplicate keys and column count',()=>{
+ const cache=new MysqlTextMetadataCache();
+ const planFor=(...aliases)=>{
+  cache.begin(aliases.length);
+  const columns=aliases.map((name,index)=>cache.read(definition(name),index));
+  return cache.resultPlan(columns);
+ };
+ const first=planFor('alias','alias');
+ assert.deepEqual(first.keys,['alias','alias#2']);
+ assert.strictEqual(planFor('alias','alias'),first);
+ assert.deepEqual(planFor('alias','other').keys,['alias','other']);
+ assert.deepEqual(planFor('alias').keys,['alias']);
+ assert.deepEqual(planFor('alias','alias').keys,['alias','alias#2']);
 });
 
 test('ColumnDefinition41 rejects NULL markers in all six required metadata strings',async()=>{
