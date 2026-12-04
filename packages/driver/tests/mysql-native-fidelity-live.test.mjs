@@ -114,7 +114,7 @@ live('Big5, EUC-KR and GB18030 return MySQL vendor extensions in both protocols'
  }finally{await db.close();}
 });
 
-live('fixed and variable binary, BIT(64), ENUM, SET and BOOLEAN preserve native representations',async()=>{
+live('fixed and variable binary, BIT(64), ENUM, SET and BOOLEAN preserve native representations in text, prepared and cursor results',async()=>{
  const db=await connectDatabase(target);
  try{
   await db.queryText(`CREATE TEMPORARY TABLE nbx_representations(
@@ -136,6 +136,13 @@ live('fixed and variable binary, BIT(64), ENUM, SET and BOOLEAN preserve native 
   ];
   for(const result of [await db.queryText(sql),await db.query(sql)])
    assert.deepEqual(result.rowValues,expected);
+  const cursorRows=await db.withCursor(sql,[],async cursor=>{
+   const rows=[];
+   for await(const row of cursor)rows.push(row.values);
+   return rows;
+  },{fetchSize:2});
+  assert.deepEqual(cursorRows,expected);
+  assert.deepEqual((await db.query(sql)).rowValues,expected);
  }finally{await db.close();}
 });
 
