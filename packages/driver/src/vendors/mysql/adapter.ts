@@ -17,11 +17,11 @@ import {MysqlPreparedStatement} from './prepared.js';
 import {MysqlStatementCache,cacheableMysqlSql,type CachedMysqlStatement} from './statement-cache.js';
 import {ok,parseTrackedOk,prepareOk,eofStatus,assertSingleResult,binaryResultColumnCount,isReplacementEof,parseReplacementEof} from './protocol/results.js';
 import {binaryValues,columnKeys,objectRow} from './types.js';
-import {hasOnlyUtf8mb4TextColumns,planTextFields,textValues} from './text-results.js';
+import {textValues} from './text-results.js';
 import {serverPacket,eof,isOk} from './errors.js';
 import {validate} from './configuration.js';
 import {negotiatedMysqlCapabilities} from './capabilities.js';
-import {readMetadata,readMetadataWithStatus,readColumnDefinitions,readReplacementCursorMetadata} from './metadata.js';
+import {MysqlTextMetadataCache,readMetadata,readMetadataWithStatus,readColumnDefinitions,readReplacementCursorMetadata} from './metadata.js';
 import {DriverError,fail} from '../../core/errors.js';
 import {MAX_RESULT_ROWS,MAX_RESULT_CELLS,MAX_RESULT_SETS,MAX_PARAMETERS,MAX_COLUMNS,MAX_PREPARED_STATEMENTS,operationOptions,OperationGuard,OperationQueueTimeoutError,type OperationOptions} from '../../core/resources.js';
 import type {BindValue,MysqlTarget,QueryResult,SessionInfo} from '../../core/contracts.js';
@@ -52,6 +52,7 @@ export class MysqlSession implements RelationalSession {
   private readonly statements=new Set<MysqlPreparedStatement>();
   /** Cache belongs only to this authenticated physical session. */
   private readonly statementCache:MysqlStatementCache;
+  private textMetadataCache?:MysqlTextMetadataCache;
   /** The active server cursor is revoked on any fatal transport loss. */
   private readonly cursors=new Set<MysqlCursor>();
   private preparing=0;
@@ -251,10 +252,10 @@ export class MysqlSession implements RelationalSession {
       :readMetadata(()=>this.get(),count);
   }
 
-  private async resultMetadata(getPacket:()=>Promise<Buffer>,count:number){
+  private async resultMetadata(getPacket:()=>Promise<Buffer>,count:number,cache?:MysqlTextMetadataCache){
     return this.replacementEof
-      ?{columns:await readColumnDefinitions(getPacket,count),status:0,warnings:0}
-      :readMetadataWithStatus(getPacket,count,true);
+      ?{columns:await readColumnDefinitions(getPacket,count,cache),status:0,warnings:0}
+      :readMetadataWithStatus(getPacket,count,true,cache);
   }
 
   private isResultEnd(packet:Buffer):boolean{
@@ -419,7 +420,7 @@ export class MysqlSession implements RelationalSession {
       return packet;
     };
     const readResultPacket=async():Promise<Buffer>=>{
-      try{return accountPacket(await this.get());}
+      try{return accountPacket(serverPacket(await this.stream.read()));}
       catch(error){return onReadFailure(error);}
     };
     let next=await readResultPacket();
@@ -730,7 +731,7 @@ export class MysqlSession implements RelationalSession {
       return packet;
     };
     const readPacket=async():Promise<Buffer>=>{
-      try{return accountPacket(await this.get());}
+      try{return accountPacket(serverPacket(await this.stream.read()));}
       catch(error){return onReadFailure(error);}
     };
     try{
@@ -752,12 +753,9 @@ export class MysqlSession implements RelationalSession {
         // Classic Text and Binary result headers have the same length-
         // encoded count when optional result metadata was not negotiated.
         const count=binaryResultColumnCount(next);
-        const {columns,status:metadataStatus}=await this.resultMetadata(
-          ()=>readPacket(),count
-        );
-        const utf8mb4Only=hasOnlyUtf8mb4TextColumns(columns);
-        const fieldPlan=utf8mb4Only?undefined:planTextFields(columns);
-        const keys=columnKeys(columns);
+        const cache=this.textMetadataCache??=new MysqlTextMetadataCache();
+        const {columns,status:metadataStatus}=await this.resultMetadata(readPacket,count,cache);
+        const {keys,utf8mb4Only,fieldPlan}=cache.resultPlan(columns);
         materialization.columns(columns,keys);
         const rows:Array<Record<string,unknown>>=[];
         const rowValues:unknown[][]=[];
@@ -788,7 +786,7 @@ export class MysqlSession implements RelationalSession {
           if(this.isResultEnd(packet)){
             const end=this.resultEnd(packet);
             const result:QueryResult={
-              rows,columns,columnKeys:keys,rowValues,affectedRows:0,insertId:0,
+              rows,columns,columnKeys:keys.slice(),rowValues,affectedRows:0,insertId:0,
               status:end.status,warnings:end.warnings
             };
             const out=this.outParameterStatus(metadataStatus,end.status);

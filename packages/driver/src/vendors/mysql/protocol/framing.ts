@@ -224,8 +224,12 @@ export class PacketStream {
       return body;
     }
   }
-  async read():Promise<Buffer> {
-    return this.tryRead()??new Promise<Buffer>((resolve,reject)=>this.waiters.push({resolve,reject}));
+  read():Promise<Buffer> {
+    try{
+      const body=this.tryRead();
+      if(body!==undefined)return Promise.resolve(body);
+      return new Promise<Buffer>((resolve,reject)=>this.waiters.push({resolve,reject}));
+    }catch(error){return Promise.reject(error);}
   }
   /** Resolve on the write callback, or reject on either callback failure or
    * stream abort. Node does not guarantee a callback on every destroyed write. */
