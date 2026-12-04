@@ -15,6 +15,14 @@ export async function assertTemporalBoundaries(db){
   const sql='SELECT d,dt,t,ts FROM nublox_temporal_modes ORDER BY id';
   for(const result of [await db.query(sql),await db.queryText(sql)])
     assert.deepEqual(result.rowValues,samples);
+  // Four rows at a fetch size of three leave the all-NULL row in a partial batch.
+  const cursorRows=await db.withCursor(sql,[],async cursor=>{
+    const rows=[];
+    for await(const row of cursor)rows.push(row.values);
+    return rows;
+  },{fetchSize:3});
+  assert.deepEqual(cursorRows,samples);
+  assert.deepEqual((await db.query(sql)).rowValues,samples);
   // Fixed trusted precision integers only; no user data is interpolated.
   for(let precision=0;precision<=6;precision++){
     const suffix=precision?'.'+'123456'.slice(0,precision):'';
