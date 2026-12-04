@@ -420,7 +420,7 @@ export class MysqlSession implements RelationalSession {
       return packet;
     };
     const readResultPacket=async():Promise<Buffer>=>{
-      try{return accountPacket(serverPacket(await this.stream.read()));}
+      try{return accountPacket(await this.get());}
       catch(error){return onReadFailure(error);}
     };
     let next=await readResultPacket();
@@ -731,7 +731,7 @@ export class MysqlSession implements RelationalSession {
       return packet;
     };
     const readPacket=async():Promise<Buffer>=>{
-      try{return accountPacket(serverPacket(await this.stream.read()));}
+      try{return accountPacket(await this.get());}
       catch(error){return onReadFailure(error);}
     };
     try{
