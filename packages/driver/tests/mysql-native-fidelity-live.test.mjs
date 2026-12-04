@@ -146,7 +146,7 @@ live('fixed and variable binary, BIT(64), ENUM, SET and BOOLEAN preserve native 
  }finally{await db.close();}
 });
 
-live('TIMESTAMP follows session timezone with unchanged DATETIME, instant and six-place precision',async()=>{
+live('TIMESTAMP follows session timezone with unchanged DATETIME, instant and six-place precision in text, prepared and cursor results',async()=>{
  const db=await connectDatabase(target);
  try{
   await db.queryText("SET SESSION time_zone='+00:00'");
@@ -157,8 +157,15 @@ live('TIMESTAMP follows session timezone with unchanged DATETIME, instant and si
   const expectedInstant=String(Date.parse('2024-02-29T23:45:01Z')/1000)+'.123456';
   for(const [zone,local] of [['+00:00',utc],['+05:30','2024-03-01 05:15:01.123456'],['-03:30','2024-02-29 20:15:01.123456']]){
    await db.queryText("SET SESSION time_zone='"+zone+"'");
+   const expected=[[local,utc,expectedInstant]];
    for(const result of [await db.queryText(sql),await db.query(sql)])
-    assert.deepEqual(result.rowValues,[[local,utc,expectedInstant]]);
+    assert.deepEqual(result.rowValues,expected);
+   const rows=await db.withCursor(sql,[],async cursor=>{
+    const values=[];
+    for await(const row of cursor)values.push(row.values);
+    return values;
+   },{fetchSize:2});
+   assert.deepEqual(rows,expected);
   }
  }finally{await db.close();}
 });
