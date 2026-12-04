@@ -449,6 +449,22 @@ live('verified TLS cursor iterates bounded native fetch batches and closes clean
  }finally{await db.close();}
 });
 
+live('verified TLS cursor preserves metadata and completes an empty result',async()=>{
+ const db=await connectDatabase(trustedTarget());
+ try{
+  const select='SELECT CAST(? AS SIGNED) AS number WHERE ? = 1';
+  const before=(await db.queryText('SELECT CONNECTION_ID() AS id')).rows[0].id;
+  await db.withCursor(select,[7,0],async cursor=>{
+   assert.equal(cursor.columns[0].name,'number');
+   assert.equal(cursor.columns[0].type,T.LONGLONG);
+   assert.equal((await cursor.next()).done,true);
+   assert.equal((await cursor.next()).done,true);
+  },{fetchSize:2});
+  assert.deepEqual((await db.query(select,[7,1])).rowValues,[[7n]]);
+  assert.equal((await db.queryText('SELECT CONNECTION_ID() AS id')).rows[0].id,before);
+ }finally{await db.close();}
+});
+
 live('verified TLS pooled cursor exits early without leaking server statement',async()=>{
  const {createDatabasePool}=await import('../dist/index.js');
  const pool=createDatabasePool(trustedTarget(),{maxConnections:1});
