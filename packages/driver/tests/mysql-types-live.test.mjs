@@ -90,7 +90,7 @@ live('leading U+FEFF survives a real MySQL UTF-8 roundtrip in prepared and text 
  }finally{await db.close();}
 });
 
-live('full 65-digit DECIMAL and 30-place scale retain exact values across both protocols',async()=>{
+live('full 65-digit DECIMAL and 30-place scale retain exact values in text, prepared and cursor results',async()=>{
  const db=await connectDatabase(target);
  try{
   await db.query('CREATE TEMPORARY TABLE nublox_exact_decimal (id INT PRIMARY KEY, integer_value DECIMAL(65,0), fraction_value DECIMAL(65,30))');
@@ -103,13 +103,21 @@ live('full 65-digit DECIMAL and 30-place scale retain exact values across both p
   ];
   for(const [i,[integer,fraction]] of samples.entries())
    await db.query('INSERT INTO nublox_exact_decimal VALUES (?,?,?)',[i,integer,fraction]);
-  for(const result of [
-   await db.query('SELECT integer_value, fraction_value FROM nublox_exact_decimal ORDER BY id'),
-   await db.queryText('SELECT integer_value, fraction_value FROM nublox_exact_decimal ORDER BY id')
-  ]){
+  const select='SELECT integer_value, fraction_value FROM nublox_exact_decimal ORDER BY id';
+  for(const result of [await db.query(select),await db.queryText(select)]){
    assert.deepEqual(result.rows.map(row=>[row.integer_value,row.fraction_value]),samples);
    assert.deepEqual(result.rowValues,samples);
   }
+  const cursorRows=await db.withCursor(select,[],async cursor=>{
+   const rows=[];
+   for await(const {row,values} of cursor){
+    assert.deepEqual([row.integer_value,row.fraction_value],values);
+    rows.push(values);
+   }
+   return rows;
+  },{fetchSize:2});
+  assert.deepEqual(cursorRows,samples);
+  assert.deepEqual((await db.query(select)).rowValues,samples);
   assert.equal(db.closed,false);
  }finally{await db.close();}
 });
