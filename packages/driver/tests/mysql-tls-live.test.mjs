@@ -433,19 +433,23 @@ live('verified TLS terminates an exact-size prepared command with an empty frame
  }finally{await db.close();}
 });
 
-live('verified TLS cursor iterates bounded native fetch batches and closes cleanly',async()=>{
+live('verified TLS cursor completes exact and partial final fetch batches',async()=>{
  const db=await connectDatabase(trustedTarget());
  try{
-  const seen=await db.withCursor(`SELECT ? AS number
-    UNION ALL SELECT ? UNION ALL SELECT ? UNION ALL SELECT ? UNION ALL SELECT ?`,
-    [1,2,3,4,5],async cursor=>{
-      const values=[];
-      for await(const item of cursor)values.push(item.row.number);
-      return values;
-    },{fetchSize:2,timeoutMs:12000});
-  assert.deepEqual(seen,[1n,2n,3n,4n,5n]);
-  assert.equal(db.closed,false);
-  assert.equal((await db.query('SELECT ? AS secure',[6])).rows[0].secure,6n);
+  const sql=`SELECT CAST(number AS SIGNED) AS number FROM (
+    SELECT ? AS number UNION ALL SELECT ? UNION ALL SELECT ? UNION ALL SELECT ? UNION ALL SELECT ?
+  ) AS candidates WHERE number <= ? ORDER BY number`;
+  for(const count of [4,5]){
+   const seen=await db.withCursor(sql,[1,2,3,4,5,count],async cursor=>{
+    const values=[];
+    for await(const item of cursor)values.push(item.row.number);
+    assert.equal(cursor.closed,true);
+    return values;
+   },{fetchSize:2,timeoutMs:12000});
+   assert.deepEqual(seen,[1n,2n,3n,4n,5n].slice(0,count));
+   assert.equal(db.closed,false);
+   assert.equal((await db.query('SELECT ? AS secure',[6])).rows[0].secure,6n);
+  }
  }finally{await db.close();}
 });
 
