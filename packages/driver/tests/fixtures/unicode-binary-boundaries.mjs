@@ -23,5 +23,15 @@ export async function assertUnicodeAndBinaryBoundaries(db){
     assert.deepEqual(result.rowValues,expected);
     assert.deepEqual(result.rows.map(row=>[row.value,row.payload,row.text_hex,row.binary_hex]),expected);
   }
+  const cursorRows=await db.withCursor(select,[],async cursor=>{
+    const rows=[];
+    for await(const {row,values} of cursor){
+      assert.deepEqual([row.value,row.payload,row.text_hex,row.binary_hex],values);
+      rows.push(values);
+    }
+    return rows;
+  },{fetchSize:3});
+  assert.deepEqual(cursorRows,expected);
+  assert.deepEqual((await db.query(select)).rowValues,expected);
   assert.equal(db.closed,false);
 }
