@@ -1605,8 +1605,11 @@ export async function connectMysql(
       await stream.send(sslRequest(selectedFlags));
       stream.detach();
       negotiatingTls=true;
+      // RFC 6066 allows DNS names in SNI. IP identities still require certificate verification.
+      const expectedIdentity=target.serverName??target.host;
       const secureSocket=tls.connect({
-        socket,servername:target.serverName??target.host,
+        socket,servername:net.isIP(expectedIdentity)?undefined:expectedIdentity,
+        checkServerIdentity:(_host,certificate)=>tls.checkServerIdentity(expectedIdentity,certificate),
         ca:target.ca,minVersion:'TLSv1.2',rejectUnauthorized:true
       });
       active=secureSocket;
