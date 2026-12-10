@@ -63,6 +63,17 @@ live('verified MySQL TLS: trusted CA, hostname, authenticated session and prepar
   assert.equal(session.closed,true);
 });
 
+live('verified MySQL TLS accepts an IPv4 certificate identity and rejects a different IP',async()=>{
+  const {serverName,...target}=trustedTarget();
+  const session=await connectDatabase(target);
+  try{
+    assert.equal(session.info.transport,'verified-tls');
+    const result=await session.query('SELECT ? AS value',[42]);
+    assert.equal(result.rows[0].value,42n);
+  }finally{await session.close();}
+  await assert.rejects(connectDatabase({...target,serverName:'127.0.0.2'}),error=>error?.code==='TLS_FAILED');
+});
+
 live('verified MySQL TLS preserves exact scalars in text, prepared, and cursor results',async()=>{
   const session=await connectDatabase(trustedTarget());
   try{

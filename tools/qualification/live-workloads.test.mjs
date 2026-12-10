@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {setTimeout as wait} from 'node:timers/promises';
 import {parseLiveOptions,profileLiveWorkloads} from './live-workloads.mjs';
 
 test('live profiling options reject malformed, duplicated and unbounded inputs',()=>{
@@ -43,7 +44,12 @@ test('real workload orchestration validates results, bounded pool and cleanup wi
     let open=true;
     return {
       get stats(){return {size:open?1:0,pending:0};},
-      async withConnection(fn){return fn(db);},
+      async withConnection(fn){
+        // An in-memory fixture can exhaust the operation ceiling before the
+        // timed phase ends. Model an I/O turn without relaxing either check.
+        await wait(1);
+        return fn(db);
+      },
       async close(){open=false;poolClosed++;}
     };
   };
