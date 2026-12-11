@@ -925,6 +925,8 @@ export class MysqlSession implements RelationalSession {
   private async visitTextResults(sql:string,visit:MysqlTextStreamVisitor):Promise<MysqlTextStreamSummary>{
     const command=this.textCommand(sql);
     const deliver=async(event:MysqlTextStreamEvent):Promise<void>=>{
+      // A packet continuation can run after the active guard closes.
+      this.assertOpen();
       try{await visit(event);}
       catch(error){throw new TextVisitorFailure(error);}
       this.assertOpen();

@@ -25,7 +25,7 @@ class FixtureSocket extends EventEmitter {
     if(frame[4]===3){
       assert.equal(this.paused,false);
       this.writes++;
-      queueMicrotask(()=>{if(!this.destroyed)this.emit('data',this.response);});
+      queueMicrotask(()=>{if(!this.destroyed&&this.response)this.emit('data',this.response);});
     }
     callback?.();
     return true;
@@ -86,6 +86,23 @@ test('active cancellation suppresses trailing events and queued SQL',async()=>{
   assert.deepEqual(seen,[false]);
   assert.equal(socket.destroyed,true);
   assert.equal(socket.writes,1);
+});
+
+test('cancellation after packet delivery suppresses the revoked visitor',async()=>{
+  const {session,socket}=open(null);
+  const controller=new AbortController();
+  const seen=[];
+  const operation=streamMysqlText(session,sql,event=>{seen.push(event);},
+    {signal:controller.signal});
+  const cancelled=assert.rejects(operation,{code:'CANCELLED'});
+  await nextTurn();
+  assert.equal(socket.writes,1);
+  socket.emit('data',multiAck);
+  controller.abort();
+  await cancelled;
+  await nextTurn();
+  assert.deepEqual(seen,[]);
+  assert.equal(socket.destroyed,true);
 });
 
 test('visitor rejection is returned unchanged and an incomplete result retires the socket',async()=>{
