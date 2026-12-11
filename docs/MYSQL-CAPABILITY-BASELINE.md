@@ -298,6 +298,9 @@ minute and second digits and up to six fractional digits. The constructor
 validates the range from `-838:59:59.000000` to `838:59:59.000000` before
 execution. MySQL applies the target column or expression's fractional
 precision. TIME result values continue to use strings.
+On MySQL 9.7.4 and 26.10.0, fractional native parameters in the final hour
+can return server error 1690. These versions accept string bindings with
+`CAST(CAST(? AS CHAR) AS TIME(6))` for the affected values.
 [MySQL TIME type](https://dev.mysql.com/doc/refman/8.4/en/time.html) · [MySQL binary protocol values](https://dev.mysql.com/doc/dev/mysql-server/8.4.11/page_protocol_binary_resultset.html)
 
 ### MySQL catalogue result character sets

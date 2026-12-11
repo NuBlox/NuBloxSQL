@@ -41,7 +41,7 @@ live('native TIME binds preserve signed duration and microseconds on MySQL',asyn
   const db=await connectDatabase(connection);
   try{
     const input=['-838:59:59.000000','-26:03:04.123456','-00:00:00.000001','00:00:00','24:00:00',
-      '838:59:58.999999','838:59:59.000000'];
+      '837:59:59.999999','838:59:59.000000'];
     const expected=input.map(text=>[text.includes('.')?text:text+'.000000']);
     const values=input.map((text,index)=>[index,new MysqlTime(text)]);
     await db.queryText('CREATE TEMPORARY TABLE nbx_time_binding (id INT PRIMARY KEY, duration TIME(6)) ENGINE=InnoDB');
@@ -55,10 +55,32 @@ live('native TIME binds preserve signed duration and microseconds on MySQL',asyn
     assert.deepEqual((await db.query(select)).rowValues,expected);
     assert.deepEqual((await db.queryText(select)).rowValues,expected);
     const statement=await db.prepare('SELECT CAST(? AS TIME(6)) AS duration');
+    const rejectsFractionalFinalHour=/^(?:9\.7\.4|26\.10\.0)(?:-|$)/.test(db.info.version);
+    const rangeError=error=>error?.code==='DATABASE_ERROR'&&error.vendorCode===1690&&error.sqlState==='22003';
     try{
       for(const [index,value] of values)
         assert.deepEqual((await statement.execute([value])).rowValues,[expected[index]]);
+      for(const edge of ['838:00:00.000001','-838:59:58.999999']){
+        const native=()=>statement.execute([new MysqlTime(edge)]);
+        if(rejectsFractionalFinalHour){
+          // The pinned 9.7.4 libmysqlclient reproduces this server error.
+          await assert.rejects(native,rangeError);
+          const stringCast=await db.query('SELECT CAST(CAST(? AS CHAR) AS TIME(6)) AS duration',[edge]);
+          assert.deepEqual(stringCast.rowValues,[[edge]]);
+        }else{
+          assert.deepEqual((await native()).rowValues,[[edge]]);
+        }
+      }
     }finally{await statement.close();}
+    if(rejectsFractionalFinalHour){
+      const rejected=await executeMysqlBatch(db,insert,[
+        [100,new MysqlTime('01:00:00')],[101,new MysqlTime('838:59:58.999999')]
+      ],{mode:'atomic'});
+      assert.equal(rejected.outcome,'rolled-back');
+      assert.deepEqual(rejected.items.map(item=>item.status),['acknowledged','rejected']);
+      assert.ok(rangeError(rejected.items[1].error));
+      assert.deepEqual((await db.query('SELECT duration FROM nbx_time_binding WHERE id >= ?',[100])).rowValues,[]);
+    }
     const rows=await db.withCursor(
       'SELECT duration FROM nbx_time_binding WHERE duration >= CAST(? AS TIME(6)) ORDER BY id',
       [values[4][1]],async cursor=>{
