@@ -389,6 +389,12 @@
       "imported": "MysqlInsertTarget"
     },
     {
+      "name": "MysqlJson",
+      "kind": "value",
+      "from": "./vendors/mysql/json.js",
+      "imported": "MysqlJson"
+    },
+    {
       "name": "MysqlKeyComponent",
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",

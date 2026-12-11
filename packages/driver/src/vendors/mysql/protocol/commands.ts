@@ -1,6 +1,7 @@
 import {boundMysqlLongData} from '../long-data.js';
 import {T,u32,sized,utf,LIMIT,wellFormedUtf16} from './primitives.js';
 import {boundMysqlDecimalText} from '../decimal.js';
+import {boundMysqlJsonText} from '../json.js';
 import {boundMysqlTemporal} from '../temporal-bind.js';
 import type {BindValue} from '../../../core/contracts.js';
 import {MAX_PARAMETERS} from '../../../core/resources.js';
@@ -8,6 +9,12 @@ export interface EncodedValue {type:number;flag:number;body:Buffer;nil?:boolean}
 /** Classic length-encoded binary prefixes: 1, 3, 4 or 9 bytes. */
 const prefixBytes=(length:number):number=>
   length<251?1:length<=65535?3:length<=16777215?4:9;
+
+function variableBodyLength(bytes:number):number {
+  if(!Number.isSafeInteger(bytes)||bytes<0||bytes+prefixBytes(bytes)>LIMIT)
+    throw RangeError('Bound parameter exceeds MySQL logical packet limit');
+  return bytes+prefixBytes(bytes);
+}
 
 /** Determine the *entire* wire body length without materialising a bound
  * string/BLOB. All parameters are preflighted before the first payload copy.
@@ -19,10 +26,7 @@ function boundBodyLength(value:BindValue):number {
   if(typeof value==='string'||value instanceof Uint8Array){
     if(typeof value==='string'&&!wellFormedUtf16(value))
       throw new TypeError('Unpaired UTF-16 surrogate in bound MySQL text');
-    const bytes=typeof value==='string'?Buffer.byteLength(value,'utf8'):value.byteLength;
-    if(!Number.isSafeInteger(bytes)||bytes<0||bytes+prefixBytes(bytes)>LIMIT)
-      throw RangeError('Bound parameter exceeds MySQL logical packet limit');
-    return bytes+prefixBytes(bytes);
+    return variableBodyLength(typeof value==='string'?Buffer.byteLength(value,'utf8'):value.byteLength);
   }
   if(typeof value==='number'){
     if(!Number.isFinite(value))throw TypeError('Number must be finite');
@@ -39,6 +43,8 @@ function boundBodyLength(value:BindValue):number {
   if(decimal!==undefined)return 1+decimal.length;
   const temporal=boundMysqlTemporal(value);
   if(temporal!==undefined)return temporal.body.length;
+  const json=boundMysqlJsonText(value);
+  if(json!==undefined)return variableBodyLength(Buffer.byteLength(json,'utf8'));
   throw TypeError('Unsupported bound parameter');
 }
 
@@ -65,6 +71,8 @@ function encodeValue(value:BindValue):EncodedValue {
   if(decimal!==undefined)return {type:T.NEWDECIMAL,flag:0,body:sized(Buffer.from(decimal,'ascii'))};
   const temporal=boundMysqlTemporal(value);
   if(temporal!==undefined)return {type:temporal.type,flag:0,body:Buffer.from(temporal.body)};
+  const json=boundMysqlJsonText(value);
+  if(json!==undefined)return {type:T.JSON,flag:0,body:sized(Buffer.from(json,'utf8'))};
   // Reached only if the input violates the validated BindValue contract.
   throw TypeError('Unsupported bound parameter');
 }
@@ -91,6 +99,14 @@ function writeBoundLength(packet:Buffer,offset:number,length:number):number{
   packet[offset]=254;
   packet.writeBigUInt64LE(BigInt(length),offset+1);
   return offset+9;
+}
+
+function writeBoundText(packet:Buffer,offset:number,text:string):number {
+  const bytes=Buffer.byteLength(text,'utf8');
+  const start=writeBoundLength(packet,offset,bytes);
+  const written=packet.write(text,start,bytes,'utf8');
+  if(written!==bytes)throw new TypeError('Bound UTF-8 encoding length changed');
+  return start+written;
 }
 
 /** One final COM_STMT_EXECUTE allocation. Preflight ALL parameters first,
@@ -149,11 +165,7 @@ export function execute(id:number,params:readonly BindValue[],cursor=false,allow
       packet[bodyOffset++]=value?1:0;
     }else if(typeof value==='string'){
       type=T.VAR_STRING;
-      const bytes=Buffer.byteLength(value,'utf8');
-      bodyOffset=writeBoundLength(packet,bodyOffset,bytes);
-      const written=packet.write(value,bodyOffset,bytes,'utf8');
-      if(written!==bytes)throw new TypeError('Bound UTF-8 encoding length changed');
-      bodyOffset+=written;
+      bodyOffset=writeBoundText(packet,bodyOffset,value);
     }else if(value instanceof Uint8Array){
       type=T.BLOB;
       bodyOffset=writeBoundLength(packet,bodyOffset,value.byteLength);
@@ -184,10 +196,16 @@ export function execute(id:number,params:readonly BindValue[],cursor=false,allow
         bodyOffset+=text.length;
       }else{
         const temporal=boundMysqlTemporal(value);
-        if(temporal===undefined)throw new TypeError('Unsupported bound parameter');
-        type=temporal.type;
-        packet.set(temporal.body,bodyOffset);
-        bodyOffset+=temporal.body.length;
+        if(temporal!==undefined){
+          type=temporal.type;
+          packet.set(temporal.body,bodyOffset);
+          bodyOffset+=temporal.body.length;
+        }else{
+          const json=boundMysqlJsonText(value);
+          if(json===undefined)throw new TypeError('Unsupported bound parameter');
+          type=T.JSON;
+          bodyOffset=writeBoundText(packet,bodyOffset,json);
+        }
       }
     }
     packet[typeOffset++]=type;

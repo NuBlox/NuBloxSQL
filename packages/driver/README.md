@@ -34,6 +34,27 @@ The `ca` option is a PEM certificate **string**, not a file path. `serverName` s
 
 Native bound parameters: null, boolean, UTF-8 string, binary Uint8Array, finite number (safe integer or double) and 64-bit bigint. Outbound SQL and bound strings are validated as well-formed UTF-16 before UTF-8 encoding; unpaired JavaScript surrogates fail with `INVALID_INPUT` instead of being silently replaced with U+FFFD. Connection credentials and TLS identity strings receive the same early validation. Native prepared and text-protocol SQL also reject embedded NUL bytes. Values are never interpolated into user SQL. Results are limited to 10,000 rows or 32 MiB of serialized row packets; a single logical MySQL message is capped at 32 MiB. Transactions use the callback-scoped `tx.query` method, not the parent session. Parent-session commands attempted within transaction or cursor callbacks now fail promptly with typed `INVALID_INPUT` rather than deadlocking.
 
+`MysqlJson` accepts serialized JSON and sends its original UTF-8 text as a
+native MySQL prepared parameter. The driver checks text encoding and the
+prepared command budget. MySQL parses the document and applies its JSON
+storage and expression rules. Use `CAST(? AS JSON)` when an expression needs
+an explicitly JSON-typed operand, such as an element of `JSON_ARRAY`.
+
+```js
+import {MysqlJson} from '@nublox/driver';
+await db.query('INSERT INTO documents (body) VALUES (?)', [
+  new MysqlJson('{"id":18446744073709551615}')
+]);
+await db.query('SELECT JSON_ARRAY(CAST(? AS JSON), ?)', [
+  new MysqlJson('{"status":null}'), null
+]);
+```
+
+`new MysqlJson('null')` sends the JSON scalar null. A JavaScript `null`
+binding sends SQL NULL. JSON result values still use strings. See the
+[MySQL JSON data type](https://dev.mysql.com/doc/refman/8.4/en/json.html)
+and [COM_STMT_EXECUTE](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_com_stmt_execute.html).
+
 ### Opt-in prepared statement reuse (experimental)
 
 The default `query(sql,parameters)` behaviour still prepares a native
