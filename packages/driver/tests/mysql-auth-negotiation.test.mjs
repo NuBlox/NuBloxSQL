@@ -346,7 +346,7 @@ test('default connection negotiates only advertised replacement EOF and retains 
     ...baseline,
     ...(expected&F.SESSION_TRACK?['mysql.protocol.session-track']:[]),
     ...(expected&F.DEPRECATE_EOF?['mysql.protocol.replacement-eof']:[]),
-    'mysql.text-streaming','mysql.prepared-long-text'
+    'mysql.text-streaming','mysql.prepared-long-text','mysql.prepared-long-data-batch'
    ]);
    assert.ok(Object.isFrozen(session.info));
    assert.ok(Object.isFrozen(capabilities));

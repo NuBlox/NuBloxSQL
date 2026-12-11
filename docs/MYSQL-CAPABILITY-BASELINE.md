@@ -53,7 +53,7 @@ Source paths are relative to packages/driver/src; test paths are relative to pac
 | C23 | Native error taxonomy and redaction | P | core/errors.ts, vendors/mysql/errors.ts, protocol/results.ts | mysql-decoder-classification.test.mjs, mysql-session-fatal-live.test.mjs | S1 / E1,E3 | WP10 redaction and classification audit |
 | C24 | Server identity and capability discovery | E | core/contracts.ts, vendors/mysql/capabilities.ts, vendors/mysql/catalogue.ts | mysql-connection-identity.test.mjs, mysql-server-configuration.test.mjs | S4 / [#546](https://github.com/NuBlox/NuBloxSQL/pull/546) | Server identity, negotiated feature identifiers and a fixed configuration snapshot. Managed service profiles are tracked under C30. |
 | C25 | Schema/catalogue discovery API | E | vendors/mysql/catalogue.ts | mysql-catalogue.test.mjs, mysql-routines.test.mjs, mysql-triggers.test.mjs, mysql-events.test.mjs, mysql-partitions.test.mjs, mysql-least-privilege-live.test.mjs | S4 / [#543](https://github.com/NuBlox/NuBloxSQL/pull/543), [#544](https://github.com/NuBlox/NuBloxSQL/pull/544), [#545](https://github.com/NuBlox/NuBloxSQL/pull/545), [#547](https://github.com/NuBlox/NuBloxSQL/pull/547) | Bound schema, table/view, generated and invisible column, index, constraint, direct foreign-key and view dependencies, routine, parameter, trigger, event and partition discovery. Native SHOW CREATE, InnoDB tablespaces, caller identity and grants, and server character sets and collations are available. Typed caller grants are available for global, schema, table, column and routine scopes. |
-| C26 | Batch execution and large-value upload API | P | vendors/mysql/batch.ts, bulk-insert.ts, protocol/commands.ts | mysql-batch.test.mjs, mysql-bulk-insert.test.mjs, mysql-long-data.test.mjs | S2 / [#526](https://github.com/NuBlox/NuBloxSQL/pull/526), [#533](https://github.com/NuBlox/NuBloxSQL/pull/533) | Native bounded bulk and prepared batches are qualified. Native `COM_STMT_SEND_LONG_DATA` streams prepared BLOB and UTF-8 text parameters within the checked command budget. Prepared batches and cursors use inline parameters. [BLOB introduction #549](https://github.com/NuBlox/NuBloxSQL/pull/549). |
+| C26 | Batch execution and large-value upload API | P | vendors/mysql/batch.ts, bulk-insert.ts, protocol/commands.ts | mysql-batch.test.mjs, mysql-bulk-insert.test.mjs, mysql-long-data.test.mjs | S2 / [#526](https://github.com/NuBlox/NuBloxSQL/pull/526), [#533](https://github.com/NuBlox/NuBloxSQL/pull/533) | Native bounded bulk and prepared batches are qualified. Native `COM_STMT_SEND_LONG_DATA` streams prepared BLOB and UTF-8 text parameters in queries and batches within their checked budgets. Cursors use inline parameters. [BLOB introduction #549](https://github.com/NuBlox/NuBloxSQL/pull/549). |
 | C27 | Unix socket / managed-cloud identity / compression | N | core/contracts.ts, vendors/mysql/configuration.ts (TCP target only) | Dedicated contract not observed | S4,S6 / none | WP20/WP60 prioritise after security and demand analysis |
 | C28 | Package installation and public API | P | index.ts, package.json, core/contracts.ts | package-consumer.test.mjs | DRIVER / E8 | WP50 stable version, compatibility, docs |
 | C29 | Least privilege and operational resilience | P | adapter.ts, core/pooling.ts | mysql-least-privilege-live.test.mjs, mysql-transaction-reconciliation-live.test.mjs | S4 / E3,E6 | WP40 long-duration evidence; no customer SLA |
@@ -209,8 +209,12 @@ Routine names, types and visible definitions are transferred as UTF-8 binary fie
 
 `executeMysqlBatch(session, sql, bindings, {mode, signal, timeoutMs})`
 submits at most 64 ordered parameter sets and stops at the first rejection.
-Input is bounded to 16 MiB and retained results share the existing 64 MiB
-estimated materialization limit. The remaining budget applies while each
+Input is bounded to 16 MiB, including execute packets and declared
+`MysqlLongData` lengths. The driver checks the entire batch before
+preparation or source invocation. Each attempted item starts its own
+sources. The `mysql.prepared-long-data-batch` session capability identifies
+this facility. Retained results share the existing 64 MiB estimated
+materialization limit. The remaining result budget applies while each
 native response is decoded. Exceeding it during a response retires that
 connection and preserves earlier receipts. The batch deadline defaults to
 15 seconds and includes preparation and managed transaction execution.
@@ -226,11 +230,13 @@ acknowledgements and the batch outcome records the confirmed transaction
 boundary. Atomic mode uses the existing scoped prepared path and its
 configured cache policy.
 
-A server SQL error is reported at its item index. An interrupted batch can
-throw `MysqlBatchError` with earlier statement receipts and the index of
-the operation that was in progress. In-progress status alone does not
-establish transmission or durability. Native transaction outcome errors
-retain their error code. The driver never automatically replays any item.
+A server SQL error is reported at its item index when the connection stays
+usable. If a streamed command retires the connection, the batch throws
+`MysqlBatchError` with the original server error, prior receipts and the
+in-progress index. In-progress status alone does not establish
+transmission or durability. Atomic mode reports a rollback only when the
+managed transaction confirms it. The driver never automatically replays
+any item.
 See [COM_STMT_EXECUTE](https://dev.mysql.com/doc/dev/mysql-server/8.4.11/page_protocol_com_stmt_execute.html)
 and [MySQL implicit commits](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html).
 

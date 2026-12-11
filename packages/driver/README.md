@@ -938,7 +938,11 @@ await db.query('INSERT INTO photos (caption) VALUES (?)', [caption]);
 
 Pass the value to a native prepared materialized query or explicit prepared
 statement. A pooled lease and managed transaction may use the same binding.
-For cursors and prepared batches, supply inline text or byte-array bindings.
+Prepared batches also accept streamed text and BLOB bindings. Their 16 MiB
+input limit includes all declared stream lengths and inline parameters.
+The driver checks the complete batch before starting any stream source.
+See [prepared batch outcomes](../../docs/MYSQL-CAPABILITY-BASELINE.md#wp20--nbx-022-prepared-statement-batches).
+For cursors, supply inline text or byte-array bindings.
 Bind an empty string for empty text and an empty byte array for an empty BLOB.
 The source should react to cancellation and avoid using the same connection
 while uploading.

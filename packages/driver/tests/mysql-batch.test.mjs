@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool,DriverError,executeMysqlBatch,MysqlBatchError} from '../dist/index.js';
+import {readFileSync} from 'node:fs';
+import {connectDatabase,createDatabasePool,DriverError,executeMysqlBatch,MysqlBatchError,MysqlLongData} from '../dist/index.js';
 
 const empty={rows:[],columns:[],rowValues:[],affectedRows:1,insertId:0};
 test('non-atomic batches reuse a handle and preserve acknowledged prefix on interruption',async()=>{
@@ -48,13 +49,20 @@ test('batch cancels before scheduling later items and keeps previous receipts',a
  assert.equal(calls,1);
 });
 
-const live=process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
+const tls=process.env.NUBLOX_LIVE_MYSQL_TLS==='1';
+const live=tls||process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
+const target={
+ engine:'mysql',host:'127.0.0.1',
+ user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
+ database:'nublox_test',
+ ...(tls?{
+  port:Number(process.env.MYSQL_TLS_PORT||3307),security:'verified-tls',serverName:'localhost',
+  ca:readFileSync(process.env.NUBLOX_TLS_CA_FILE,'utf8')
+ }:{port:Number(process.env.MYSQL_PORT||3306),security:'isolated-local'})
+};
+
 live('batch distinguishes confirmed rollback, stopped submissions and committed work',async()=>{
- const db=await connectDatabase({
-  engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
-  user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
-  database:'nublox_test',security:'isolated-local'
- });
+ const db=await connectDatabase(target);
  try{
   await db.queryText('CREATE TEMPORARY TABLE nbx_prepared_batch (id INT PRIMARY KEY) ENGINE=InnoDB');
   const sql='INSERT INTO nbx_prepared_batch VALUES (?)';
@@ -94,11 +102,7 @@ test('uncertain commit preserves receipt evidence without asserting rollback or 
 
 
 live('native pooled batches enforce the shared budget before finishing an oversized result',async()=>{
- const pool=createDatabasePool({
-  engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
-  user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
-  database:'nublox_test',security:'isolated-local'
- },{maxConnections:1});
+ const pool=createDatabasePool(target,{maxConnections:1});
  let originalId;
  try{
   await pool.withConnection(async db=>{
@@ -121,4 +125,83 @@ live('native pooled batches enforce the shared budget before finishing an oversi
    assert.notEqual((await db.query('SELECT CONNECTION_ID()')).rowValues[0][0],originalId);
   });
  }finally{await pool.close();}
+});
+
+test('streamed batch preflight charges declared bytes before opening the session operation',async()=>{
+ const source=()=>assert.fail('source started before the full batch preflight');
+ const session={info:{engine:'mysql'},prepare:source,transaction:source};
+ const text=new MysqlLongData(8*1024*1024,source,'utf8');
+ const binary=new MysqlLongData(8*1024*1024,source);
+ for(const mode of ['atomic','non-atomic']){
+  await assert.rejects(executeMysqlBatch(session,'INSERT INTO t VALUES (?)',[[text],[binary]],{mode}),
+   {code:'RESOURCE_LIMIT',message:'MySQL batch exceeds the input byte limit'});
+ }
+});
+
+test('a disconnected atomic batch cannot report a confirmed rollback',async()=>{
+ const rejection=new DriverError('DATABASE_ERROR','fixture SQL error',{vendorCode:1062});
+ const session={info:{engine:'mysql'},closed:false,transaction:async work=>{
+  try{await work({queryResults:async()=>{throw rejection;}});}
+  catch(error){session.closed=true;throw error;}
+ }};
+ await assert.rejects(executeMysqlBatch(session,'INSERT INTO t VALUES (?)',[[1]],{mode:'atomic'}),
+  error=>error instanceof MysqlBatchError&&error.code==='TRANSACTION_OUTCOME_UNKNOWN'&&
+    error.items[0].status==='rejected'&&error.items[0].error===rejection);
+});
+
+function streamed(bytes,encoding){
+ return new MysqlLongData(bytes.length,async function*(){
+  yield bytes.subarray(0,1);
+  yield bytes.subarray(1);
+ },encoding);
+}
+
+live('native batches stream mixed UTF-8 and BLOB values and preserve confirmed rollback',async()=>{
+ const pool=createDatabasePool(target,{maxConnections:1});
+ try{
+  await pool.withConnection(async db=>{
+   assert.ok(db.info.capabilities.includes('mysql.prepared-long-data-batch'));
+   await db.queryText('CREATE TEMPORARY TABLE nbx_streamed_batch (id INT PRIMARY KEY, caption TEXT, payload BLOB) ENGINE=InnoDB');
+   const sql='INSERT INTO nbx_streamed_batch VALUES (?,?,?)';
+   const text=streamed(Buffer.from('雪💬'),'utf8');
+   const bytes=Buffer.from([255,0]);
+   const binary=streamed(bytes);
+   const result=await executeMysqlBatch(db,sql,[[1,text,binary],[2,'inline',null]],{mode:'non-atomic'});
+   assert.equal(result.outcome,'completed');
+   assert.deepEqual(result.items.map(item=>item.status),['acknowledged','acknowledged']);
+   const rollback=await executeMysqlBatch(db,sql,[[3,text,binary],[2,'duplicate',null]],{mode:'atomic'});
+   assert.equal(rollback.outcome,'rolled-back');
+   assert.deepEqual(rollback.items.map(item=>item.status),['acknowledged','rejected']);
+   const committed=await executeMysqlBatch(db,sql,[[3,text,binary]],{mode:'atomic'});
+   assert.equal(committed.outcome,'committed');
+   assert.deepEqual((await db.query('SELECT caption,payload FROM nbx_streamed_batch ORDER BY id')).rowValues,
+    [['雪💬',bytes],['inline',null],['雪💬',bytes]]);
+  });
+ }finally{await pool.close();}
+});
+
+live('a rejected streamed batch retains its receipt prefix without claiming rollback',async()=>{
+ const db=await connectDatabase(target);
+ const witness=await connectDatabase(target);
+ let fixture=false;
+ try{
+  await witness.queryText('CREATE TABLE nbx_streamed_batch_failure (id INT PRIMARY KEY, caption TEXT) ENGINE=InnoDB');
+  fixture=true;
+  const sql='INSERT INTO nbx_streamed_batch_failure VALUES (?,?)';
+  const text=streamed(Buffer.from('雪'),'utf8');
+  const later=new MysqlLongData(1,()=>assert.fail('later source was started'),'utf8');
+  await assert.rejects(executeMysqlBatch(db,sql,[[1,text],[1,text],[2,later]],{mode:'atomic'}),error=>{
+   assert.ok(error instanceof MysqlBatchError);
+   assert.equal(error.code,'DATABASE_ERROR');
+   assert.equal(error.vendorCode,1062);
+   assert.equal(error.inFlightIndex,1);
+   assert.deepEqual(error.items.map(item=>[item.index,item.status]),[[0,'acknowledged']]);
+   return true;
+  });
+  assert.equal(db.closed,true);
+  assert.deepEqual((await witness.query('SELECT COUNT(*) FROM nbx_streamed_batch_failure')).rowValues,[[0n]]);
+ }finally{
+  try{if(fixture)await witness.queryText('DROP TABLE nbx_streamed_batch_failure');}
+  finally{await Promise.all([db.close(),witness.close()]);}
+ }
 });
