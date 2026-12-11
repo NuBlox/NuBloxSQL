@@ -290,6 +290,16 @@ and [MySQL implicit commits](https://dev.mysql.com/doc/refman/8.4/en/implicit-co
 
 `readMysqlServerConfiguration` reads a fixed set of settings using the caller's connection. It reports server table-name case handling, read-only flags, the global default storage engine, InnoDB file-per-table policy, the session packet limit and the session primary-key policy. The driver can impose a lower packet limit. Read-only settings describe current configuration, and write authorization still depends on grants and the operation. The query requests no paths, credentials or arbitrary system variables. See [MySQL server system variables](https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html).
 
+### Native MySQL TIME binding
+
+Pass `new MysqlTime('-26:03:04.123456')` in prepared bindings to send a signed
+duration as native `MYSQL_TYPE_TIME`. Use two or three hour digits, two
+minute and second digits and up to six fractional digits. The constructor
+validates the range from `-838:59:59.000000` to `838:59:59.000000` before
+execution. MySQL applies the target column or expression's fractional
+precision. TIME result values continue to use strings.
+[MySQL TIME type](https://dev.mysql.com/doc/refman/8.4/en/time.html) · [MySQL binary protocol values](https://dev.mysql.com/doc/dev/mysql-server/8.4.11/page_protocol_binary_resultset.html)
+
 ### MySQL catalogue result character sets
 
 Schema, index, key, constraint and foreign-key dependency discovery preserve

@@ -587,6 +587,12 @@
       "imported": "MysqlTextStreamVisitor"
     },
     {
+      "name": "MysqlTime",
+      "kind": "value",
+      "from": "./vendors/mysql/time.js",
+      "imported": "MysqlTime"
+    },
+    {
       "name": "MysqlTrigger",
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
