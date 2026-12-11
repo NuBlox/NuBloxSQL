@@ -1,42 +1,55 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {BoundedMemoryTimeline,BoundedProgressTimeline,
-  validateMemoryTimeline,validateProgressTimeline} from './soak-observations.mjs';
+  qualificationTimelineCapacity,validateMemoryTimeline,validateProgressTimeline} from './soak-observations.mjs';
 import {requestedWriteSoakDuration,selectWriteSoakReport,validateWriteSoakEvidence}
   from './write-soak-evidence.mjs';
 const revision='a'.repeat(40),runId='12345';
-function sample(event='push',hours='0'){
-  const ms=requestedWriteSoakDuration(event,hours);
-  const timer=new BoundedMemoryTimeline(),progress=new BoundedProgressTimeline();
+const tlsChecks={trustedIdentity:true,unrelatedCaRejected:true,
+  wrongHostnameRejected:true,invalidPasswordRejected:true,
+  serverRequiresTls:true,restrictedDdlRejected:true};
+function sample(event='push',hours='0',transport='isolated-local'){
+  const ms=requestedWriteSoakDuration(event,hours,transport);
+  const capacity=qualificationTimelineCapacity(ms);
+  const extended=ms>7200000;
+  const perWorker=extended?11*Math.ceil(ms/30000):33;
+  const completed=4*perWorker,rolledBackEach=perWorker/11,committedEach=perWorker-rolledBackEach;
+  const timer=new BoundedMemoryTimeline({capacity}),progress=new BoundedProgressTimeline({capacity});
   const snapshot={heapUsed:25000000,rss:95000000,external:1000000,arrayBuffers:100000};
   for(let stamp=0;stamp<=ms;stamp+=30000){
     timer.record(stamp,snapshot);
-    progress.record(stamp,Math.floor(132*stamp/ms));
+    progress.record(stamp,Math.floor(completed*stamp/ms));
   }
   if(ms%30000!==0){
     timer.record(ms,snapshot);
-    progress.record(ms,132);
+    progress.record(ms,completed);
   }
   const memoryTimeline=timer.summary();
   const memoryTrend=validateMemoryTimeline(memoryTimeline,{minDurationMs:ms});
   const progressTimeline=progress.summary();
   const progressEvidence=validateProgressTimeline(progressTimeline,{
-    minDurationMs:ms,expectedCompleted:132,memoryTimeline
+    minDurationMs:ms,expectedCompleted:completed,memoryTimeline
   });
   const workers=Array.from({length:4},(_,worker)=>({
-    worker,committed:30,rolledBack:3,verified:33,finalCounter:30
+    worker,committed:committedEach,rolledBack:rolledBackEach,verified:perWorker,finalCounter:committedEach
   }));
   return {
     schemaVersion:1,kind:'mysql-write-soak',status:'passed',
     environment:{revision,runId,event,ci:true,node:'v22.16.0',
-      platform:'linux',arch:'x64',transport:'isolated-local',serverVersion:'8.4.13'},
-    options:{durationMs:ms,concurrency:4,maxTransactions:100000000},
+      platform:'linux',arch:'x64',transport,serverVersion:'8.4.13',
+      ...(transport==='verified-tls'?{clientPrincipal:'nublox_write_test',tlsChecks:{...tlsChecks}}:{})},
+    options:{durationMs:ms,concurrency:4,maxTransactions:extended?1000000000:100000000},
     errors:{unexpected:0,codes:[]},
     workload:{serverVersion:'8.4.13',requestedDurationMs:ms,observedDurationMs:ms,
-      attemptedTransactions:132,completedTransactions:132,
-      committedTransactions:120,rolledBackTransactions:12,verifiedReads:132,
-      finalCounterSum:120,workers,tableDropped:true,
-      latency:{count:132,latencySamples:132,latencySampleCapacity:4096},
+      attemptedTransactions:completed,completedTransactions:completed,
+      committedTransactions:4*committedEach,rolledBackTransactions:4*rolledBackEach,verifiedReads:completed,
+      finalCounterSum:4*committedEach,workers,tableDropped:true,
+      latency:{count:completed,latencySamples:Math.min(4096,completed),latencySampleCapacity:4096},
       resources:{poolBeforeClose:{size:4,pending:0,active:0},
         poolAfterClose:{size:0,idle:0,active:0,pending:0,connecting:0},
         memoryTimeline,memoryTrend,progressTimeline,progressEvidence}}
@@ -94,16 +107,7 @@ test('reject stale, shortened, duplicate, secret-bearing or forged release evide
 });
 
 test('verified TLS write evidence cannot be replaced by local or forged TLS checks',()=>{
-  const checks={trustedIdentity:true,unrelatedCaRejected:true,
-    wrongHostnameRejected:true,invalidPasswordRejected:true,
-    serverRequiresTls:true,restrictedDdlRejected:true};
-  const tlsSample=()=>{
-    const report=structuredClone(sample());
-    report.environment.transport='verified-tls';
-    report.environment.clientPrincipal='nublox_write_test';
-    report.environment.tlsChecks={...checks};
-    return report;
-  };
+  const tlsSample=()=>sample('push','0','verified-tls');
   assert.equal(validateWriteSoakEvidence(tlsSample(),
     {...ctx,transport:'verified-tls'}).transport,'verified-tls');
   assert.equal(selectWriteSoakReport(['mysql-write-soak-tls-12345.json'],runId,
@@ -111,7 +115,7 @@ test('verified TLS write evidence cannot be replaced by local or forged TLS chec
   assert.throws(()=>validateWriteSoakEvidence(tlsSample(),ctx));
   assert.throws(()=>validateWriteSoakEvidence(sample(),
     {...ctx,transport:'verified-tls'}));
-  for(const key of Object.keys(checks)){
+  for(const key of Object.keys(tlsChecks)){
     const modified=tlsSample();
     modified.environment.tlsChecks[key]=false;
     assert.throws(()=>validateWriteSoakEvidence(modified,
@@ -146,4 +150,55 @@ test('write-soak evidence rejects long-duration SQL stagnation',()=>{
   assert.throws(()=>validateWriteSoakEvidence(report,{
     ...ctx,event:'schedule'
   }),/gap without confirmed progress/);
+});
+
+function runVerifier(directory,{event='workflow_dispatch',hours,transport}){
+  return spawnSync(process.execPath,[
+    fileURLToPath(new URL('./verify-write-soak-evidence.mjs',import.meta.url)),join(directory,'reports')
+  ],{
+    cwd:directory,encoding:'utf8',
+    env:{...process.env,GITHUB_EVENT_NAME:event,GITHUB_SHA:revision,GITHUB_RUN_ID:runId,
+      NUBLOX_ENDURANCE_HOURS:hours,NUBLOX_WRITE_SOAK_PROFILE:transport}
+  });
+}
+
+test('CLI reads complete 24-hour and 72-hour TLS evidence above the smoke file limit',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'nublox-write-soak-size-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const reports=join(dir,'reports');
+  mkdirSync(reports);
+  for(const hours of ['24','72']){
+    await t.test(hours+'-hour retained report',subtest=>{
+      const expected={event:'workflow_dispatch',hours,transport:'verified-tls'};
+      const report=sample(expected.event,hours,expected.transport);
+      const verified=validateWriteSoakEvidence(report,{revision,runId,...expected});
+      const serialized=JSON.stringify(report,null,2)+'\n';
+      const size=Buffer.byteLength(serialized);
+      assert.ok(size>256*1024);
+      writeFileSync(join(reports,'mysql-write-soak-tls-'+runId+'.json'),serialized);
+      const result=runVerifier(dir,expected);
+      subtest.diagnostic('Synthetic report: '+size+' bytes');
+      assert.equal(result.status,0,result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout),verified);
+    });
+  }
+});
+
+test('CLI rejects oversized input for smoke and extended write-soak profiles',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'nublox-write-soak-limit-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const reports=join(dir,'reports');
+  mkdirSync(reports);
+  const filename=join(reports,'mysql-write-soak-tls-'+runId+'.json');
+  const transport='verified-tls';
+  for(const [event,hours,size] of [['push','0',256*1024+1],
+    ['workflow_dispatch','72',4*1024*1024+1]]){
+    const json=JSON.stringify(sample(event,hours,transport));
+    assert.ok(Buffer.byteLength(json)<size);
+    writeFileSync(filename,json+' '.repeat(size-Buffer.byteLength(json)));
+    const result=runVerifier(dir,{event,hours,transport});
+    assert.equal(result.status,1);
+    assert.match(result.stderr,/Independent MySQL write-soak evidence verification failed/);
+    assert.equal(result.stdout,'');
+  }
 });
