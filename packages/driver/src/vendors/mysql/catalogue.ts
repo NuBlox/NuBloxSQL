@@ -20,8 +20,10 @@ export interface MysqlSchemaPage {
   readonly nextOffset:number|null;
 }
 
-const SQL='SELECT SCHEMA_NAME, DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME '+
-  'FROM INFORMATION_SCHEMA.SCHEMATA ORDER BY CAST(SCHEMA_NAME AS BINARY) LIMIT ? OFFSET ?';
+const SCHEMA_FIELDS=['SCHEMA_NAME','DEFAULT_CHARACTER_SET_NAME','DEFAULT_COLLATION_NAME']
+  .map(catalogueUtf8Field).join(', ');
+const SQL='SELECT '+SCHEMA_FIELDS+
+  ' FROM INFORMATION_SCHEMA.SCHEMATA ORDER BY CAST(SCHEMA_NAME AS BINARY) LIMIT ? OFFSET ?';
 
 /** A bounded read of the catalogue visible to this authenticated session.
  * Uses one existing native prepared operation; no privileged connection,
@@ -47,10 +49,11 @@ export async function listMysqlSchemas(
   const schemas:MysqlSchema[]=[];
   const names=new Set<string>();
   for(const row of rows){
-    if(!Array.isArray(row)||row.length!==3||
-       !row.every(v=>typeof v==='string'&&v.length>0))
+    if(!Array.isArray(row)||row.length!==3)
       throw fail('PROTOCOL_ERROR','Invalid MySQL schema catalogue row');
-    const [name,defaultCharacterSet,defaultCollation]=row as [string,string,string];
+    const [name,defaultCharacterSet,defaultCollation]=row.map(decodeCatalogueUtf8);
+    if(!catalogueText(name)||!catalogueText(defaultCharacterSet)||!catalogueText(defaultCollation))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL schema catalogue row');
     if(names.has(name))throw fail('PROTOCOL_ERROR','Duplicate MySQL schema catalogue name');
     names.add(name);
     schemas.push(Object.freeze({name,defaultCharacterSet,defaultCollation}));
@@ -237,8 +240,13 @@ export interface MysqlIndexPage {
   readonly components:readonly MysqlIndexComponent[];
   readonly nextOffset:number|null;
 }
-const INDEX_SQL='SELECT TABLE_SCHEMA, TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, EXPRESSION, NON_UNIQUE, INDEX_TYPE, COLLATION, SUB_PART, IS_VISIBLE '+
-  'FROM INFORMATION_SCHEMA.STATISTICS WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
+const INDEX_FIELDS=[
+  ...['TABLE_SCHEMA','TABLE_NAME','INDEX_NAME','COLUMN_NAME','EXPRESSION','INDEX_TYPE','COLLATION','IS_VISIBLE']
+    .map(catalogueUtf8Field),
+  'SEQ_IN_INDEX','NON_UNIQUE','SUB_PART'
+].join(', ');
+const INDEX_SQL='SELECT '+INDEX_FIELDS+
+  ' FROM INFORMATION_SCHEMA.STATISTICS WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
   'AND CAST(TABLE_NAME AS BINARY)=CAST(? AS BINARY) ORDER BY CAST(INDEX_NAME AS BINARY), SEQ_IN_INDEX LIMIT ? OFFSET ?';
 
 /** Exact catalogue names, privilege-scoped, no snapshot or temporary-table claim. */
@@ -252,7 +260,8 @@ export async function listMysqlIndexes(
   for(const row of rows){
     if(!Array.isArray(row)||row.length!==11)
       throw fail('PROTOCOL_ERROR','Invalid MySQL index catalogue row');
-    const [owner,object,name,sequence,column,expression,nonUnique,kind,direction,prefix,visible]=row;
+    const [owner,object,name,column,expression,kind,direction,visible]=row.slice(0,8).map(decodeCatalogueUtf8);
+    const [sequence,nonUnique,prefix]=row.slice(8);
     const position=positiveCatalogueInteger(sequence);
     const prefixLength=prefix===null?null:positiveCatalogueInteger(prefix);
     if(owner!==schema||object!==table||!catalogueText(name)||position===null||
@@ -354,11 +363,12 @@ export interface MysqlKeyPage {
   readonly nextOffset: number | null;
 }
 
-const KEY_SELECT = [
-  'SELECT TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION, COLUMN_NAME,',
-  'REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME, POSITION_IN_UNIQUE_CONSTRAINT',
-  'FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE',
-].join(' ');
+const KEY_FIELDS = [
+  ...['TABLE_SCHEMA','TABLE_NAME','CONSTRAINT_NAME','COLUMN_NAME',
+    'REFERENCED_TABLE_SCHEMA','REFERENCED_TABLE_NAME','REFERENCED_COLUMN_NAME'].map(catalogueUtf8Field),
+  'ORDINAL_POSITION','POSITION_IN_UNIQUE_CONSTRAINT'
+].join(', ');
+const KEY_SELECT = 'SELECT ' + KEY_FIELDS + ' FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE';
 
 const KEY_SQL = [
   KEY_SELECT,
@@ -397,7 +407,9 @@ export async function listMysqlKeys(
 function parseMysqlKeyComponent(row: unknown): MysqlKeyComponent {
   if (!Array.isArray(row) || row.length !== 9)
     throw fail('PROTOCOL_ERROR', 'Invalid MySQL key catalogue row');
-  const [owner, object, name, ordinal, column, targetSchema, targetTable, targetColumn, targetOrdinal] = row;
+  const [owner, object, name, column, targetSchema, targetTable, targetColumn] =
+    row.slice(0, 7).map(decodeCatalogueUtf8);
+  const [ordinal, targetOrdinal] = row.slice(7);
   const position = positiveCatalogueInteger(ordinal);
   if (!catalogueText(owner) || !catalogueText(object) || !catalogueText(name) || !catalogueText(column) || position === null)
     throw fail('PROTOCOL_ERROR', 'Invalid MySQL key catalogue row');
@@ -449,9 +461,12 @@ export interface MysqlConstraintPage {
   readonly nextOffset: number | null;
 }
 
+const CONSTRAINT_FIELDS = [
+  't.TABLE_SCHEMA','t.TABLE_NAME','t.CONSTRAINT_NAME','t.CONSTRAINT_TYPE',
+  't.ENFORCED','c.CHECK_CLAUSE','r.UPDATE_RULE','r.DELETE_RULE'
+].map(catalogueUtf8Field).join(', ');
 const CONSTRAINT_SQL = [
-  'SELECT t.TABLE_SCHEMA, t.TABLE_NAME, t.CONSTRAINT_NAME, t.CONSTRAINT_TYPE,',
-  't.ENFORCED, c.CHECK_CLAUSE, r.UPDATE_RULE, r.DELETE_RULE',
+  'SELECT ' + CONSTRAINT_FIELDS,
   'FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS t',
   'LEFT JOIN INFORMATION_SCHEMA.CHECK_CONSTRAINTS c',
   "ON t.CONSTRAINT_TYPE='CHECK' AND CAST(c.CONSTRAINT_SCHEMA AS BINARY)=CAST(t.CONSTRAINT_SCHEMA AS BINARY)",
@@ -482,7 +497,7 @@ export async function listMysqlConstraints(
   for (const row of rows) {
     if (!Array.isArray(row) || row.length !== 8)
       throw fail('PROTOCOL_ERROR', 'Invalid MySQL constraint catalogue row');
-    const [owner, object, name, type, enforced, clause, update, remove] = row;
+    const [owner, object, name, type, enforced, clause, update, remove] = row.map(decodeCatalogueUtf8);
     if (owner !== schema || object !== table || !catalogueText(name))
       throw fail('PROTOCOL_ERROR', 'Invalid MySQL constraint catalogue identity');
 
