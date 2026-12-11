@@ -1,3 +1,4 @@
+import {mysqlTextStream,type MysqlTextStreamSession,type MysqlTextStreamVisitor} from '../vendors/mysql/text-stream.js';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {fail} from './errors.js';
 import {validDeadline,type OperationOptions} from './resources.js';
@@ -55,7 +56,7 @@ export interface DatabasePool {
   withConnection<T>(work:(session:PooledRelationalSession)=>Promise<T>):Promise<T>;
   close():Promise<void>;
 }
-export interface PoolSession extends RelationalSession {
+export interface PoolSession extends RelationalSession, Partial<MysqlTextStreamSession> {
   /** Vendor-owned non-destructive health check, e.g. MySQL COM_PING. */
   healthCheckForPool(timeoutMs:number):Promise<void>;
   /** Vendor-owned reset of transactions, variables and prepared statements. */
@@ -326,7 +327,12 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
       void promise.then(()=>{pending.delete(promise);},()=>{pending.delete(promise);});
       return promise;
     };
+    const nativeTextStream=activeSession[mysqlTextStream];
     const lease:PooledRelationalSession=Object.freeze({
+      ...(nativeTextStream && {
+        [mysqlTextStream]:(sql:string,visit:MysqlTextStreamVisitor,options?:OperationOptions)=>
+          track(()=>nativeTextStream.call(activeSession,sql,visit,options))
+      }),
       get info(){return activeSession.info;},
       get closed(){return revoked();},
       query:(sql:string,parameters:readonly BindValue[]=[],options:OperationOptions={})=>

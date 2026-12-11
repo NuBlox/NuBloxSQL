@@ -77,3 +77,6 @@ export {listMysqlViewDependencies} from './vendors/mysql/catalogue.js';
 export type {MysqlViewDependency,MysqlViewDependencyPage} from './vendors/mysql/catalogue.js';
 
 export {MysqlLongData} from './vendors/mysql/long-data.js';
+
+export {streamMysqlText} from './vendors/mysql/text-stream.js';
+export type {MysqlTextStreamEvent,MysqlTextStreamSummary,MysqlTextStreamVisitor} from './vendors/mysql/text-stream.js';
