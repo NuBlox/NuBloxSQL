@@ -12,7 +12,7 @@ const consumer=`
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {rootCertificates} from 'node:tls';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,listMysqlViewDependencies,listMysqlViews,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,MysqlTime,MysqlDate,MysqlDateTime,MysqlLongData,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlStorageEngines,listMysqlInnoDbTablespaces,listMysqlInnoDbTableStorage,listMysqlRoles,readMysqlAccountIdentity,readMysqlServerConfiguration,readMysqlEffectiveGrants,readMysqlPrivilegeGrants,listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,listMysqlViewDependencies,listMysqlViews,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,MysqlJson,MysqlTime,MysqlDate,MysqlDateTime,MysqlLongData,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlStorageEngines,listMysqlInnoDbTablespaces,listMysqlInnoDbTableStorage,listMysqlRoles,readMysqlAccountIdentity,readMysqlServerConfiguration,readMysqlEffectiveGrants,readMysqlPrivilegeGrants,listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
@@ -48,6 +48,8 @@ if(process.env.NUBLOX_LIVE_MYSQL_TLS==='1'){
         new MysqlDate('2024-02-29'),new MysqlDateTime('2024-02-29 12:34:56.123456')
       ]);
       assert.deepEqual(dates.rowValues,[['2024-02-29','2024-02-29 12:34:56.123456']]);
+      const document=await session.query('SELECT JSON_TYPE(?), JSON_TYPE(?)',[new MysqlJson('null'),null]);
+      assert.deepEqual(document.rowValues,[['NULL',null]]);
       const blob=new MysqlLongData(2,async function*(){yield new Uint8Array([0,255]);});
       const statement=await session.prepare('SELECT CAST(? AS DECIMAL(17,3)), CAST(? AS BINARY)');
       try{

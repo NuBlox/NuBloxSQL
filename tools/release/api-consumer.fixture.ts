@@ -26,7 +26,7 @@ type _PoolArgument=Assert<Equal<Parameters<typeof createDatabasePool>[0],Databas
 type _PoolOptions=Assert<Equal<Parameters<typeof createDatabasePool>[1],PoolOptions>>;
 type _PoolResult=Assert<Equal<ReturnType<typeof createDatabasePool>,DatabasePool>>;
 type _TargetSecurity=Assert<Equal<MysqlTarget['security'],'verified-tls'|'isolated-local'>>;
-type _Values=Assert<Equal<BindValue,null|boolean|string|number|bigint|Uint8Array|MysqlDecimal|MysqlLongData|MysqlDate|MysqlDateTime|MysqlTime>>;
+type _Values=Assert<Equal<BindValue,null|boolean|string|number|bigint|Uint8Array|MysqlDecimal|MysqlJson|MysqlLongData|MysqlDate|MysqlDateTime|MysqlTime>>;
 type _Rows=Assert<Equal<QueryResult['rowValues'],unknown[][]|undefined>>;
 type _AffectedRows=Assert<Equal<QueryResult['affectedRows'],number|bigint>>;
 type _InsertId=Assert<Equal<QueryResult['insertId'],number|bigint>>;
@@ -284,7 +284,7 @@ async function sessionStateUsage(session:RelationalSession,lease:PooledRelationa
 }
 void sessionStateUsage;
 
-import {MysqlDecimal} from '@nublox/driver';
+import {MysqlDecimal,MysqlJson} from '@nublox/driver';
 import {MysqlDate,MysqlDateTime,MysqlTime} from '@nublox/driver';
 async function calendarUsage(session:RelationalSession) {
   const values:readonly BindValue[]=[
@@ -309,6 +309,13 @@ async function decimalBindingUsage(session:RelationalSession){
   new MysqlDecimal(123.001);
 }
 void decimalBindingUsage;
+async function jsonBindingUsage(session:RelationalSession){
+  const value:BindValue=new MysqlJson('{"id":18446744073709551615}');
+  await session.query('SELECT CAST(? AS JSON)',[value]);
+  // @ts-expect-error JSON bindings take serialized text
+  new MysqlJson({id:1});
+}
+void jsonBindingUsage;
 
 import {insertMysqlRows,type MysqlInsertTarget} from '@nublox/driver';
 async function bulkInsertUsage(session:RelationalSession,lease:PooledRelationalSession){
