@@ -599,9 +599,11 @@ up the disposable fixture only after collecting the evidence.
 
 The durable writer and its independent evidence validator accept the same
 extended durations only for an explicit verified-TLS workflow dispatch.
-The existing writer fixture requirements, transaction and rollback checks,
-and memory and progress guardrails still apply. The configured hosted
-workflow offers one- and two-hour dispatches with a 140-minute job timeout.
+The independent verifier sizes its bounded input from the selected
+profile's 30-second memory and progress timelines. The writer fixture
+requirements, transaction and rollback checks, and memory and progress
+guardrails still apply. The configured hosted workflow offers one- and
+two-hour dispatches with a 140-minute job timeout.
 A persistent approved executor is required for the longer profiles. An
 endurance claim requires a completed run and retained integrity and
 resource evidence. See [GitHub Actions limits](https://docs.github.com/en/actions/reference/limits).
