@@ -476,12 +476,19 @@ async function serverConfigurationUsage(lease:PooledRelationalSession) {
 }
 void serverConfigurationUsage;
 
-import {listMysqlViewDependencies,type MysqlViewDependencyPage} from '@nublox/driver';
+import {listMysqlViewDependencies,listMysqlViews,type MysqlView,type MysqlViewDependencyPage,type MysqlViewPage} from '@nublox/driver';
 async function viewDependencyUsage(lease:PooledRelationalSession) {
  const page:MysqlViewDependencyPage=await listMysqlViewDependencies(lease,'app','reports','outgoing',timeout);
  void page.dependencies;
 }
 void viewDependencyUsage;
+
+async function viewDeclarationUsage(lease:PooledRelationalSession) {
+ const page:MysqlViewPage=await listMysqlViews(lease,'app',{...timeout,limit:8});
+ const view:MysqlView|undefined=page.views[0];
+ return view?.checkOption;
+}
+void viewDeclarationUsage;
 
 import {MysqlLongData} from '@nublox/driver';
 async function longDataUsage(lease:PooledRelationalSession) {

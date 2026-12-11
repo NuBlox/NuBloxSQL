@@ -1423,6 +1423,63 @@ export async function readMysqlServerConfiguration(
   });
 }
 
+export interface MysqlView {
+  readonly schema: string;
+  readonly name: string;
+  readonly checkOption: 'NONE' | 'LOCAL' | 'CASCADED';
+  readonly securityType: 'DEFINER' | 'INVOKER';
+  /** Server-reported view updatability. Grants and insertability are separate. */
+  readonly updatable: boolean;
+  readonly characterSetClient: string;
+  readonly collationConnection: string;
+}
+
+export interface MysqlViewPage {
+  readonly views: readonly MysqlView[];
+  readonly nextOffset: number | null;
+}
+
+const VIEW_DECLARATION_FIELDS = [
+  'TABLE_SCHEMA', 'TABLE_NAME', 'CHECK_OPTION', 'SECURITY_TYPE',
+  'IS_UPDATABLE', 'CHARACTER_SET_CLIENT', 'COLLATION_CONNECTION'
+].map(catalogueUtf8Field).join(', ');
+const VIEW_DECLARATION_SQL = 'SELECT ' + VIEW_DECLARATION_FIELDS +
+  ' FROM INFORMATION_SCHEMA.VIEWS WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY)' +
+  ' ORDER BY CAST(TABLE_NAME AS BINARY) LIMIT ? OFFSET ?';
+
+/** List view declarations the authenticated MySQL session can see in an exact schema. */
+export async function listMysqlViews(
+  session: RelationalSession | PooledRelationalSession,
+  schema: string,
+  options: MysqlSchemaPageOptions = {}
+): Promise<MysqlViewPage> {
+  const {rows, limit, offset} = await readMysqlCatalogue(session, [schema], options, VIEW_DECLARATION_SQL);
+  const views: MysqlView[] = [];
+  const names = new Set<string>();
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 7)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL view declaration row');
+    const [owner, name, checkOption, securityType, updatable, characterSetClient, collationConnection] =
+      row.map(decodeCatalogueUtf8);
+    if (owner !== schema || !catalogueText(name) ||
+        (checkOption !== 'NONE' && checkOption !== 'LOCAL' && checkOption !== 'CASCADED') ||
+        (securityType !== 'DEFINER' && securityType !== 'INVOKER') ||
+        (updatable !== 'YES' && updatable !== 'NO') ||
+        !catalogueText(characterSetClient) || !catalogueText(collationConnection))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL view declaration row');
+    if (names.has(name)) throw fail('PROTOCOL_ERROR','Duplicate MySQL view declaration');
+    names.add(name);
+    views.push(Object.freeze({
+      schema, name, checkOption, securityType, updatable: updatable === 'YES',
+      characterSetClient, collationConnection
+    }));
+  }
+  return Object.freeze({
+    views: Object.freeze(views.slice(0, limit)),
+    nextOffset: catalogueNextOffset(views.length, limit, offset)
+  });
+}
+
 export interface MysqlViewDependency {
   readonly viewSchema: string;
   readonly viewName: string;

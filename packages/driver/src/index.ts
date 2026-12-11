@@ -73,8 +73,8 @@ export type {MysqlPrivilegeGrant,MysqlPrivilegeScope} from './vendors/mysql/gran
 export {readMysqlServerConfiguration} from './vendors/mysql/catalogue.js';
 export type {MysqlServerConfiguration} from './vendors/mysql/catalogue.js';
 
-export {listMysqlViewDependencies} from './vendors/mysql/catalogue.js';
-export type {MysqlViewDependency,MysqlViewDependencyPage} from './vendors/mysql/catalogue.js';
+export {listMysqlViewDependencies,listMysqlViews} from './vendors/mysql/catalogue.js';
+export type {MysqlView,MysqlViewDependency,MysqlViewDependencyPage,MysqlViewPage} from './vendors/mysql/catalogue.js';
 
 export {MysqlLongData} from './vendors/mysql/long-data.js';
 
