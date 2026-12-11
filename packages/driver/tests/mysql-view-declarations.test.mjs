@@ -30,7 +30,7 @@ test('view pages bind the exact schema, forward options and reject invalid decla
 
 const tls=process.env.NUBLOX_LIVE_MYSQL_TLS==='1';
 const live=tls||process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
-live('native view declarations match MySQL and honour its per-view catalogue visibility',async()=>{
+live('native view declarations match MySQL and preserve binary view-name order',async context=>{
  const target={engine:'mysql',host:'127.0.0.1',database:'nublox_test',
   user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
   ...(tls?{port:Number(process.env.MYSQL_TLS_PORT||3307),security:'verified-tls',
@@ -39,10 +39,7 @@ live('native view declarations match MySQL and honour its per-view catalogue vis
  const db=await connectDatabase(target);
  const suffix=randomBytes(5).toString('hex');
  const schema='nbx_views_'+suffix;
- const user='nbx_views_reader_'+suffix;
- const account="'"+user+"'@'%'";
- const password=randomBytes(24).toString('hex');
- let createdSchema=false,createdUser=false;
+ let createdSchema=false;
  try{
   await db.queryText('CREATE DATABASE '+schema);
   createdSchema=true;
@@ -67,21 +64,24 @@ live('native view declarations match MySQL and honour its per-view catalogue vis
    {schema,name:'z_résumé',checkOption:'NONE',securityType:'DEFINER',updatable:false,
     characterSetClient:'utf8mb4',collationConnection:'utf8mb4_0900_as_cs'}
   ]);
-  await db.queryText('CREATE USER '+account+" IDENTIFIED BY '"+password+"'"+(tls?' REQUIRE SSL':''));
-  createdUser=true;
-  await db.queryText('GRANT SELECT, SHOW VIEW ON '+schema+'.a_local TO '+account);
-  await db.queryText('GRANT SELECT ON '+schema+'.b_cascaded TO '+account);
-  const restricted=await connectDatabase({...target,database:undefined,user,password});
-  try{
-   // MySQL exposes declarations for both granted views, including SELECT-only.
-   assert.deepEqual(await listMysqlViews(restricted,schema),{views:first.views,nextOffset:null});
-  }finally{await restricted.close();}
+  // A fresh caching_sha2_password account requires verified TLS for full authentication.
+  await context.test('verified TLS restricted user sees only granted view declarations',{skip:!tls},async()=>{
+   const user='nbx_views_reader_'+suffix;
+   const account="'"+user+"'@'%'";
+   const password=randomBytes(24).toString('hex');
+   await db.queryText('CREATE USER '+account+" IDENTIFIED BY '"+password+"' REQUIRE SSL");
+   try{
+    await db.queryText('GRANT SELECT, SHOW VIEW ON '+schema+'.a_local TO '+account);
+    await db.queryText('GRANT SELECT ON '+schema+'.b_cascaded TO '+account);
+    const restricted=await connectDatabase({...target,database:undefined,user,password});
+    try{
+     // MySQL exposes declarations for both granted views, including SELECT-only.
+     assert.deepEqual(await listMysqlViews(restricted,schema),{views:first.views,nextOffset:null});
+    }finally{await restricted.close();}
+   }finally{await db.queryText('DROP USER '+account);}
+  });
  }finally{
-  try{
-   if(createdUser)await db.queryText('DROP USER '+account);
-  }finally{
-   try{if(createdSchema)await db.queryText('DROP DATABASE '+schema);}
-   finally{await db.close();}
-  }
+  try{if(createdSchema)await db.queryText('DROP DATABASE '+schema);}
+  finally{await db.close();}
  }
 });
