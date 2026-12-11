@@ -911,19 +911,21 @@ export class MysqlSession implements RelationalSession {
   ):Promise<MysqlTextStreamSummary>{
     this.validateLiteralOptions(options);
     if(typeof visit!=='function')throw fail('INVALID_INPUT','MySQL text stream visitor must be a function');
+    const context={active:true,kind:'text stream' as const};
     try{
-      return await this.serial(()=>this.visitTextResults(sql,visit),options);
+      return await this.serial(()=>this.scope.run(context,()=>this.visitTextResults(sql,visit)),options);
     }catch(error){
       if(error instanceof TextVisitorFailure)throw error.original;
       throw error;
+    }finally{
+      context.active=false;
     }
   }
 
   private async visitTextResults(sql:string,visit:MysqlTextStreamVisitor):Promise<MysqlTextStreamSummary>{
     const command=this.textCommand(sql);
-    const context={active:true,kind:'text stream' as const};
     const deliver=async(event:MysqlTextStreamEvent):Promise<void>=>{
-      try{await this.scope.run(context,()=>visit(event));}
+      try{await visit(event);}
       catch(error){throw new TextVisitorFailure(error);}
       this.assertOpen();
     };
@@ -986,8 +988,6 @@ export class MysqlSession implements RelationalSession {
           this.destroy(error);
       }
       throw error;
-    }finally{
-      context.active=false;
     }
   }
 
