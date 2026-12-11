@@ -1,5 +1,5 @@
 import {setImmediate as yieldToEventLoop} from 'node:timers/promises';
-import {boundMysqlLongData} from './long-data.js';
+import {boundMysqlLongData,validateMysqlLongText} from './long-data.js';
 import {maxMysqlGrantRoles,mysqlGrantRead} from './grants.js';
 import {mysqlDefinitionRead} from './definition.js';
 import net, {type Socket} from 'node:net';
@@ -9,7 +9,7 @@ import {PacketStream} from './protocol/framing.js';
 import {F,cstr,LIMIT,u32,wellFormedUtf16} from './protocol/primitives.js';
 import {greeting,flags,login,sslRequest,authSwitchRequest,cachingSha2AuthMore,authenticationOk,type MysqlGreeting} from './protocol/handshake.js';
 import {assertSupportedAuthPlugin,token} from './auth/plugins.js';
-import {execute,fetchRows,longDataPacket,LONG_DATA_CHUNK_BYTES,validateExecuteParameters} from './protocol/commands.js';
+import {execute,fetchRows,longDataPacket,LONG_DATA_CHUNK_BYTES,LONG_DATA_HEADER_BYTES,validateExecuteParameters} from './protocol/commands.js';
 import {MysqlCursor} from './cursor.js';
 import {cursorRowStream} from '../../core/row-stream.js';
 import {MysqlMaterializationBudget,getMysqlBatchBudget} from './materialization.js';
@@ -331,6 +331,7 @@ export class MysqlSession implements RelationalSession {
         const input=boundMysqlLongData(params[index]);
         if(!input)continue;
         if(!guard)throw fail('PROTOCOL_ERROR','MySQL long-data upload has no operation guard');
+        const decoder=input.encoding==='utf8'?new TextDecoder('utf-8',{fatal:true}):undefined;
         const controller=new AbortController();
         let interruptRead:((error:unknown)=>void)|undefined;
         void guard.interrupted.catch(error=>interruptRead?.(error));
@@ -364,13 +365,16 @@ export class MysqlSession implements RelationalSession {
             remaining-=chunk.byteLength;
             for(let start=0;start<chunk.byteLength;start+=LONG_DATA_CHUNK_BYTES){
               const part=chunk.subarray(start,start+LONG_DATA_CHUNK_BYTES);
+              const packet=longDataPacket(id,index,part);
+              if(decoder)validateMysqlLongText(decoder,packet.subarray(LONG_DATA_HEADER_BYTES));
               this.stream.reset();
               sent=true;
-              await this.send(longDataPacket(id,index,part));
+              await this.send(packet);
             }
           }
           if(remaining!==0)
             throw fail('INVALID_INPUT','MySQL long-data source ended before its declared byte length');
+          if(decoder)validateMysqlLongText(decoder);
         }finally{
           if(!finished){
             controller.abort();

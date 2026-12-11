@@ -152,11 +152,12 @@ export function execute(id:number,params:readonly BindValue[],cursor=false,allow
   let bodyOffset=typeOffset+params.length*2;
   for(let i=0;i<params.length;i++){
     const value=params[i];
+    const stream=allowLongData?boundMysqlLongData(value):undefined;
     let type:number;
     let flag=0;
-    if(allowLongData&&boundMysqlLongData(value)){
-      // MySQL already holds the binary value for this slot.
-      type=T.BLOB;
+    if(stream){
+      // MySQL already holds the data for this slot.
+      type=stream.encoding==='utf8'?T.VAR_STRING:T.BLOB;
     }else if(value===null){
       type=T.NULL;
       packet[bitmapOffset+(i>>3)]|=1<<(i&7);
@@ -223,15 +224,16 @@ export function fetchRows(id:number,count:number):Buffer{
 }
 
 export const LONG_DATA_CHUNK_BYTES=64*1024;
+export const LONG_DATA_HEADER_BYTES=7;
 
 /** COM_STMT_SEND_LONG_DATA payload. MySQL sends no reply to this command. */
 export function longDataPacket(id:number,index:number,chunk:Uint8Array):Buffer {
   if (chunk.byteLength<1 || chunk.byteLength>LONG_DATA_CHUNK_BYTES)
     throw new RangeError('Invalid MySQL long-data packet size');
-  const packet=Buffer.allocUnsafe(7+chunk.byteLength);
+  const packet=Buffer.allocUnsafe(LONG_DATA_HEADER_BYTES+chunk.byteLength);
   packet[0]=0x18;
   packet.writeUInt32LE(id,1);
   packet.writeUInt16LE(index,5);
-  packet.set(chunk,7);
+  packet.set(chunk,LONG_DATA_HEADER_BYTES);
   return packet;
 }

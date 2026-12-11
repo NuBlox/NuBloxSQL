@@ -51,10 +51,14 @@ if(process.env.NUBLOX_LIVE_MYSQL_TLS==='1'){
       const document=await session.query('SELECT JSON_TYPE(?), JSON_TYPE(?)',[new MysqlJson('null'),null]);
       assert.deepEqual(document.rowValues,[['NULL',null]]);
       const blob=new MysqlLongData(2,async function*(){yield new Uint8Array([0,255]);});
-      const statement=await session.prepare('SELECT CAST(? AS DECIMAL(17,3)), CAST(? AS BINARY)');
+      const streamedText=new MysqlLongData(3,async function*(){
+        yield Uint8Array.of(0xe9);
+        yield Uint8Array.of(0x9b,0xaa);
+      },'utf8');
+      const statement=await session.prepare('SELECT CAST(? AS DECIMAL(17,3)), CAST(? AS BINARY), CAST(? AS CHAR)');
       try{
-        const result=await statement.execute([parameter,blob]);
-        assert.deepEqual(result.rowValues,[[exact,Buffer.from([0,255])]]);
+        const result=await statement.execute([parameter,blob,streamedText]);
+        assert.deepEqual(result.rowValues,[[exact,Buffer.from([0,255]),'雪']]);
       }finally{await statement.close();}
       await session.queryText('CREATE TEMPORARY TABLE nbx_package_ack (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, payload INT) AUTO_INCREMENT=9007199254740992');
       const prepared=await session.query('INSERT INTO nbx_package_ack (payload) VALUES (?)',[11]);

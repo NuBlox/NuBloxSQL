@@ -905,7 +905,7 @@ Use `listMysqlCharacterSets` to read each server-supported character set, its de
 
 `listMysqlViewDependencies` lists direct incoming or outgoing dependencies for an exact schema and object name. MySQL exposes base tables and nested views through the same table-usage view. Stored function edges carry a separate `function` label. The result follows the caller's catalogue visibility. MySQL can omit some references from its own metadata, including cross-schema stored function references observed on MySQL 8.4.13. Use `listMysqlDependencies` for direct foreign-key relationships. See [VIEW_TABLE_USAGE](https://dev.mysql.com/doc/refman/8.4/en/information-schema-view-table-usage-table.html) and [VIEW_ROUTINE_USAGE](https://dev.mysql.com/doc/refman/8.4/en/information-schema-view-routine-usage-table.html).
 
-### Streamed prepared BLOB parameters
+### Streamed prepared BLOB and UTF-8 text parameters
 
 Use `new MysqlLongData(byteLength, source)` to bind a binary value using native
 `COM_STMT_SEND_LONG_DATA`. The source receives an `AbortSignal` and returns
@@ -915,13 +915,36 @@ declared length, enforces a combined prepared-command budget of 32 MiB and
 writes at most 64 KiB of data per native long-data packet. The source may
 yield up to 65,536 chunks per parameter.
 
+Pass `'utf8'` as the third argument to send text using the native
+string parameter type. Supply UTF-8 bytes and keep the connection's
+client character set at `utf8mb4`, the driver's default. The driver
+validates UTF-8 across both source chunk boundaries and packet boundaries.
+MySQL applies the target expression's and column's character set rules.
+`session.info.capabilities` exposes `mysql.prepared-long-text` for this
+driver facility.
+
+For example, the two chunks below split one UTF-8 character across a
+source boundary.
+
+```js
+import {MysqlLongData} from '@nublox/driver';
+const caption = new MysqlLongData(3, async function* (signal) {
+  signal.throwIfAborted();
+  yield Uint8Array.of(0xe9);
+  yield Uint8Array.of(0x9b, 0xaa);
+}, 'utf8');
+await db.query('INSERT INTO photos (caption) VALUES (?)', [caption]);
+```
+
 Pass the value to a native prepared materialized query or explicit prepared
 statement. A pooled lease and managed transaction may use the same binding.
-For cursors and prepared batches, supply ordinary byte-array bindings.
-Use an empty byte array for an empty BLOB. The source should react to
-cancellation and avoid using the same connection while uploading.
+For cursors and prepared batches, supply inline text or byte-array bindings.
+Bind an empty string for empty text and an empty byte array for an empty BLOB.
+The source should react to cancellation and avoid using the same connection
+while uploading.
 
 The operation deadline includes upload time. An interrupted partial upload
 retires the physical connection, preventing reuse of a statement with
 unknown buffered state. The driver never automatically retries the SQL.
-See [MySQL COM_STMT_SEND_LONG_DATA](https://dev.mysql.com/doc/dev/mysql-server/8.4.11/page_protocol_com_stmt_send_long_data.html).
+See [MySQL COM_STMT_SEND_LONG_DATA](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_com_stmt_send_long_data.html)
+and [connection character sets](https://dev.mysql.com/doc/refman/8.4/en/charset-connection.html).

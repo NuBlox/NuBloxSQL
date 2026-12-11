@@ -521,5 +521,10 @@ async function longDataUsage(lease:PooledRelationalSession) {
   yield new Uint8Array([7,8]);
  });
  await lease.query('INSERT INTO files (payload) VALUES (?)',[data],timeout);
+ const text:BindValue=new MysqlLongData(3,async function*(signal) {
+  signal.throwIfAborted();
+  yield Uint8Array.of(0xe9,0x9b,0xaa);
+ },'utf8');
+ await lease.query('INSERT INTO files (caption) VALUES (?)',[text],timeout);
 }
 void longDataUsage;
