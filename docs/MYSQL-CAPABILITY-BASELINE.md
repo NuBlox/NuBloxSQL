@@ -290,6 +290,14 @@ and [MySQL implicit commits](https://dev.mysql.com/doc/refman/8.4/en/implicit-co
 
 `readMysqlServerConfiguration` reads a fixed set of settings using the caller's connection. It reports server table-name case handling, read-only flags, the global default storage engine, InnoDB file-per-table policy, the session packet limit and the session primary-key policy. The driver can impose a lower packet limit. Read-only settings describe current configuration, and write authorization still depends on grants and the operation. The query requests no paths, credentials or arbitrary system variables. See [MySQL server system variables](https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html).
 
+### MySQL catalogue result character sets
+
+Schema, index, key, constraint and foreign-key dependency discovery preserve
+catalogue names and the server's rendered expressions across session result
+character sets. Their native prepared reads project catalogue text as UTF-8
+binary values and leave the caller's character-set settings in effect.
+[MySQL connection character sets](https://dev.mysql.com/doc/refman/8.4/en/charset-connection.html)
+
 ### Native MySQL view declarations
 
 `listMysqlViews(session, schema, options?)` returns an immutable page of

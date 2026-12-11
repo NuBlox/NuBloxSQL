@@ -1,8 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {listMysqlSchemas,listMysqlTables,listMysqlColumns,connectDatabase,createDatabasePool} from '../dist/index.js';
 
-const tuple=name=>[name,'utf8mb4','utf8mb4_bin'];
+const catalogueWireRow=row=>row.map(value=>typeof value==='string'?Buffer.from(value):value);
+const tuple=name=>catalogueWireRow([name,'utf8mb4','utf8mb4_bin']);
 const fake=rows=>{
  const calls=[];
  return {calls,session:{info:{engine:'mysql'},query:async(...args)=>{
@@ -32,7 +35,8 @@ test('schema discovery validates page bounds before native SQL and rejects malfo
  assert.equal(calls.length,0);
  await assert.rejects(listMysqlSchemas({...session,info:{engine:'other'}}),e=>e.code==='UNSUPPORTED_ENGINE');
  assert.equal(calls.length,0);
- for(const rows of [undefined,[['a',null,'x']],[['a','b']],[tuple('a'),tuple('a')],[tuple('a'),tuple('b'),tuple('c')]]){
+ for(const rows of [undefined,[catalogueWireRow(['a',null,'x'])],[[Buffer.from('a'),Buffer.from('b')]],
+  [tuple(Buffer.from([0xff]))],[tuple('a'),tuple('a')],[tuple('a'),tuple('b'),tuple('c')]]){
   await assert.rejects(listMysqlSchemas(fake(rows).session,{limit:1}),e=>e.code==='PROTOCOL_ERROR');
  }
  assert.deepEqual(await listMysqlSchemas(session),{schemas:[],nextOffset:null});
@@ -221,7 +225,8 @@ live('declared columns preserve invisible and generated attributes under binary 
 });
 
 import {listMysqlIndexes} from '../dist/index.js';
-const part=(name,position,column='id',expression=null)=>['app','items',name,position,column,expression,0n,'BTREE','A',null,'YES'];
+const part=(name,position,column='id',expression=null)=>
+ catalogueWireRow(['app','items',name,column,expression,'BTREE','A','YES',position,0n,null]);
 test('index discovery binds names, paginates key parts and validates results',async()=>{
  const {session,calls}=fake([part('idx',1n),part('idx',2n,null,'(id + 1)')]);
  const page=await listMysqlIndexes(session,'app','items',{limit:1});
@@ -267,9 +272,9 @@ live('native index key parts match server metadata across pages',async()=>{
 import {listMysqlKeys} from '../dist/index.js';
 
 test('key discovery binds exact identities and preserves immutable composite references',async()=>{
- const primary=['app','items','PRIMARY',1n,'id',null,null,null,null];
- const foreign=['app','items','parent_fk',2,'tenant','other','parent','tenant_id',1n];
- const {session,calls}=fake([primary,foreign]);
+ const primary=['app','items','PRIMARY','id',null,null,null,1n,null];
+ const foreign=['app','items','parent_fk','tenant','other','parent','tenant_id',2,1n];
+ const {session,calls}=fake([primary,foreign].map(catalogueWireRow));
  const signal=new AbortController().signal;
  const page=await listMysqlKeys(session,'app','items',{limit:1,offset:4,timeoutMs:500,signal});
  assert.deepEqual(calls[0][1],['app','items',2,4]);
@@ -282,7 +287,7 @@ test('key discovery binds exact identities and preserves immutable composite ref
   Object.isFrozen(result.components[1])&&Object.isFrozen(result.components[1].reference));
  for(const rows of [[primary,primary],[[...foreign.slice(0,8),0]],[[...foreign.slice(0,6),null,...foreign.slice(7)]],
    [['other',...primary.slice(1)]],[[...primary.slice(0,2),'unique_key',...primary.slice(3)]]]){
-  await assert.rejects(listMysqlKeys(fake(rows).session,'app','items'),e=>e.code==='PROTOCOL_ERROR');
+  await assert.rejects(listMysqlKeys(fake(rows.map(catalogueWireRow)).session,'app','items'),e=>e.code==='PROTOCOL_ERROR');
  }
  await assert.rejects(listMysqlKeys(session,'app','items',{limit:1,offset:1_000_000}),e=>e.code==='RESOURCE_LIMIT');
  assert.deepEqual(await listMysqlKeys(fake([]).session,'app','missing'),{components:[],nextOffset:null});
@@ -326,7 +331,7 @@ test('constraint discovery validates details and keeps same-name constraints of 
  const check=['app','items','shared','CHECK','NO','(`id` > 0)',null,null];
  const unique=['app','items','shared','UNIQUE','YES',null,null,null];
  const fk=['app','items','parent','FOREIGN KEY','YES',null,'CASCADE','SET NULL'];
- const {session,calls}=fake([fk,check,unique]);
+ const {session,calls}=fake([fk,check,unique].map(catalogueWireRow));
  const page=await listMysqlConstraints(session,'app','items',{limit:2});
  assert.deepEqual(calls[0][1],['app','items',3,0]);
  assert.deepEqual(page,{constraints:[
@@ -337,9 +342,10 @@ test('constraint discovery validates details and keeps same-name constraints of 
  assert.equal((await listMysqlConstraints(session,'app','items')).constraints.length,3);
  for(const rows of [[unique,unique],[[...fk.slice(0,7),null]],
    [[...unique.slice(0,4),'NO',null,null,null]]]){
-  await assert.rejects(listMysqlConstraints(fake(rows).session,'app','items'),e=>e.code==='PROTOCOL_ERROR');
+  await assert.rejects(listMysqlConstraints(fake(rows.map(catalogueWireRow)).session,'app','items'),e=>e.code==='PROTOCOL_ERROR');
  }
- const missing=await listMysqlConstraints(fake([['app','items','parent','FOREIGN KEY','YES',null,null,null]]).session,'app','items');
+ const missing=await listMysqlConstraints(fake([catalogueWireRow(
+  ['app','items','parent','FOREIGN KEY','YES',null,null,null])]).session,'app','items');
  assert.equal(missing.constraints[0].actions,null);
 });
 
@@ -371,8 +377,65 @@ live('native constraint discovery preserves checks and referential actions',asyn
 
 import {listMysqlDependencies} from '../dist/index.js';
 
+const tlsCatalogue=process.env.NUBLOX_LIVE_MYSQL_TLS==='1';
+const liveCharset=tlsCatalogue||process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
+liveCharset('native catalogue preserves Unicode under MySQL result charset conversion',async context=>{
+ const connection=tlsCatalogue?{...target,port:Number(process.env.MYSQL_TLS_PORT||3307),
+  security:'verified-tls',serverName:'localhost',ca:readFileSync(process.env.NUBLOX_TLS_CA_FILE,'utf8')}:target;
+ const db=await connectDatabase(connection);
+ const schema='nbx_catalogue_ж_'+randomBytes(5).toString('hex');
+ const source='ребёнок';
+ const parent='родитель';
+ let created=false;
+ const reads=[
+  ['schema',async()=>(await listMysqlSchemas(db,{limit:256})).schemas.find(entry=>entry.name===schema)],
+  ['indexes',()=>listMysqlIndexes(db,schema,source)],
+  ['keys',()=>listMysqlKeys(db,schema,source)],
+  ['constraints',()=>listMysqlConstraints(db,schema,source)],
+  ['outbound dependencies',()=>listMysqlDependencies(db,schema,source,'outgoing')],
+  ['inbound dependencies',()=>listMysqlDependencies(db,schema,parent,'incoming')]
+ ];
+ try{
+  await db.queryText('CREATE DATABASE `'+schema+'`');
+  created=true;
+  await db.queryText('CREATE TABLE `'+schema+'`.`'+parent+'` (`ключ` INT PRIMARY KEY)');
+  await db.queryText('CREATE TABLE `'+schema+'`.`'+source+'` ('+
+   '`номер` INT PRIMARY KEY, `ключ` INT, `название` VARCHAR(40), '+
+   'CONSTRAINT `связь` FOREIGN KEY (`ключ`) REFERENCES `'+schema+'`.`'+parent+'` (`ключ`) ON DELETE CASCADE, '+
+   "CONSTRAINT `проверка` CHECK (`название` <> _utf8mb4'特'), INDEX `функция` ((`ключ` + 1)))");
+  const expected=[];
+  for(const [,read] of reads)expected.push(await read());
+  const [database,indexes,keys,constraints,outbound,inbound]=expected;
+  assert.equal(database?.name,schema);
+  const indexExpression=await db.query(
+   'SELECT CAST(CONVERT(EXPRESSION USING utf8mb4) AS BINARY) FROM INFORMATION_SCHEMA.STATISTICS '+
+   'WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND INDEX_NAME=?',[schema,source,'функция']);
+  assert.equal(indexes.components.find(index=>index.name==='функция').expression,
+   indexExpression.rowValues[0][0].toString('utf8'));
+  assert.equal(keys.components.find(key=>key.name==='связь').reference.table,parent);
+  const checkClause=await db.query(
+   'SELECT CAST(CONVERT(CHECK_CLAUSE USING utf8mb4) AS BINARY) FROM INFORMATION_SCHEMA.CHECK_CONSTRAINTS '+
+   'WHERE CONSTRAINT_SCHEMA=? AND CONSTRAINT_NAME=?',[schema,'проверка']);
+  assert.equal(constraints.constraints.find(constraint=>constraint.name==='проверка').clause,
+   checkClause.rowValues[0][0].toString('utf8'));
+  assert.deepEqual(outbound.dependencies,inbound.dependencies);
+  assert.equal(outbound.dependencies[0].reference.column,'ключ');
+  for(const charset of ["'latin1'","'binary'",'NULL']){
+   await db.queryText('SET SESSION character_set_results = '+charset);
+   for(const [index,[name,read]] of reads.entries()){
+    await context.test(name+' with '+charset,async()=>assert.deepEqual(await read(),expected[index]));
+   }
+   const state=await db.queryText('SELECT @@session.character_set_results <=> '+charset+' AS unchanged');
+   assert.equal(Number(state.rows[0].unchanged),1);
+  }
+ }finally{
+  try{if(created)await db.queryText('DROP DATABASE `'+schema+'`');}
+  finally{await db.close();}
+ }
+});
+
 test('dependency mapping binds the requested endpoint and validates full source identity',async()=>{
- const foreign=(schema,table)=>[schema,table,'parent_fk',1,'parent_id','app','parent','id',1];
+ const foreign=(schema,table)=>catalogueWireRow([schema,table,'parent_fk','parent_id','app','parent','id',1,1]);
  const first=foreign('app','child');
  const second=foreign('other','child');
  const {session,calls}=fake([first,second]);
