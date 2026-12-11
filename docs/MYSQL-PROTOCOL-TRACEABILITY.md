@@ -167,16 +167,19 @@ UTF-8 handling, no cleanup command and an unread terminator. The actual
 selected in a textual context. Use a binary SQL context for arbitrary bytes.
 
 
-### NBX-010 prepared BLOB uploads
+### NBX-010 prepared BLOB and UTF-8 text uploads
 
-`MysqlLongData` declares an exact binary length and supplies chunks lazily.
+`MysqlLongData` declares an exact byte length and supplies chunks lazily.
 `protocol/commands.ts` writes command 0x18 and leaves streamed values out of
-the inline parameter payload while retaining their type. `adapter.ts` sends
-all chunks within the existing guarded operation. The socket is retired
+the inline parameter payload while retaining their type. The default
+uses BLOB semantics. The UTF-8 mode uses the native string parameter type,
+and the adapter validates incremental UTF-8 on the owned packet bytes.
+`adapter.ts` sends all chunks within the existing guarded operation. The socket is retired
 when a source fails after a chunk has started transmission. The regression
 and live tests in `mysql-long-data.test.mjs` check byte framing, invalid
-length, multiple parameters, cached and explicit statements, a cancelled
-partial INSERT, and recoverable source start failure without native execution.
+length, multiple parameters, cached and explicit statements, splits inside
+multibyte text, a cancelled partial INSERT, and safe source failures before
+native execution.
 
 ### Text JSON, ENUM and SET decoding
 

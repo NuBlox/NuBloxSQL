@@ -1,32 +1,93 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {connectDatabase,createDatabasePool,MysqlLongData} from '../dist/index.js';
 import {T} from '../dist/vendors/mysql/protocol/primitives.js';
 import {execute,longDataPacket,validateExecuteParameters} from '../dist/vendors/mysql/protocol/commands.js';
 
-function splitValue(bytes){
+function splitValue(bytes,encoding){
  return new MysqlLongData(bytes.length,async function*(){
   yield bytes.subarray(0,1);
   yield bytes.subarray(1);
- });
+ },encoding);
 }
 
-const live=process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
+const tls=process.env.NUBLOX_LIVE_MYSQL_TLS==='1';
+const live=tls||process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
 const target={
- engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
+ engine:'mysql',host:'127.0.0.1',
  user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
- database:'nublox_test',security:'isolated-local'
+ database:'nublox_test',
+ ...(tls?{
+  port:Number(process.env.MYSQL_TLS_PORT||3307),security:'verified-tls',serverName:'localhost',
+  ca:readFileSync(process.env.NUBLOX_TLS_CA_FILE,'utf8')
+ }:{port:Number(process.env.MYSQL_PORT||3306),security:'isolated-local'})
 };
 
 test('native long-data packet is bounded and omits its inline execution body',()=>{
  const value=splitValue(Buffer.from([4,5,6]));
  assert.throws(()=>new MysqlLongData(0,()=>null),error=>error.code==='INVALID_INPUT');
  assert.throws(()=>new MysqlLongData(32*1024*1024+1,()=>null),error=>error.code==='INVALID_INPUT');
+ assert.throws(()=>new MysqlLongData(1,()=>null,'latin1'),{code:'INVALID_INPUT'});
  assert.throws(()=>validateExecuteParameters([value]),/Unsupported bound parameter/);
  assert.throws(()=>longDataPacket(1,0,Buffer.alloc(65537)),/packet size/);
  assert.deepEqual(longDataPacket(0x01020304,2,Buffer.from([0,255])),Buffer.from([24,4,3,2,1,2,0,0,255]));
  assert.deepEqual(execute(1,[value,true],false,true),
   Buffer.from([23,1,0,0,0,0,1,0,0,0,0,1,T.BLOB,0,T.TINY,0,1]));
+ const text=splitValue(Buffer.from('雪'),'utf8');
+ assert.deepEqual(execute(1,[text,value],false,true),
+  Buffer.from([23,1,0,0,0,0,1,0,0,0,0,1,T.VAR_STRING,0,T.BLOB,0]));
+});
+
+live('MySQL streams UTF-8 text across source and native packet boundaries',async()=>{
+ const db=await connectDatabase({...target,statementCacheSize:2});
+ const text='a'.repeat(65535)+'💬雪';
+ const bytes=Buffer.from(text,'utf8');
+ const payload=new MysqlLongData(bytes.length,async function*(){
+  yield bytes.subarray(0,65537);
+  yield bytes.subarray(65537);
+ },'utf8');
+ const binary=Buffer.from([255,0]);
+ try{
+  assert.ok(db.info.capabilities.includes('mysql.prepared-long-text'));
+  await db.queryText('CREATE TEMPORARY TABLE nbx_long_text (id INT PRIMARY KEY, body MEDIUMTEXT CHARACTER SET utf8mb4, raw BLOB)');
+  const stmt=await db.prepare('INSERT INTO nbx_long_text VALUES (?,?,?)');
+  try{await stmt.execute([1,payload,splitValue(binary)]);}
+  finally{await stmt.close();}
+  const insert='INSERT INTO nbx_long_text VALUES (?,?,?)';
+  await db.query(insert,[2,splitValue(Buffer.from('雪'),'utf8'),null]);
+  await db.query(insert,[3,'inline',null]);
+  assert.deepEqual((await db.query('SELECT body,raw FROM nbx_long_text ORDER BY id')).rowValues,
+   [[text,binary],['雪',null],['inline',null]]);
+  assert.deepEqual((await db.query('SELECT JSON_TYPE(?)',[
+   splitValue(Buffer.from('{"caption":"雪"}'),'utf8')
+  ])).rowValues,[['OBJECT']]);
+ }finally{await db.close();}
+});
+
+live('MySQL rejects incomplete UTF-8 uploads before executing the statement',async()=>{
+ const db=await connectDatabase(target);
+ const witness=await connectDatabase(target);
+ let fixture=false;
+ try{
+  await witness.queryText('CREATE TABLE nbx_long_text_invalid (payload TEXT)');
+  fixture=true;
+  const insert='INSERT INTO nbx_long_text_invalid VALUES (?)';
+  const invalid=new MysqlLongData(1,async function*(){yield Buffer.from([0xff]);},'utf8');
+  await assert.rejects(db.query(insert,[invalid]),{
+   code:'INVALID_INPUT',message:'Invalid UTF-8 in MySQL long-data source'
+  });
+  assert.equal(db.closed,false);
+  const incomplete=new MysqlLongData(2,async function*(){yield Buffer.from([0xe9,0x9b]);},'utf8');
+  await assert.rejects(db.query(insert,[incomplete]),{
+   code:'INVALID_INPUT',message:'Invalid UTF-8 in MySQL long-data source'
+  });
+  assert.equal(db.closed,true);
+  assert.deepEqual((await witness.query('SELECT COUNT(*) FROM nbx_long_text_invalid')).rowValues,[[0n]]);
+ }finally{
+  try{if(fixture)await witness.queryText('DROP TABLE nbx_long_text_invalid');}
+  finally{await Promise.all([db.close(),witness.close()]);}
+ }
 });
 
 live('MySQL sends native long parameters in bounded chunks and preserves prepared statement reuse',async()=>{
