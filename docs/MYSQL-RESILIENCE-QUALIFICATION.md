@@ -597,16 +597,48 @@ successful decisions before claiming read endurance. On a persistent Linux
 host, invoke `node` directly with the same workload options. Stop and clean
 up the disposable fixture only after collecting the evidence.
 
-The durable writer and its independent evidence validator accept the same
-extended durations only for an explicit verified-TLS workflow dispatch.
-The independent verifier sizes its bounded input from the selected
-profile's 30-second memory and progress timelines. The writer fixture
-requirements, transaction and rollback checks, and memory and progress
-guardrails still apply. The configured hosted workflow offers one- and
-two-hour dispatches with a 140-minute job timeout.
-A persistent approved executor is required for the longer profiles. An
-endurance claim requires a completed run and retained integrity and
-resource evidence. See [GitHub Actions limits](https://docs.github.com/en/actions/reference/limits).
+#### Durable read/write endurance on a persistent executor
+
+Use the persistent writer on an approved executor that can run the full
+profile without interruption. Use a clean checkout of the approved commit,
+Node 22 or 24, and disposable MySQL 8.4.13 on `127.0.0.1:3307` with
+`require_secure_transport=ON`. Use a certificate valid for `localhost`
+through the full run and a second, unrelated CA for the rejection check.
+
+Set `MYSQL_DATABASE=nublox_test` and `NUBLOX_ALLOW_WRITE_MYSQL_FIXTURE=1`.
+Supply `MYSQL_PASSWORD` for the disposable root fixture and a different
+`MYSQL_WRITE_PASSWORD` for `nublox_write_test`, using the host's secret
+handling. Require TLS on the writer account and grant it only `SELECT`
+and `UPDATE` in `nublox_test`. Set `NUBLOX_TLS_CA_FILE` and
+`NUBLOX_TLS_OTHER_CA_FILE` to the two CA files. The runner compiles the
+checked-out source with the locked build dependencies before opening a
+database session.
+
+Run the smoke profile first, with the approved SHA and an existing evidence
+directory outside the checkout. Then use the `24h` and `72h` profiles with
+fresh output files. The 72-hour profile requires the designated release
+candidate.
+
+```sh
+npm ci --include=dev
+profile=smoke
+report="$NUBLOX_EVIDENCE_DIR/write-$profile.json"
+node tools/qualification/run-persistent-write-soak.mjs \
+  "$profile" "$NUBLOX_EXPECTED_SHA" "$report" &&
+node tools/qualification/verify-write-soak-evidence.mjs --persistent \
+  "$report" "$NUBLOX_EXPECTED_SHA" "$profile" > "$report.decision.json"
+```
+
+The report records fixture checks, confirmed reads and writes, rollback
+reconciliation, pool cleanup and bounded progress and memory timelines.
+An interrupted run leaves a running report, which the independent verifier
+rejects. Retain the original report, validator decision, host and server
+configuration, and image or binary digest. The persistent decision carries
+its own provenance. GitHub Actions retains its separate same-run verifier
+and its current one- and two-hour hosted dispatches. Commercial G6
+qualification requires completed approved endurance runs and evidence review.
+[GitHub Actions limits](https://docs.github.com/en/actions/reference/limits) ·
+[MySQL 8.4 encrypted connections](https://dev.mysql.com/doc/refman/8.4/en/encrypted-connections.html)
 
 ### Verified TLS trust rotation
 

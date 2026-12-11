@@ -65,6 +65,40 @@ export function checkVerifiedTlsWriteSoakEnvironment(env){
   return 'nublox_write_soak_'+env.GITHUB_RUN_ID;
 }
 
+/** Verify the disposable account and require distinct TLS and auth failures. */
+export async function verifyTlsWriteFixture({connect,target,table,unrelatedCa}){
+  assert.match(table??'',/^nublox_write_soak_\d{1,15}$/);
+  assert.ok(typeof unrelatedCa==='string'&&unrelatedCa.length>0&&unrelatedCa!==target.ca,
+    'An independent fixture CA is required');
+  const connection=await connect(target);
+  try{
+    assert.equal(connection.info.transport,'verified-tls');
+    assert.match(connection.info.version,/^8\.4\.13(?:[-+].*)?$/,'Unqualified MySQL version');
+    const secure=await connection.query('SELECT @@global.require_secure_transport AS required');
+    assert.equal(Number(secure.rows[0].required),1);
+    await assert.rejects(connection.query('CREATE TABLE '+table+'_forbidden (id INT)'),
+      error=>error?.code==='DATABASE_ERROR'&&[1044,1142].includes(error.vendorCode));
+  }finally{await connection.close();}
+  async function requireRejection(overrides,expected){
+    const connected=await connect({...target,...overrides}).then(
+      session=>({session}),error=>({error})
+    );
+    if(connected.session){
+      await connected.session.close();
+      assert.fail('Invalid TLS or authentication profile was accepted');
+    }
+    assert.ok(expected(connected.error),'Unexpected TLS or authentication failure');
+  }
+  const tlsFailure=error=>error?.code==='TLS_FAILED';
+  await requireRejection({ca:unrelatedCa},tlsFailure);
+  await requireRejection({serverName:'invalid.nublox.local'},tlsFailure);
+  await requireRejection({password:target.password+'-invalid'},
+    error=>error?.code==='DATABASE_ERROR'&&error.vendorCode===1045);
+  return {trustedIdentity:true,unrelatedCaRejected:true,
+    wrongHostnameRejected:true,invalidPasswordRejected:true,
+    serverRequiresTls:true,restrictedDdlRejected:true};
+}
+
 const toCount=value=>{
   const count=Number(value);
   assert.ok(Number.isSafeInteger(count)&&count>=0,'Invalid MySQL numeric result');
