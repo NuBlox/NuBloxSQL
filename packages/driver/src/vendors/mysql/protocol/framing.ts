@@ -7,6 +7,7 @@ const MAX_QUEUED_MESSAGES=1024;
 const RESUME_QUEUED_MESSAGES=MAX_QUEUED_MESSAGES/2;
 /** Avoid two asynchronous socket writes for ordinary small Classic commands. */
 const INLINE_FRAME_BYTES=4096;
+const EMPTY_CHUNK=Buffer.alloc(0);
 
 type Waiter={resolve:(body:Buffer)=>void;reject:(error:Error)=>void};
 
@@ -21,6 +22,8 @@ export class PacketStream {
   private readonly pendingWrites=new Set<(error:Error)=>void>();
   private queuedBytes=0;
   private deferredChunk:Buffer|null=null;
+  private demandReads=false;
+  private demandFrame:Buffer|null=null;
   private sequence=0;
   private failure:Error|null=null;
   private fatalListener:((error:Error)=>void)|null=null;
@@ -75,6 +78,21 @@ export class PacketStream {
     this.sequence=0;
   }
 
+  /** Switch an exclusive clean exchange to one logical packet per read.
+   * A paused visitor therefore retains at most the rest of one data delivery. */
+  beginDemandReads():void {
+    this.reset();
+    this.demandReads=true;
+  }
+  endDemandReads():void {
+    this.demandReads=false;
+    if(this.failure)throw this.failure;
+    if(this.deferredChunk===EMPTY_CHUNK)this.deferredChunk=null;
+    if(this.queue.length||this.deferredChunk||this.headerRead||this.frameRemaining!==-1||this.logicalBytes)
+      throw fail('PROTOCOL_ERROR','Unexpected unread MySQL traffic after text result');
+    this.socket?.resume();
+  }
+
   private finish():boolean {
     const body=this.fragments.length===1?this.fragments[0]:
       Buffer.concat(this.fragments,this.logicalBytes);
@@ -90,9 +108,9 @@ export class PacketStream {
       this.queuedBytes+=body.length;
       if(this.queuedBytes>LIMIT)
         throw fail('RESOURCE_LIMIT','Queued MySQL messages exceeded limit');
-      return this.queue.length===MAX_QUEUED_MESSAGES;
+      return this.demandReads||this.queue.length===MAX_QUEUED_MESSAGES;
     }
-    return false;
+    return this.demandReads;
   }
 
   private defer(chunk:Buffer,offset:number):void {
@@ -100,7 +118,7 @@ export class PacketStream {
     // deliveries until the consumer drains the decoded messages.
     if(chunk.length-offset>LIMIT-this.queuedBytes)
       throw fail('RESOURCE_LIMIT','Queued MySQL messages exceeded limit');
-    this.deferredChunk=chunk.subarray(offset);
+    this.deferredChunk=offset===chunk.length?EMPTY_CHUNK:chunk.subarray(offset);
     this.socket?.pause();
   }
 
@@ -148,7 +166,7 @@ export class PacketStream {
             const end=offset+length;
             const full=this.deliver(chunk.subarray(offset,end));
             offset=end;
-            if(full&&offset<chunk.length){
+            if(full&&(this.demandReads||offset<chunk.length)){
               this.defer(chunk,offset);
               return;
             }
@@ -160,7 +178,7 @@ export class PacketStream {
         const size=this.frameRemaining;
         if(size===0){
           this.frameRemaining=-1;
-          if(this.finish()&&offset<chunk.length){
+          if(this.finish()&&(this.demandReads||offset<chunk.length)){
             this.defer(chunk,offset);
             return;
           }
@@ -170,16 +188,27 @@ export class PacketStream {
         if(take){
           if(this.queuedBytes+this.logicalBytes+take>LIMIT)
             throw fail('RESOURCE_LIMIT','MySQL incoming logical packet exceeded limit');
-          this.fragments.push(chunk.subarray(offset,offset+take));
+          if(this.demandReads){
+            // A peer can split a large frame into arbitrarily small deliveries.
+            // Keep one backing buffer per frame regardless of fragmentation.
+            const frame=this.demandFrame??=Buffer.allocUnsafe(this.currentFrameLength);
+            chunk.copy(frame,this.currentFrameLength-this.frameRemaining,offset,offset+take);
+          }else{
+            this.fragments.push(chunk.subarray(offset,offset+take));
+          }
           this.logicalBytes+=take;
           this.frameRemaining-=take;
           offset+=take;
         }
         if(this.frameRemaining===0){
+          if(this.demandFrame){
+            this.fragments.push(this.demandFrame);
+            this.demandFrame=null;
+          }
           this.frameRemaining=-1;
           // A maximum-size frame must be followed by another frame, even
           // when that final frame is zero bytes long.
-          if(this.currentFrameLength<MAX_FRAME_PAYLOAD&&this.finish()&&offset<chunk.length){
+          if(this.currentFrameLength<MAX_FRAME_PAYLOAD&&this.finish()&&(this.demandReads||offset<chunk.length)){
             this.defer(chunk,offset);
             return;
           }
@@ -197,6 +226,7 @@ export class PacketStream {
   abort(error:Error):void {
     if(this.failure)return;
     this.failure=error;
+    this.demandFrame=null;
     this.fragments.length=0;
     this.logicalBytes=0;
     this.queue.length=0;
@@ -209,18 +239,22 @@ export class PacketStream {
     this.fatalListener?.(error);
   }
   get hasBufferedPackets():boolean {return this.queue.length!==0;}
+  private resumeDeferred():void {
+    const chunk=this.deferredChunk;
+    if(!chunk)return;
+    this.deferredChunk=null;
+    this.feed(chunk);
+    if(this.failure)throw this.failure;
+    if(!this.deferredChunk)this.socket?.resume();
+  }
+
   tryRead():Buffer|undefined {
     if(this.failure)throw this.failure;
+    if(this.demandReads&&!this.queue.length)this.resumeDeferred();
     if(this.queue.length){
       const body=this.queue.shift()!;
       this.queuedBytes-=body.length;
-      if(this.deferredChunk&&this.queue.length<=RESUME_QUEUED_MESSAGES){
-        const chunk=this.deferredChunk;
-        this.deferredChunk=null;
-        this.feed(chunk);
-        if(this.failure)throw this.failure;
-        if(!this.deferredChunk)this.socket?.resume();
-      }
+      if(!this.demandReads&&this.queue.length<=RESUME_QUEUED_MESSAGES)this.resumeDeferred();
       return body;
     }
   }

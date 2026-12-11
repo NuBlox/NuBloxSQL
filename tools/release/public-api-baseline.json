@@ -563,6 +563,24 @@
       "imported": "MysqlTarget"
     },
     {
+      "name": "MysqlTextStreamEvent",
+      "kind": "type",
+      "from": "./vendors/mysql/text-stream.js",
+      "imported": "MysqlTextStreamEvent"
+    },
+    {
+      "name": "MysqlTextStreamSummary",
+      "kind": "type",
+      "from": "./vendors/mysql/text-stream.js",
+      "imported": "MysqlTextStreamSummary"
+    },
+    {
+      "name": "MysqlTextStreamVisitor",
+      "kind": "type",
+      "from": "./vendors/mysql/text-stream.js",
+      "imported": "MysqlTextStreamVisitor"
+    },
+    {
       "name": "MysqlTrigger",
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
@@ -699,6 +717,12 @@
       "kind": "type",
       "from": "./core/contracts.js",
       "imported": "SessionInfo"
+    },
+    {
+      "name": "streamMysqlText",
+      "kind": "value",
+      "from": "./vendors/mysql/text-stream.js",
+      "imported": "streamMysqlText"
     },
     {
       "name": "TransactionIsolationLevel",

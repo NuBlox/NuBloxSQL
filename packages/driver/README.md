@@ -115,7 +115,7 @@ documentation.
 - MySQL's 4-byte physical-frame header has a 24-bit payload length, capped at **16,777,215 bytes**. Native commands and result rows can span multiple frames; the Driver sends/reassembles these fragments while validating a monotonically incrementing (wrapping) sequence number.
 - A logical message whose length is an **exact multiple of 16,777,215 bytes** includes the required final **empty frame**. The fragmentation codec never merges independent result rows.
 - Incoming framing uses incremental, bounded subarray accumulation rather than repeatedly concatenating the entire growing receive buffer. Both inbound and outbound logical messages are limited to **32 MiB** for predictable resource use. Over-limit incoming messages cause a fail-closed connection; outbound oversized commands are rejected before writing.
-- This is bounded large-packet transport support; the separate native read-only cursor API below provides bounded row-fetching. `query()` still materialises results in memory and caps rows/aggregate row bytes. The callback-owned `withRowStream()` interface below provides bounded client-side streaming via native server cursors; general unbuffered text-protocol streaming remains future work. Server-side `max_allowed_packet` may impose a lower limit.
+- This is bounded large-packet transport support; the separate native read-only cursor API below provides bounded row-fetching. `query()` still materialises results in memory and caps rows/aggregate row bytes. The callback-owned `withRowStream()` and `streamMysqlText()` interfaces below provide bounded streaming. Server-side `max_allowed_packet` may impose a lower limit.
 
 ### Lossless result shape and duplicate SQL aliases
 
@@ -189,8 +189,38 @@ construction and a safe query builder are separate future work.
   SQL implicitly commits or ends it unexpectedly.
 - Cancellation, deadlines, verified TLS and pool reset follow the same
   existing contract: in-flight cancellation closes the physical connection.
-- This does **not** enable CLIENT_MULTI_STATEMENTS, LOCAL INFILE uploads,
-  unbounded streaming COM_QUERY results or parameter substitution.
+- CLIENT_MULTI_STATEMENTS and LOCAL INFILE uploads remain disabled.
+
+### Bounded MySQL text streaming (experimental)
+
+Use `streamMysqlText(session, sql, visit, options?)` for a trusted literal
+query or read-only procedure whose result is too large to collect as an array.
+
+```js
+import {streamMysqlText} from '@nublox/driver';
+
+const abort = new AbortController();
+const {rows} = await pool.withConnection(lease =>
+  streamMysqlText(lease, 'CALL nublox_multi_result(41)', async event => {
+    if (event.kind === 'row') await writeExportRow(event.values);
+  }, {signal: abort.signal})
+);
+```
+
+The driver awaits each visitor call and holds the native session until the
+final result boundary. Events carry a zero-based result index. `metadata`
+provides columns and collision-free keys, `row` provides positional and named
+values, `end` carries result status and warnings, and `ack` carries command
+status and exact affected-row and insert values. `end` and `ack` mark the final
+event with `complete`. The summary counts processed rows and all results,
+including a procedure's terminal acknowledgement.
+
+The driver bounds each logical packet and decoded row, retains one logical
+packet at a time, and limits a query to 32 result sets. Any values the visitor
+retains count toward the application's memory use. Preserve the visitor's
+awaited scope and use an AbortSignal to stop early. Cancellation and deadlines
+close the physical session. A visitor error propagates to the caller and
+closes the session if its result boundary is incomplete.
 
 ### Binary result data fidelity
 

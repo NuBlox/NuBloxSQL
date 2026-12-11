@@ -12,7 +12,8 @@ import {
   type RelationalCursorRow,type CursorOptions,
   type RelationalRowStream,type RowStreamOptions,
   type OperationOptions,type DatabasePool,type PoolOptions,
-  type PoolStats,type PooledRelationalSession
+  type PoolStats,type PooledRelationalSession,
+  streamMysqlText,type MysqlTextStreamEvent,type MysqlTextStreamSummary,type MysqlTextStreamVisitor
 } from '@nublox/driver';
 
 type Equal<A,B>=
@@ -70,6 +71,17 @@ async function consumerUsage(session:RelationalSession,pool:DatabasePool,
   const sets:QueryResult[]=await session.queryResults('SELECT ?',[1],timeout);
   const unprepared:QueryResult=await session.queryText('SHOW COUNT(*) WARNINGS',timeout);
   const unpreparedSets:QueryResult[]=await session.queryTextResults('SELECT 1',timeout);
+  const visit:MysqlTextStreamVisitor=async (event:MysqlTextStreamEvent)=>{
+    if(event.kind==='row'){
+      const values:readonly unknown[]=event.values;
+      void values;
+    }
+  };
+  const streamed:MysqlTextStreamSummary=await streamMysqlText(session,'SELECT 1',visit,timeout);
+  const leased:Promise<MysqlTextStreamSummary>=pool.withConnection(
+    lease=>streamMysqlText(lease,'SELECT 1',visit,timeout)
+  );
+  void [streamed,leased];
   const prepared:RelationalPreparedStatement=await session.prepare('SELECT ?',timeout);
   await prepared.execute([2],timeout);
   await prepared.executeResults([3],timeout);

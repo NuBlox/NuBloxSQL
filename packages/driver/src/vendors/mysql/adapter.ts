@@ -18,6 +18,7 @@ import {MysqlStatementCache,cacheableMysqlSql,type CachedMysqlStatement} from '.
 import {ok,parseTrackedOk,prepareOk,eofStatus,assertSingleResult,binaryResultColumnCount,isReplacementEof,parseReplacementEof} from './protocol/results.js';
 import {binaryValues,columnKeys,objectRow} from './types.js';
 import {hasOnlyUtf8mb4TextColumns,planTextFields,textValues} from './text-results.js';
+import {mysqlTextStream,type MysqlTextStreamEvent,type MysqlTextStreamSummary,type MysqlTextStreamVisitor} from './text-stream.js';
 import {serverPacket,eof,isOk} from './errors.js';
 import {validate} from './configuration.js';
 import {negotiatedMysqlCapabilities} from './capabilities.js';
@@ -33,6 +34,11 @@ type QueuedJob={start:()=>void;reject:(error:DriverError)=>void};
 const MAX_PENDING_COMMANDS=1024;
 /** MySQL Classic SERVER_STATUS_IN_TRANS, set while the server owns a transaction. */
 const SERVER_STATUS_IN_TRANS=0x0001;
+const SERVER_MORE_RESULTS_EXISTS=0x0008;
+
+class TextVisitorFailure extends DriverError {
+  constructor(readonly original:unknown){super('INVALID_INPUT','MySQL text stream visitor failed');}
+}
 
 const TRANSACTION_ISOLATION: ReadonlyMap<TransactionIsolationLevel, string> = new Map([
   ['read-uncommitted', 'READ UNCOMMITTED'],
@@ -62,7 +68,7 @@ export class MysqlSession implements RelationalSession {
   private rollbackAwaitingAck=false;
   /** Distinguishes a nested call in an exclusive callback from independent
    * concurrent callers, which must continue to queue normally. */
-  private readonly scope=new AsyncLocalStorage<{active:boolean;kind:'transaction'|'cursor'}>();
+  private readonly scope=new AsyncLocalStorage<{active:boolean;kind:'transaction'|'cursor'|'text stream'}>();
 
   constructor(
     private readonly stream:PacketStream,
@@ -704,12 +710,16 @@ export class MysqlSession implements RelationalSession {
    * Use prepared query(sql, parameters) for every untrusted value. Handle
    * complete Text Protocol result sets and return their native metadata.
    */
-  private async executeTextResults(sql:string):Promise<QueryResult[]>{
-    this.assertOpen();
+  private textCommand(sql:string):Buffer {
     if(typeof sql!=='string'||!sql.trim()||sql.includes('\0')||
        !wellFormedUtf16(sql)||Buffer.byteLength(sql,'utf8')+1>LIMIT)
       throw fail('INVALID_INPUT','Invalid MySQL text-protocol SQL statement');
-    const command=Buffer.concat([Buffer.from([0x03]),Buffer.from(sql,'utf8')]);
+    return Buffer.concat([Buffer.from([0x03]),Buffer.from(sql,'utf8')]);
+  }
+
+  private async executeTextResults(sql:string):Promise<QueryResult[]>{
+    this.assertOpen();
+    const command=this.textCommand(sql);
     this.stream.reset();
     await this.send(command);
     const results:QueryResult[]=[];
@@ -894,6 +904,93 @@ export class MysqlSession implements RelationalSession {
   async queryTextResults(sql:string,options:OperationOptions={}):Promise<QueryResult[]>{
     this.validateLiteralOptions(options);
     return this.serial(()=>this.executeTextResults(sql),options);
+  }
+
+  async [mysqlTextStream](
+    sql:string,visit:MysqlTextStreamVisitor,options:OperationOptions={}
+  ):Promise<MysqlTextStreamSummary>{
+    this.validateLiteralOptions(options);
+    if(typeof visit!=='function')throw fail('INVALID_INPUT','MySQL text stream visitor must be a function');
+    const context={active:true,kind:'text stream' as const};
+    try{
+      return await this.serial(()=>this.scope.run(context,()=>this.visitTextResults(sql,visit)),options);
+    }catch(error){
+      if(error instanceof TextVisitorFailure)throw error.original;
+      throw error;
+    }finally{
+      context.active=false;
+    }
+  }
+
+  private async visitTextResults(sql:string,visit:MysqlTextStreamVisitor):Promise<MysqlTextStreamSummary>{
+    const command=this.textCommand(sql);
+    const deliver=async(event:MysqlTextStreamEvent):Promise<void>=>{
+      // A packet continuation can run after the active guard closes.
+      this.assertOpen();
+      try{await visit(event);}
+      catch(error){throw new TextVisitorFailure(error);}
+      this.assertOpen();
+    };
+    let responseStarted=false,complete=false,rows=0;
+    this.stream.beginDemandReads();
+    try{
+      await this.send(command);
+      let next=await this.get();
+      responseStarted=true;
+      for(let index=0;index<MAX_RESULT_SETS;index++){
+        if(isOk(next)){
+          const ack=this.commandOk(next,true);
+          const status=ack.status??0;
+          complete=!(status&SERVER_MORE_RESULTS_EXISTS);
+          if(complete)this.stream.endDemandReads();
+          await deliver({kind:'ack',index,complete,status,warnings:ack.warnings??0,
+            affectedRows:ack.affectedRows,insertId:ack.insertId});
+        }else{
+          if(next[0]===0xfb)throw fail('UNSUPPORTED_FEATURE','MySQL LOCAL INFILE is disabled');
+          const count=binaryResultColumnCount(next);
+          const {columns,status:metadataStatus}=await this.resultMetadata(()=>this.get(),count);
+          const utf8mb4Only=hasOnlyUtf8mb4TextColumns(columns);
+          const fieldPlan=utf8mb4Only?undefined:planTextFields(columns);
+          const keys=columnKeys(columns);
+          const metadata=new MysqlMaterializationBudget();
+          metadata.columns(columns,keys);
+          await deliver({kind:'metadata',index,columns:columns.map(column=>({...column})),
+            columnKeys:[...keys]});
+
+          for(;;){
+            const packet=await this.get();
+            if(this.isResultEnd(packet)){
+              const {status,warnings}=this.resultEnd(packet);
+              const outParameters=this.outParameterStatus(metadataStatus,status);
+              complete=!(status&SERVER_MORE_RESULTS_EXISTS)&&!outParameters;
+              if(complete)this.stream.endDemandReads();
+              await deliver({kind:'end',index,complete,status,warnings,outParameters});
+              break;
+            }
+            const budget=new MysqlMaterializationBudget(metadata.estimatedBytes);
+            budget.beforeRow(columns.length);
+            const values=textValues(packet,columns,utf8mb4Only,fieldPlan);
+            budget.decoded(values);
+            await deliver({kind:'row',index,values,row:objectRow(values,keys)});
+            if(++rows%64===0)await yieldToEventLoop();
+          }
+        }
+        if(complete)return {resultSets:index+1,rows};
+        if(index===MAX_RESULT_SETS-1)break;
+        next=await this.get();
+      }
+      throw fail('RESOURCE_LIMIT','MySQL text query exceeded result-set limit');
+    }catch(error){
+      if(!this.closed&&!complete){
+        // A first ERR packet is a complete server response. Once a result
+        // begins, a visitor or parser failure leaves an uncertain boundary.
+        if(!responseStarted&&error instanceof DriverError&&error.code==='DATABASE_ERROR')
+          this.stream.endDemandReads();
+        else
+          this.destroy(error);
+      }
+      throw error;
+    }
   }
 
   /** Unlike prepared SQL, COM_QUERY cannot accept a values array.
