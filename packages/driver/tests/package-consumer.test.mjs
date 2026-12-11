@@ -12,7 +12,7 @@ const consumer=`
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {rootCertificates} from 'node:tls';
-import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,listMysqlViewDependencies,listMysqlViews,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,MysqlLongData,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlStorageEngines,listMysqlInnoDbTablespaces,listMysqlInnoDbTableStorage,listMysqlRoles,readMysqlAccountIdentity,readMysqlServerConfiguration,readMysqlEffectiveGrants,readMysqlPrivilegeGrants,listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from '@nublox/driver';
+import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,listMysqlViewDependencies,listMysqlViews,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,MysqlTime,MysqlLongData,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlStorageEngines,listMysqlInnoDbTablespaces,listMysqlInnoDbTableStorage,listMysqlRoles,readMysqlAccountIdentity,readMysqlServerConfiguration,readMysqlEffectiveGrants,readMysqlPrivilegeGrants,listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
 assert.equal(typeof DriverError,'function');
@@ -41,6 +41,9 @@ if(process.env.NUBLOX_LIVE_MYSQL_TLS==='1'){
       assert.equal((await session.queryText("SHOW SESSION STATUS LIKE 'Ssl_cipher'")).rows[0].Value.length>0,true);
       const exact='90071992547409.125';
       const parameter=new MysqlDecimal(exact);
+      const duration=await session.query('SELECT CAST(? AS TIME(6)) AS duration',
+        [new MysqlTime('-26:03:04.123456')]);
+      assert.deepEqual(duration.rowValues,[['-26:03:04.123456']]);
       const blob=new MysqlLongData(2,async function*(){yield new Uint8Array([0,255]);});
       const statement=await session.prepare('SELECT CAST(? AS DECIMAL(17,3)), CAST(? AS BINARY)');
       try{

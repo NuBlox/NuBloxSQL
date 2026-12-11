@@ -1,7 +1,8 @@
 import type {MysqlLongData} from '../vendors/mysql/long-data.js';
 import type {MysqlDecimal} from '../vendors/mysql/decimal.js';
+import type {MysqlTime} from '../vendors/mysql/time.js';
 /** Stable public connection and result contracts. */
-export type BindValue=null|boolean|string|number|bigint|Uint8Array|MysqlDecimal|MysqlLongData;
+export type BindValue=null|boolean|string|number|bigint|Uint8Array|MysqlDecimal|MysqlLongData|MysqlTime;
 export type MysqlSecurity='verified-tls'|'isolated-local';
 export interface MysqlTarget {engine:'mysql';host:string;port:number;user:string;password:string;database?:string;security:MysqlSecurity;ca?:string;serverName?:string;timeoutMs?:number;/** Optional per-command wait limit while contending for this session, 100–120000 ms. */queueTimeoutMs?:number;/** Native prepared handles retained for repeated query(sql,params), 0–16 (default 0). */statementCacheSize?:number;}
 export type DatabaseTarget=MysqlTarget;
