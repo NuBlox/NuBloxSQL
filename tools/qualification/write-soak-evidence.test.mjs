@@ -7,7 +7,8 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {BoundedMemoryTimeline,BoundedProgressTimeline,
   qualificationTimelineCapacity,validateMemoryTimeline,validateProgressTimeline} from './soak-observations.mjs';
-import {requestedWriteSoakDuration,selectWriteSoakReport,validateWriteSoakEvidence}
+import {persistentWriteSoakDuration,requestedWriteSoakDuration,selectWriteSoakReport,
+  validatePersistentWriteSoakEvidence,validateWriteSoakEvidence}
   from './write-soak-evidence.mjs';
 const revision='a'.repeat(40),runId='12345';
 const tlsChecks={trustedIdentity:true,unrelatedCaRejected:true,
@@ -201,4 +202,61 @@ test('CLI rejects oversized input for smoke and extended write-soak profiles',t=
     assert.match(result.stderr,/Independent MySQL write-soak evidence verification failed/);
     assert.equal(result.stdout,'');
   }
+});
+
+function persistentSample(profile){
+  const report=profile==='smoke'?sample('push','0','verified-tls'):
+    sample('workflow_dispatch',profile.slice(0,-1),'verified-tls');
+  const {ci,event,runId,...observations}=report.environment;
+  return {...report,kind:'mysql-persistent-write-soak',profile,
+    startedAt:'2026-12-11T00:00:00.000Z',
+    finishedAt:new Date(Date.UTC(2026,11,11)+persistentWriteSoakDuration(profile)).toISOString(),
+    environment:{...observations,logicalCpus:4,memoryBytes:8*1024**3}};
+}
+
+test('persistent verifier accepts bounded full profiles without hosted provenance',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'nublox-persistent-write-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const filename=join(dir,'report.json');
+  for(const profile of ['smoke','24h','72h']){
+    const report=persistentSample(profile);
+    const expected=validatePersistentWriteSoakEvidence(report,{revision,profile});
+    writeFileSync(filename,JSON.stringify(report,null,2));
+    const result=spawnSync(process.execPath,[
+      fileURLToPath(new URL('./verify-write-soak-evidence.mjs',import.meta.url)),
+      '--persistent',filename,revision,profile
+    ],{cwd:dir,encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout),expected);
+    assert.equal(expected.requestedDurationMs,persistentWriteSoakDuration(profile));
+    assert.throws(()=>validateWriteSoakEvidence(report,{
+      revision,runId,transport:'verified-tls',event:profile==='smoke'?'push':'workflow_dispatch',
+      hours:profile==='smoke'?'0':profile.slice(0,-1)
+    }));
+  }
+});
+
+test('persistent evidence rejects incomplete, mismatched and unverified reports',()=>{
+  const context={revision,profile:'smoke'};
+  const changes=[
+    report=>{report.status='running';},
+    report=>{report.environment.revision='b'.repeat(40);},
+    report=>{report.environment.transport='isolated-local';},
+    report=>{report.environment.serverVersion='8.4.11';},
+    report=>{report.environment.tlsChecks.restrictedDdlRejected=false;},
+    report=>{report.environment.logicalCpus=0;},
+    report=>{report.finishedAt='2026-12-11T00:00:09.999Z';},
+    report=>{report.workload.workers[0].finalCounter++;},
+    report=>{report.workload.resources.poolAfterClose.size=1;}
+  ];
+  for(const change of changes){
+    const report=persistentSample('smoke');
+    change(report);
+    assert.throws(()=>validatePersistentWriteSoakEvidence(report,context));
+  }
+  assert.throws(()=>validatePersistentWriteSoakEvidence(persistentSample('smoke'),{
+    ...context,profile:'24h'
+  }));
+  assert.throws(()=>validatePersistentWriteSoakEvidence(sample('push','0','verified-tls'),context));
+  assert.throws(()=>persistentWriteSoakDuration('2h'));
 });

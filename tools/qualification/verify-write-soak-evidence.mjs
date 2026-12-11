@@ -1,41 +1,13 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import {closeSync,constants,fstatSync,mkdirSync,openSync,readdirSync,readSync,writeFileSync}
-  from 'node:fs';
+import {mkdirSync,readdirSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
-import {requestedWriteSoakDuration,selectWriteSoakReport,validateWriteSoakEvidence}
+import {requestedWriteSoakDuration,selectWriteSoakReport,validateWriteSoakEvidence,
+  persistentWriteSoakDuration,readWriteSoakReport,validatePersistentWriteSoakEvidence}
   from './write-soak-evidence.mjs';
-import {longSoakDurationsMs,qualificationTimelineCapacity} from './soak-observations.mjs';
 
-const shortReportLimit=256*1024;
-// Allow for the pretty-printed memory and progress entries at each timestamp.
-// The base allowance covers report metadata, counters and the latency summary.
-const extendedSampleBytes=384;
 
-function readReport(filename,durationMs){
-  const maxBytes=longSoakDurationsMs.includes(durationMs)
-    ?shortReportLimit+qualificationTimelineCapacity(durationMs)*extendedSampleBytes
-    :shortReportLimit;
-  const file=openSync(filename,constants.O_RDONLY|(constants.O_NONBLOCK??0));
-  try{
-    const stats=fstatSync(file);
-    assert.ok(stats.isFile()&&stats.size<=maxBytes,'Invalid write-soak evidence file');
-    const size=stats.size;
-    // Read at most the checked size plus one byte so a changing file cannot
-    // exceed the allocation or pass with only its initial prefix checked.
-    const data=Buffer.allocUnsafe(size+1);
-    let offset=0;
-    while(offset<data.length){
-      const read=readSync(file,data,offset,data.length-offset,null);
-      if(read===0)break;
-      offset+=read;
-    }
-    assert.equal(offset,size,'Write-soak evidence file changed size');
-    return JSON.parse(data.toString('utf8',0,offset));
-  }finally{closeSync(file);}
-}
-
-try{
+function verifyHosted(){
   assert.equal(process.argv.length,3,'Artifact directory required');
   const directory=resolve(process.argv[2]),runId=process.env.GITHUB_RUN_ID;
   const transport=process.env.NUBLOX_WRITE_SOAK_PROFILE??'isolated-local';
@@ -45,12 +17,25 @@ try{
     hours:process.env.NUBLOX_ENDURANCE_HOURS,transport
   };
   const durationMs=requestedWriteSoakDuration(context.event,context.hours,transport);
-  const decision=validateWriteSoakEvidence(readReport(filename,durationMs),context);
+  const decision=validateWriteSoakEvidence(readWriteSoakReport(filename,durationMs),context);
   const dir=resolve('artifacts/qualification-matrix');
   mkdirSync(dir,{recursive:true});
   writeFileSync(join(dir,'mysql-write-soak-'+(transport==='verified-tls'?'tls-':'')+'decision-'+runId+'.json'),
     JSON.stringify(decision,null,2)+'\n',{mode:0o600});
-  console.log(JSON.stringify(decision));
+  return decision;
+}
+
+function verifyPersistent(){
+  const [,filename,revision,profile]=process.argv.slice(2);
+  assert.equal(process.argv.length,6,'Persistent report, exact SHA and profile required');
+  const durationMs=persistentWriteSoakDuration(profile);
+  return validatePersistentWriteSoakEvidence(readWriteSoakReport(resolve(filename),durationMs),
+    {revision,profile});
+}
+
+try{
+  const result=process.argv[2]==='--persistent'?verifyPersistent():verifyHosted();
+  console.log(JSON.stringify(result));
 }catch{
   console.error('Independent MySQL write-soak evidence verification failed');
   process.exitCode=1;
