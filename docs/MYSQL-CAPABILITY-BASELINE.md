@@ -37,7 +37,7 @@ Source paths are relative to packages/driver/src; test paths are relative to pac
 | C07 | Native prepared execution | E | vendors/mysql/protocol/commands.ts, prepared.ts, adapter.ts | mysql-prepared-live.test.mjs, mysql-prepared-encoding-fastpath.test.mjs | S2 / E1 | WP20 expanded binding/large value options |
 | C08 | Explicit prepared handle lifecycle | E | vendors/mysql/prepared.ts, adapter.ts | mysql-prepared-close-retry.test.mjs, mysql-prepared-live.test.mjs | S2 / E1 | WP40 lifecycle stress |
 | C09 | Exact SQL implicit prepared cache | E | vendors/mysql/statement-cache.ts, adapter.ts | mysql-statement-cache.test.mjs, mysql-statement-cache-live.test.mjs | S2,S5 / E4,E5 | WP30 matched workload benefits |
-| C10 | Literal text execution and multiple results | E | vendors/mysql/text-results.ts, adapter.ts | mysql-text-results.test.mjs, mysql-text-protocol-live.test.mjs | S3 / E1 | WP20 text streaming, no arbitrary interpolation |
+| C10 | Literal text execution and multiple results | E | vendors/mysql/text-results.ts, adapter.ts | mysql-text-results.test.mjs, mysql-text-protocol-live.test.mjs | S3 / E1 | See the post-baseline bounded text streaming update below |
 | C11 | Prepared multi-result / stored procedures | E | vendors/mysql/protocol/results.ts, adapter.ts | mysql-multi-protocol.test.mjs, mysql-multi-live.test.mjs | S2 / E1 | WP10 audit boundary variants |
 | C12 | Column metadata and duplicate names | E | vendors/mysql/metadata.ts, types.ts, protocol/results.ts | mysql-column-key-scaling.test.mjs, result-boundaries.test.mjs | S2,S3 / E1 | WP10 metadata encoding and boundary audit |
 | C13 | Binary row and numeric/temporal fidelity | P | vendors/mysql/types.ts, collations.ts | mysql-types-live.test.mjs, type-fidelity.test.mjs, mysql-binary-scalar-fastpath.test.mjs | S2,S4 / E1 | WP10 type/range matrix by version |
@@ -46,7 +46,7 @@ Source paths are relative to packages/driver/src; test paths are relative to pac
 | C16 | Managed transactions and uncertain outcomes | E | vendors/mysql/adapter.ts, models/relational.ts | mysql-managed-transaction-boundary-live.test.mjs, mysql-rollback-outcome.test.mjs, mysql-transaction-detached-outcome.test.mjs | S4 / E1,E6 | WP40 continued failover/reconciliation; never replay |
 | C17 | Transaction isolation/access mode/savepoint API | N | models/relational.ts (current transaction signature) | Dedicated contract not observed | S4 / none | WP20 explicit scoped options and savepoint lifecycle; native SQL access is not a typed API |
 | C18 | Bounded prepared cursor | E | vendors/mysql/cursor.ts, adapter.ts | cursor-protocol.test.mjs, mysql-cursor-live.test.mjs | S2 / E1 | WP30 streaming performance |
-| C19 | Backpressure-aware Node row stream | E | core/row-stream.ts, vendors/mysql/adapter.ts | mysql-row-stream.test.mjs, mysql-row-stream-live.test.mjs | DRIVER / E1 | WP20 general text-mode streaming not exposed |
+| C19 | Backpressure-aware Node row stream | E | core/row-stream.ts, vendors/mysql/adapter.ts | mysql-row-stream.test.mjs, mysql-row-stream-live.test.mjs | DRIVER / E1 | See the post-baseline bounded text streaming update below |
 | C20 | Bounded materialisation | E | vendors/mysql/materialization.ts, core/resources.ts | mysql-materialization-budget.test.mjs | DRIVER / E1,E7 | WP30 calibrated retained heap/RSS |
 | C21 | Pool reset, ownership and resource lifecycle | E | core/pooling.ts, vendors/mysql/adapter.ts | pool-lifecycle.test.mjs, mysql-pool-live.test.mjs, mysql-pool-transaction-status.test.mjs | DRIVER / E1,E4 | WP40 fairness, prolonged load |
 | C22 | Protocol fault handling and parser mutation | P | vendors/mysql/protocol/*, adapter.ts | mysql-parser-mutation.test.mjs, mysql-fault-matrix.test.mjs, mysql-wire-fault-live.test.mjs | S1 / E1,E6 | WP10 coverage-guided fuzzing; existing deterministic corpus not replaced |
@@ -58,6 +58,19 @@ Source paths are relative to packages/driver/src; test paths are relative to pac
 | C28 | Package installation and public API | P | index.ts, package.json, core/contracts.ts | package-consumer.test.mjs | DRIVER / E8 | WP50 stable version, compatibility, docs |
 | C29 | Least privilege and operational resilience | P | adapter.ts, core/pooling.ts | mysql-least-privilege-live.test.mjs, mysql-transaction-reconciliation-live.test.mjs | S4 / E3,E6 | WP40 long-duration evidence; no customer SLA |
 | C30 | Deployment matrix | P | core/contracts.ts, configuration.ts | mysql-live.test.mjs, mysql-tls-live.test.mjs | S4 / E2,E9 | WP60 platform/auth/cloud qualification |
+
+## Post-baseline WP20 bounded text streaming
+
+`streamMysqlText` accepts trusted literal SQL on a native MySQL session or an
+active pool lease. It delivers one result event at a time with backpressure,
+tracks trailing acknowledgements and retires an interrupted socket before
+the pool can reuse it. `SessionInfo.capabilities` exposes
+`mysql.text-streaming` for the driver facility. Both legacy EOF and
+replacement OK terminators are supported by the native text result path.
+Access to a particular statement follows the authenticated MySQL account.
+[#612 implementation](https://github.com/NuBlox/NuBloxSQL/pull/612) ·
+[Original post-merge qualification](https://github.com/NuBlox/NuBloxSQL/commit/508ce6e5afee4279af42b88d9feca5ccfc9ed927/checks) ·
+[MySQL 8.4.13 Text Resultset protocol](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_com_query_response_text_resultset.html)
 
 ## Evidence ledger (same main revision)
 

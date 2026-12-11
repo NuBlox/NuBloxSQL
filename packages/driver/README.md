@@ -195,6 +195,8 @@ construction and a safe query builder are separate future work.
 
 Use `streamMysqlText(session, sql, visit, options?)` for a trusted literal
 query or read-only procedure whose result is too large to collect as an array.
+Check `session.info.capabilities.includes('mysql.text-streaming')` to discover
+this driver facility on a direct session or an active pool lease.
 
 ```js
 import {streamMysqlText} from '@nublox/driver';
@@ -783,16 +785,23 @@ behaviour are unchanged. CI checks both exact wire bytes and live MySQL
 operations; benchmark results are workload-specific and should not be
 described as product-wide speedups.
 
-### Negotiated MySQL protocol discovery
+### MySQL capability discovery
 
-After authentication, `session.info.capabilities` is a frozen array containing the original four driver feature identifiers plus optional, connection-specific identifiers:
+After authentication, `session.info.capabilities` exposes a frozen array of
+driver facilities and optional MySQL features selected during the handshake.
 
 | Identifier | Meaning |
 |---|---|
 | `mysql.protocol.session-track` | CLIENT_SESSION_TRACK was selected in the successful handshake; tracker envelopes are validated, not maintained as authoritative session state. |
 | `mysql.protocol.replacement-eof` | CLIENT_DEPRECATE_EOF was selected; replacement OK result terminators are used instead of legacy EOF. |
+| `mysql.text-streaming` | The driver provides bounded text results through `streamMysqlText` with either legacy EOF or replacement OK terminators. |
 
-Use membership checks, not array length or a version-string heuristic. For example, `session.info.capabilities.includes('mysql.protocol.replacement-eof')`. The identifiers are independent; absence means the feature was not negotiated by this connection, not necessarily that the server cannot support it. Direct, verified TLS and pooled sessions expose the same contract. Pool reset does not renegotiate transport capabilities. These are not privilege, topology, configuration, or commercial support assertions; no SQL probe or additional round trip is introduced. Existing identifiers and root exports are unchanged.
+Use membership checks such as
+`session.info.capabilities.includes('mysql.protocol.replacement-eof')`.
+The optional protocol identifiers describe the successful handshake. The
+streaming identifier describes a driver facility and carries no statement
+privilege or commercial support guarantee. Pool checkout and reset preserve
+these identifiers for the authenticated physical session.
 
 ### Native MySQL schema discovery
 

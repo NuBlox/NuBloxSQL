@@ -169,6 +169,8 @@ function verifiedTarget(){
 live('verified TLS text streaming exposes stored procedure boundaries and compares native rows',async()=>{
   const session=await connectDatabase(verifiedTarget());
   try{
+    assert.ok(session.info.capabilities.includes('mysql.text-streaming'));
+    assert.ok(Object.isFrozen(session.info.capabilities));
     const sql='CALL nublox_multi_result(41)';
     const expected=await session.queryTextResults(sql);
     const names=[],rows=[],ends=[];
@@ -223,11 +225,14 @@ live('verified TLS pooled stream tracks early abort and discards only the interr
   try{
     const first=await pool.withConnection(async lease=>{
       const id=await connectionId(lease);
+      assert.ok(lease.info.capabilities.includes('mysql.text-streaming'));
+      assert.ok(Object.isFrozen(lease.info.capabilities));
       await streamMysqlText(lease,'SELECT 18',()=>{});
       return id;
     });
     await pool.withConnection(async lease=>{
       assert.equal(await connectionId(lease),first);
+      assert.ok(lease.info.capabilities.includes('mysql.text-streaming'));
       const controller=new AbortController();
       await assert.rejects(streamMysqlText(lease,'CALL nublox_multi_result(41)',event=>{
         if(event.kind==='metadata')controller.abort();
