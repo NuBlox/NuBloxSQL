@@ -1,7 +1,7 @@
 import {boundMysqlLongData} from '../long-data.js';
 import {T,u32,sized,utf,LIMIT,wellFormedUtf16} from './primitives.js';
 import {boundMysqlDecimalText} from '../decimal.js';
-import {boundMysqlTime} from '../time.js';
+import {boundMysqlTemporal} from '../temporal-bind.js';
 import type {BindValue} from '../../../core/contracts.js';
 import {MAX_PARAMETERS} from '../../../core/resources.js';
 export interface EncodedValue {type:number;flag:number;body:Buffer;nil?:boolean}
@@ -37,8 +37,8 @@ function boundBodyLength(value:BindValue):number {
   }
   const decimal=boundMysqlDecimalText(value);
   if(decimal!==undefined)return 1+decimal.length;
-  const time=boundMysqlTime(value);
-  if(time!==undefined)return time.length;
+  const temporal=boundMysqlTemporal(value);
+  if(temporal!==undefined)return temporal.body.length;
   throw TypeError('Unsupported bound parameter');
 }
 
@@ -63,8 +63,8 @@ function encodeValue(value:BindValue):EncodedValue {
   }
   const decimal=boundMysqlDecimalText(value);
   if(decimal!==undefined)return {type:T.NEWDECIMAL,flag:0,body:sized(Buffer.from(decimal,'ascii'))};
-  const time=boundMysqlTime(value);
-  if(time!==undefined)return {type:T.TIME,flag:0,body:Buffer.from(time)};
+  const temporal=boundMysqlTemporal(value);
+  if(temporal!==undefined)return {type:temporal.type,flag:0,body:Buffer.from(temporal.body)};
   // Reached only if the input violates the validated BindValue contract.
   throw TypeError('Unsupported bound parameter');
 }
@@ -183,11 +183,11 @@ export function execute(id:number,params:readonly BindValue[],cursor=false,allow
           throw new TypeError('Bound decimal encoding length changed');
         bodyOffset+=text.length;
       }else{
-        const time=boundMysqlTime(value);
-        if(time===undefined)throw new TypeError('Unsupported bound parameter');
-        type=T.TIME;
-        packet.set(time,bodyOffset);
-        bodyOffset+=time.length;
+        const temporal=boundMysqlTemporal(value);
+        if(temporal===undefined)throw new TypeError('Unsupported bound parameter');
+        type=temporal.type;
+        packet.set(temporal.body,bodyOffset);
+        bodyOffset+=temporal.body.length;
       }
     }
     packet[typeOffset++]=type;

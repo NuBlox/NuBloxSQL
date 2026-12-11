@@ -26,7 +26,7 @@ type _PoolArgument=Assert<Equal<Parameters<typeof createDatabasePool>[0],Databas
 type _PoolOptions=Assert<Equal<Parameters<typeof createDatabasePool>[1],PoolOptions>>;
 type _PoolResult=Assert<Equal<ReturnType<typeof createDatabasePool>,DatabasePool>>;
 type _TargetSecurity=Assert<Equal<MysqlTarget['security'],'verified-tls'|'isolated-local'>>;
-type _Values=Assert<Equal<BindValue,null|boolean|string|number|bigint|Uint8Array|MysqlDecimal|MysqlLongData|MysqlTime>>;
+type _Values=Assert<Equal<BindValue,null|boolean|string|number|bigint|Uint8Array|MysqlDecimal|MysqlLongData|MysqlDate|MysqlDateTime|MysqlTime>>;
 type _Rows=Assert<Equal<QueryResult['rowValues'],unknown[][]|undefined>>;
 type _AffectedRows=Assert<Equal<QueryResult['affectedRows'],number|bigint>>;
 type _InsertId=Assert<Equal<QueryResult['insertId'],number|bigint>>;
@@ -285,7 +285,16 @@ async function sessionStateUsage(session:RelationalSession,lease:PooledRelationa
 void sessionStateUsage;
 
 import {MysqlDecimal} from '@nublox/driver';
-import {MysqlTime} from '@nublox/driver';
+import {MysqlDate,MysqlDateTime,MysqlTime} from '@nublox/driver';
+async function calendarUsage(session:RelationalSession) {
+  const values:readonly BindValue[]=[
+    new MysqlDate('2024-02-29'),new MysqlDateTime('2024-02-29 12:34:56.123456')
+  ];
+  await session.query('SELECT CAST(? AS DATE), CAST(? AS DATETIME(6))',values);
+  // @ts-expect-error DATETIME uses explicit local calendar text
+  new MysqlDateTime(new Date());
+}
+void calendarUsage;
 async function timeUsage(session:RelationalSession) {
   const value:BindValue=new MysqlTime('-26:03:04.123456');
   await session.query('SELECT CAST(? AS TIME(6))',[value]);

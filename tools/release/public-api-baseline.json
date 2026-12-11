@@ -287,6 +287,18 @@
       "imported": "MysqlConstraintType"
     },
     {
+      "name": "MysqlDate",
+      "kind": "value",
+      "from": "./vendors/mysql/temporal-bind.js",
+      "imported": "MysqlDate"
+    },
+    {
+      "name": "MysqlDateTime",
+      "kind": "value",
+      "from": "./vendors/mysql/temporal-bind.js",
+      "imported": "MysqlDateTime"
+    },
+    {
       "name": "MysqlDecimal",
       "kind": "value",
       "from": "./vendors/mysql/decimal.js",
@@ -589,7 +601,7 @@
     {
       "name": "MysqlTime",
       "kind": "value",
-      "from": "./vendors/mysql/time.js",
+      "from": "./vendors/mysql/temporal-bind.js",
       "imported": "MysqlTime"
     },
     {
