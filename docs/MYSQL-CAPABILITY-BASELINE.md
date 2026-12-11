@@ -290,6 +290,18 @@ and [MySQL implicit commits](https://dev.mysql.com/doc/refman/8.4/en/implicit-co
 
 `readMysqlServerConfiguration` reads a fixed set of settings using the caller's connection. It reports server table-name case handling, read-only flags, the global default storage engine, InnoDB file-per-table policy, the session packet limit and the session primary-key policy. The driver can impose a lower packet limit. Read-only settings describe current configuration, and write authorization still depends on grants and the operation. The query requests no paths, credentials or arbitrary system variables. See [MySQL server system variables](https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html).
 
+### Native MySQL calendar bindings
+
+Use `new MysqlDate('2024-02-29')` and
+`new MysqlDateTime('2024-02-29 12:34:56.123456')` in prepared bindings.
+The driver sends native `MYSQL_TYPE_DATE` and `MYSQL_TYPE_DATETIME` values.
+DATETIME uses a space between date and time and accepts up to six fractional
+digits. These types preserve calendar fields without applying timezone
+conversion. MySQL applies its calendar and SQL-mode rules, including how it
+handles zero and incomplete dates, and the target fractional precision.
+DATE and DATETIME results remain strings.
+[MySQL DATE and DATETIME types](https://dev.mysql.com/doc/refman/8.4/en/datetime.html) · [MySQL binary protocol values](https://dev.mysql.com/doc/dev/mysql-server/8.4.11/page_protocol_binary_resultset.html)
+
 ### Native MySQL TIME binding
 
 Pass `new MysqlTime('-26:03:04.123456')` in prepared bindings to send a signed
