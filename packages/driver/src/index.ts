@@ -30,8 +30,8 @@ export type {MysqlDependency,MysqlDependencyDirection,MysqlDependencyPage} from 
 export {mysqlSavepoint} from './vendors/mysql/transaction.js';
 export type {MysqlSavepointAction} from './vendors/mysql/transaction.js';
 
-export {readMysqlSessionState} from './vendors/mysql/session-state.js';
-export type {MysqlSessionState} from './vendors/mysql/session-state.js';
+export {readMysqlSessionCounters,readMysqlSessionState} from './vendors/mysql/session-state.js';
+export type {MysqlSessionCounters,MysqlSessionState} from './vendors/mysql/session-state.js';
 export {MysqlDecimal} from './vendors/mysql/decimal.js';
 export {MysqlJson} from './vendors/mysql/json.js';
 export {MysqlDate,MysqlDateTime,MysqlTime} from './vendors/mysql/temporal-bind.js';

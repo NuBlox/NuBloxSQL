@@ -330,10 +330,15 @@ async function transactionControlsUsage(session:RelationalSession,lease:PooledRe
 }
 void transactionControlsUsage;
 
-import {readMysqlSessionState,type MysqlSessionState} from '@nublox/driver';
+import {readMysqlSessionCounters,readMysqlSessionState,type MysqlSessionCounters,type MysqlSessionState} from '@nublox/driver';
 async function sessionStateUsage(session:RelationalSession,lease:PooledRelationalSession){
   const snapshot:MysqlSessionState=await readMysqlSessionState(session,timeout);
   await readMysqlSessionState(lease);
+  const counters:MysqlSessionCounters=await readMysqlSessionCounters(lease,timeout);
+  const executed:bigint=counters.preparedStatementsExecuted;
+  void executed;
+  // @ts-expect-error immutable native counter snapshot
+  counters.questions=0n;
   // @ts-expect-error immutable session snapshot
   snapshot.timeZone='SYSTEM';
 }

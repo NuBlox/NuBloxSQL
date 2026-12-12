@@ -83,3 +83,61 @@ export async function readMysqlSessionState(
     characterSetClient, characterSetConnection, characterSetResults, collationConnection
   });
 }
+
+const SESSION_COUNTERS = {
+  bytesReceived: 'Bytes_received',
+  bytesSent: 'Bytes_sent',
+  questions: 'Questions',
+  preparedStatementsPrepared: 'Com_stmt_prepare',
+  preparedStatementsReprepared: 'Com_stmt_reprepare',
+  preparedStatementsExecuted: 'Com_stmt_execute',
+  preparedStatementsFetched: 'Com_stmt_fetch',
+  preparedStatementsClosed: 'Com_stmt_close',
+  internalTemporaryTables: 'Created_tmp_tables',
+  internalDiskTemporaryTables: 'Created_tmp_disk_tables'
+} as const;
+
+/** Exact native session status counters. The read itself can affect the counters. */
+export type MysqlSessionCounters = Readonly<Record<keyof typeof SESSION_COUNTERS, bigint>>;
+
+const COUNTER_ENTRIES = Object.entries(SESSION_COUNTERS);
+const STATUS_NAMES = new Set<string>(Object.values(SESSION_COUNTERS));
+const COUNTERS_SQL = 'SHOW SESSION STATUS WHERE Variable_name IN (' +
+  COUNTER_ENTRIES.map(([, name]) => "'" + name + "'").join(', ') + ')';
+const MAX_COUNTER = (1n << 64n) - 1n;
+
+function statusText(value: unknown, maximumLength: number): string {
+  if (typeof value === 'string' && value.length <= maximumLength) return value;
+  if (Buffer.isBuffer(value) && value.length <= maximumLength) return value.toString('latin1');
+  return '';
+}
+
+/** Observe a fixed set of status counters on the caller's physical connection. */
+export async function readMysqlSessionCounters(
+  session: RelationalSession | PooledRelationalSession, options?: OperationOptions
+): Promise<MysqlSessionCounters> {
+  if (session?.info?.engine !== 'mysql')
+    throw fail('UNSUPPORTED_ENGINE', 'MySQL session counters require a MySQL session');
+
+  const {rowValues} = await session.queryText(COUNTERS_SQL, options);
+  if (rowValues?.length !== STATUS_NAMES.size)
+    throw fail('PROTOCOL_ERROR', 'Invalid MySQL session counter count');
+
+  const values = new Map<string, bigint>();
+  for (const row of rowValues) {
+    if (!Array.isArray(row) || row.length !== 2)
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL session counter row');
+    const name = statusText(row[0], 64);
+    const decimal = statusText(row[1], 20);
+    if (!STATUS_NAMES.has(name) || values.has(name) || !decimal || /[^0-9]/.test(decimal))
+      throw fail('PROTOCOL_ERROR', 'Invalid MySQL session counter');
+    const value = BigInt(decimal);
+    if (value > MAX_COUNTER)
+      throw fail('PROTOCOL_ERROR', 'MySQL session counter exceeds unsigned 64-bit range');
+    values.set(name, value);
+  }
+  // Each fixed name occurs exactly once, independently of server row order.
+  return Object.freeze(Object.fromEntries(
+    COUNTER_ENTRIES.map(([property, name]) => [property, values.get(name)])
+  )) as MysqlSessionCounters;
+}
