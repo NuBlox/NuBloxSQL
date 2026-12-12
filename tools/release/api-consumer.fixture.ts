@@ -14,7 +14,8 @@ import {
   type OperationOptions,type DatabasePool,type PoolOptions,
   type PoolStats,type PooledRelationalSession,
   streamMysqlText,type MysqlTextStreamEvent,type MysqlTextStreamSummary,type MysqlTextStreamVisitor,
-  describeMysqlPreparedStatement,type MysqlPreparedStatementDescription
+  describeMysqlPreparedStatement,type MysqlPreparedStatementDescription,
+  readMysqlDiagnostics,type MysqlDiagnostic,type MysqlDiagnosticPage,type MysqlDiagnosticPageOptions
 } from '@nublox/driver';
 
 type Equal<A,B>=
@@ -94,6 +95,17 @@ async function consumerUsage(session:RelationalSession,pool:DatabasePool,
   void [nativeColumns,descriptionFromPool.warnings];
   // @ts-expect-error immutable prepare-time metadata
   description.columns[0].name='different';
+  const diagnosticOptions:MysqlDiagnosticPageOptions={...timeout,limit:8};
+  const diagnostics:MysqlDiagnosticPage=await pool.withConnection(async lease=>{
+    const page=await readMysqlDiagnostics(lease,diagnosticOptions);
+    return page.nextOffset===null?page:
+      readMysqlDiagnostics(lease,{...diagnosticOptions,offset:page.nextOffset});
+  });
+  const conditions:readonly MysqlDiagnostic[]=diagnostics.conditions;
+  const total:bigint=BigInt(diagnostics.totalConditions);
+  void [conditions,total];
+  // @ts-expect-error immutable diagnostic codes
+  conditions[0].code=0;
   const prepared:RelationalPreparedStatement=await session.prepare('SELECT ?',timeout);
   await prepared.execute([2],timeout);
   await prepared.executeResults([3],timeout);

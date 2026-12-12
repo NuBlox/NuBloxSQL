@@ -82,4 +82,5 @@ export {MysqlLongData} from './vendors/mysql/long-data.js';
 
 export {streamMysqlText} from './vendors/mysql/text-stream.js';
 export {describeMysqlPreparedStatement,type MysqlPreparedStatementDescription} from './vendors/mysql/prepared.js';
+export {readMysqlDiagnostics,type MysqlDiagnostic,type MysqlDiagnosticPage,type MysqlDiagnosticPageOptions} from './vendors/mysql/diagnostics.js';
 export type {MysqlTextStreamEvent,MysqlTextStreamSummary,MysqlTextStreamVisitor} from './vendors/mysql/text-stream.js';

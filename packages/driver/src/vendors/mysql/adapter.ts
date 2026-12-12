@@ -2,6 +2,7 @@ import {setImmediate as yieldToEventLoop} from 'node:timers/promises';
 import {boundMysqlLongData,validateMysqlLongText} from './long-data.js';
 import {maxMysqlGrantRoles,mysqlGrantRead} from './grants.js';
 import {mysqlDefinitionRead} from './definition.js';
+import {diagnosticPage,mysqlReadDiagnostics,type MysqlDiagnosticPage} from './diagnostics.js';
 import net, {type Socket} from 'node:net';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import tls from 'node:tls';
@@ -930,6 +931,16 @@ export class MysqlSession implements RelationalSession {
   async queryTextResults(sql:string,options:OperationOptions={}):Promise<QueryResult[]>{
     this.validateLiteralOptions(options);
     return this.serial(()=>this.executeTextResults(sql),options);
+  }
+
+  async [mysqlReadDiagnostics](
+    limit:number,offset:number,options:OperationOptions
+  ):Promise<MysqlDiagnosticPage>{
+    return this.serial(async()=>{
+      const counts=await this.executeTextResults('SHOW COUNT(*) WARNINGS');
+      const messages=await this.executeTextResults('SHOW WARNINGS LIMIT '+offset+', '+(limit+1));
+      return diagnosticPage(counts,messages,limit,offset);
+    },options);
   }
 
   async [mysqlTextStream](

@@ -347,6 +347,24 @@
       "imported": "MysqlDependencyPage"
     },
     {
+      "name": "MysqlDiagnostic",
+      "kind": "type",
+      "from": "./vendors/mysql/diagnostics.js",
+      "imported": "MysqlDiagnostic"
+    },
+    {
+      "name": "MysqlDiagnosticPage",
+      "kind": "type",
+      "from": "./vendors/mysql/diagnostics.js",
+      "imported": "MysqlDiagnosticPage"
+    },
+    {
+      "name": "MysqlDiagnosticPageOptions",
+      "kind": "type",
+      "from": "./vendors/mysql/diagnostics.js",
+      "imported": "MysqlDiagnosticPageOptions"
+    },
+    {
       "name": "MysqlEvent",
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
@@ -723,6 +741,12 @@
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "readMysqlCharacterDefaults"
+    },
+    {
+      "name": "readMysqlDiagnostics",
+      "kind": "value",
+      "from": "./vendors/mysql/diagnostics.js",
+      "imported": "readMysqlDiagnostics"
     },
     {
       "name": "readMysqlEffectiveGrants",

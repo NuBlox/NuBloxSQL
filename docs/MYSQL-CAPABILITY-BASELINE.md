@@ -80,6 +80,15 @@ the server state after a complete SQL error. Visitor calls cannot re-enter
 the transaction. [MySQL OK packet](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_basic_ok_packet.html) ·
 [MySQL implicit commit rules](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html)
 
+## Native diagnostic codes
+
+`readMysqlDiagnostics` uses `SHOW COUNT(*) WARNINGS` and a bounded
+`SHOW WARNINGS` page in one serialized native operation. It returns the
+native count and immutable severity and code pairs. The count includes
+conditions whose rows MySQL omitted under `max_error_count`. It observes the
+current session diagnostics, which other statements may replace.
+[MySQL SHOW WARNINGS](https://dev.mysql.com/doc/refman/8.4/en/show-warnings.html)
+
 ## Native prepared statement description
 
 `describeMysqlPreparedStatement` exposes the frozen native prepare-time
