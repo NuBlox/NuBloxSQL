@@ -358,7 +358,8 @@ import {executeMysqlBatch,MysqlBatchError,type MysqlBatchOptions,type MysqlBatch
 async function batchUsage(session:RelationalSession){
  const options:MysqlBatchOptions={mode:'non-atomic',...timeout};
  try{
-  const result:MysqlBatchResult=await executeMysqlBatch(session,'SELECT ?',[[1],[2]],options);
+  const streamedText=new MysqlLongData(3,async function*(){yield Uint8Array.of(0xe9,0x9b,0xaa);},'utf8');
+  const result:MysqlBatchResult=await executeMysqlBatch(session,'SELECT ?',[[streamedText],[2]],options);
   for(const item of result.items){
    if(item.status==='acknowledged') item.results[0].rowValues;
    else item.error.vendorCode;

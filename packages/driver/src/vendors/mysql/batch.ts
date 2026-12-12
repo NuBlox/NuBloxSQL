@@ -3,6 +3,7 @@ import {DriverError,fail} from '../../core/errors.js';
 import type {PooledRelationalSession} from '../../core/pooling.js';
 import {operationOptions,type OperationOptions} from '../../core/resources.js';
 import type {RelationalSession} from '../../models/relational.js';
+import {boundMysqlLongData} from './long-data.js';
 import {MysqlMaterializationBudget,mysqlBatchBudget} from './materialization.js';
 import {validateExecuteParameters} from './protocol/commands.js';
 
@@ -65,10 +66,13 @@ export async function executeMysqlBatch(
     const values=bindings[index];
     if(!Array.isArray(values)||(index>0&&values.length!==parameters[0].length))
       throw fail('INVALID_INPUT','MySQL batch rows must have the same number of parameters');
-    try{bindBytes+=validateExecuteParameters(values);}
+    try{bindBytes+=validateExecuteParameters(values,true);}
     catch(error){
       throw fail(error instanceof RangeError?'RESOURCE_LIMIT':'INVALID_INPUT','Invalid MySQL batch parameters');
     }
+    // The execute packet excludes streamed bodies. Charge their declared
+    // lengths to the batch before preparing a statement or starting a source.
+    for(const value of values)bindBytes+=boundMysqlLongData(value)?.byteLength??0;
     if(bindBytes>MAX_BATCH_BIND_BYTES)throw fail('RESOURCE_LIMIT','MySQL batch exceeds the input byte limit');
     const snapshot:BindValue[]=[];
     for(let parameter=0;parameter<values.length;parameter++){
@@ -107,7 +111,9 @@ export async function executeMysqlBatch(
         items.push(Object.freeze({index,status:'acknowledged',results:Object.freeze(results)}));
         inFlightIndex=null;
       }catch(error){
-        if(!(error instanceof DriverError)||error.code!=='DATABASE_ERROR')throw error;
+        // Native execution can retire the connection after a streamed SQL
+        // error. Without a live session, atomic mode cannot confirm rollback.
+        if(!(error instanceof DriverError)||error.code!=='DATABASE_ERROR'||session.closed)throw error;
         items.push(Object.freeze({index,status:'rejected',error}));
         inFlightIndex=null;
         return false;
@@ -124,8 +130,10 @@ export async function executeMysqlBatch(
           if(!await executeItems(values=>tx.queryResults(sql,values)))throw rejected;
         },op);
       }catch(error){
-        if(error===rejected)return {mode,outcome:'rolled-back',...report()};
-        throw error;
+        if(error!==rejected)throw error;
+        if(session.closed)
+          throw fail('TRANSACTION_OUTCOME_UNKNOWN','MySQL batch could not confirm rollback');
+        return {mode,outcome:'rolled-back',...report()};
       }
       return {mode,outcome:'committed',...report()};
     }

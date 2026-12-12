@@ -8,5 +8,5 @@ export function negotiatedMysqlCapabilities(flags:number):CapabilitySet{
   const values:DriverCapability[]=[...mysqlCapabilities];
   if(flags&F.SESSION_TRACK)values.push('mysql.protocol.session-track');
   if(flags&F.DEPRECATE_EOF)values.push('mysql.protocol.replacement-eof');
-  return capabilitySet(...values,'mysql.text-streaming','mysql.prepared-long-text');
+  return capabilitySet(...values,'mysql.text-streaming','mysql.prepared-long-text','mysql.prepared-long-data-batch');
 }
