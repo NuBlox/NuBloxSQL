@@ -12,7 +12,7 @@ const consumer=`
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {rootCertificates} from 'node:tls';
-import {getMysqlSpatialReferenceSystem} from '@nublox/driver';
+import {getMysqlSpatialReferenceSystem,listMysqlSpatialReferenceSystems} from '@nublox/driver';
 import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,listMysqlViewDependencies,listMysqlViews,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,MysqlJson,MysqlTime,MysqlDate,MysqlDateTime,MysqlLongData,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlStorageEngines,listMysqlInnoDbTablespaces,listMysqlInnoDbTableStorage,listMysqlRoles,readMysqlAccountIdentity,readMysqlServerConfiguration,readMysqlEffectiveGrants,readMysqlPrivilegeGrants,listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
@@ -37,6 +37,9 @@ if(process.env.NUBLOX_LIVE_MYSQL_TLS==='1'){
     const firstId=await pool.withConnection(async session=>{
       assert.equal(session.info.transport,'verified-tls');
       assert.equal((await getMysqlSpatialReferenceSystem(session,4326)).name,'WGS 84');
+      const referencePage=await listMysqlSpatialReferenceSystems(session,{limit:1});
+      assert.equal(referencePage.systems[0].id,0);
+      assert.equal(referencePage.nextOffset,1);
       assert.ok((await listMysqlViews(session,'nublox_test',{limit:1})).views.length<=1);
       if(process.env.NUBLOX_TEST_MYSQL_VERSION)
         assert.equal(session.info.version,process.env.NUBLOX_TEST_MYSQL_VERSION);

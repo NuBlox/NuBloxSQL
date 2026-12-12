@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {listMysqlSchemas,listMysqlTables,listMysqlColumns,getMysqlSpatialReferenceSystem,connectDatabase,createDatabasePool} from '../dist/index.js';
+import {listMysqlSchemas,listMysqlTables,listMysqlColumns,getMysqlSpatialReferenceSystem,listMysqlSpatialReferenceSystems,connectDatabase,createDatabasePool} from '../dist/index.js';
 
 const catalogueWireRow=row=>row.map(value=>typeof value==='string'?Buffer.from(value):value);
 const tuple=name=>catalogueWireRow([name,'utf8mb4','utf8mb4_bin']);
@@ -212,6 +212,26 @@ test('spatial reference lookup binds the ID and validates one exact catalogue ro
  assert.equal(calls.length,1);
 });
 
+test('spatial reference inventory binds page limits and rejects ambiguous ID order',async()=>{
+ const row=id=>catalogueWireRow([id,null,id===0n?'':'Example',null,'',null]);
+ const {session,calls}=fake([row(0n),row(4326n),row(4294967295n)]);
+ const signal=new AbortController().signal;
+ const page=await listMysqlSpatialReferenceSystems(session,{limit:2,offset:0,signal,timeoutMs:500});
+ assert.match(calls[0][0],/ST_SPATIAL_REFERENCE_SYSTEMS ORDER BY SRS_ID LIMIT \? OFFSET \?$/);
+ assert.deepEqual(calls[0].slice(1),[[3,0],{signal,timeoutMs:500}]);
+ assert.deepEqual(page.systems.map(system=>system.id),[0,4326]);
+ assert.equal(page.nextOffset,2);
+ assert.ok(Object.isFrozen(page)&&Object.isFrozen(page.systems)&&Object.isFrozen(page.systems[0]));
+ assert.deepEqual(await listMysqlSpatialReferenceSystems(fake([]).session,{offset:100}),
+  {systems:[],nextOffset:null});
+ for(const rows of [[row(0n),row(0n)],[row(4326n),row(0n)],[row(0n),row(-1n)]]){
+  await assert.rejects(listMysqlSpatialReferenceSystems(fake(rows).session),{code:'PROTOCOL_ERROR'});
+ }
+ await assert.rejects(listMysqlSpatialReferenceSystems(session,{limit:257}),{code:'INVALID_INPUT'});
+ await assert.rejects(listMysqlSpatialReferenceSystems(session,{offset:1000001}),{code:'INVALID_INPUT'});
+ assert.equal(calls.length,1);
+});
+
 liveCatalogueProfile('declared spatial columns preserve explicit SRID zero and geographic IDs',async()=>{
  const db=await connectDatabase(catalogueTarget());
  let created=false;
@@ -246,6 +266,25 @@ liveCatalogueProfile('spatial reference lookup preserves native zero and WGS 84 
   assert.deepEqual(await getMysqlSpatialReferenceSystem(db,4326),geographic);
   assert.deepEqual(await getMysqlSpatialReferenceSystem(db,0),zero);
   assert.equal(await getMysqlSpatialReferenceSystem(db,4294967295),null);
+ }finally{await db.close();}
+});
+
+liveCatalogueProfile('spatial reference inventory agrees with native ordering across pages',async()=>{
+ const db=await connectDatabase(catalogueTarget());
+ try{
+  const {rowValues}=await db.query(
+   'SELECT SRS_ID FROM INFORMATION_SCHEMA.ST_SPATIAL_REFERENCE_SYSTEMS ORDER BY SRS_ID LIMIT 4');
+  const expected=rowValues.map(([id])=>Number(id));
+  await db.queryText("SET SESSION character_set_results='binary'");
+  const first=await listMysqlSpatialReferenceSystems(db,{limit:2});
+  const second=await listMysqlSpatialReferenceSystems(db,{limit:2,offset:first.nextOffset});
+  assert.equal(first.nextOffset,2);
+  assert.equal(second.nextOffset,4);
+  const systems=[...first.systems,...second.systems];
+  assert.deepEqual(systems.map(system=>system.id),expected);
+  assert.equal(systems[0].id,0);
+  for(const system of systems)
+   assert.deepEqual(system,await getMysqlSpatialReferenceSystem(db,system.id));
  }finally{await db.close();}
 });
 
