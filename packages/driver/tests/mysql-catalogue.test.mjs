@@ -54,6 +54,10 @@ const live=process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
 const target={engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_PORT||3306),
  user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
  database:'nublox_test',security:'isolated-local',timeoutMs:15000};
+const tlsCatalogue=process.env.NUBLOX_LIVE_MYSQL_TLS==='1';
+const liveCatalogueProfile=tlsCatalogue||process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
+const catalogueTarget=()=>tlsCatalogue?{...target,port:Number(process.env.MYSQL_TLS_PORT||3307),
+ security:'verified-tls',serverName:'localhost',ca:readFileSync(process.env.NUBLOX_TLS_CA_FILE,'utf8')}:target;
 live('native schema pages agree with server catalogue and preserve pooled lease ownership',async()=>{
  const db=await connectDatabase(target);
  const pool=createDatabasePool(target,{maxConnections:1});
@@ -150,9 +154,9 @@ live('native table pages preserve table and view identity, engine and collation'
  }
 });
 
-const col=(name,ordinal,extra='',expression='')=>
- ['app','items',name,'int','int unsigned','NO',null,null,extra,expression,ordinal]
-  .map(value=>typeof value==='string'?Buffer.from(value):value);
+const col=(name,ordinal,extra='',expression='',srs=null)=>
+ [...catalogueWireRow(['app','items',name,srs===null?'int':'point',
+  srs===null?'int unsigned':'point','NO',null,null,extra,expression,ordinal]),srs];
 test('column discovery binds exact names, preserves type and ordinal gaps',async()=>{
  const {session,calls}=fake([col('a',1n),col('c',3n),col('d',4n)]);
  const page=await listMysqlColumns(session,'app','items',{limit:2,offset:1});
@@ -171,6 +175,40 @@ test('column discovery binds exact names, preserves type and ordinal gaps',async
  await assert.rejects(listMysqlColumns(session,'app','items',{limit:0}),e=>e.code==='INVALID_INPUT');
  assert.equal(calls.length,1);
 });
+test('column discovery preserves unsigned spatial reference IDs and omits absent declarations',async()=>{
+ const {session,calls}=fake([col('id',1),col('cartesian',2,'','',0n),
+  col('geographic',3,'','',4326),col('upper_bound',4,'','',4294967295n)]);
+ const page=await listMysqlColumns(session,'app','items');
+ assert.match(calls[0][0],/ORDINAL_POSITION, SRS_ID FROM INFORMATION_SCHEMA\.COLUMNS/);
+ assert.equal(Object.hasOwn(page.columns[0],'spatialReferenceSystemId'),false);
+ assert.deepEqual(page.columns.slice(1).map(column=>column.spatialReferenceSystemId),[0,4326,4294967295]);
+ for(const srs of [-1,4294967296n,1.5,'4326',false]){
+  const {session:malformed}=fake([col('position',1,'','',srs)]);
+  await assert.rejects(listMysqlColumns(malformed,'app','items'),{
+   code:'PROTOCOL_ERROR',message:'Invalid MySQL column spatial reference system ID'
+  });
+ }
+});
+
+liveCatalogueProfile('declared spatial columns preserve explicit SRID zero and geographic IDs',async()=>{
+ const db=await connectDatabase(catalogueTarget());
+ let created=false;
+ try{
+  await db.queryText('CREATE TABLE nbx_catalogue_spatial (id INT PRIMARY KEY, cartesian POINT SRID 0, geographic GEOMETRY SRID 4326, unrestricted POINT)');
+  created=true;
+  await db.queryText("SET SESSION character_set_results='binary'");
+  const first=await listMysqlColumns(db,'nublox_test','nbx_catalogue_spatial',{limit:2});
+  const last=await listMysqlColumns(db,'nublox_test','nbx_catalogue_spatial',{offset:first.nextOffset,limit:2});
+  assert.equal(first.nextOffset,2);
+  assert.equal(last.nextOffset,null);
+  assert.deepEqual([...first.columns,...last.columns].map(column=>[column.name,column.spatialReferenceSystemId]),
+   [['id',undefined],['cartesian',0],['geographic',4326],['unrestricted',undefined]]);
+ }finally{
+  try{if(created)await db.queryText('DROP TABLE nbx_catalogue_spatial');}
+  finally{await db.close();}
+ }
+});
+
 live('native declared column pages match SHOW FULL COLUMNS for table and view',async()=>{
  const db=await connectDatabase(target);
  const pool=createDatabasePool(target,{maxConnections:1});
@@ -377,12 +415,8 @@ live('native constraint discovery preserves checks and referential actions',asyn
 
 import {listMysqlDependencies} from '../dist/index.js';
 
-const tlsCatalogue=process.env.NUBLOX_LIVE_MYSQL_TLS==='1';
-const liveCharset=tlsCatalogue||process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
-liveCharset('native catalogue preserves Unicode under MySQL result charset conversion',async context=>{
- const connection=tlsCatalogue?{...target,port:Number(process.env.MYSQL_TLS_PORT||3307),
-  security:'verified-tls',serverName:'localhost',ca:readFileSync(process.env.NUBLOX_TLS_CA_FILE,'utf8')}:target;
- const db=await connectDatabase(connection);
+liveCatalogueProfile('native catalogue preserves Unicode under MySQL result charset conversion',async context=>{
+ const db=await connectDatabase(catalogueTarget());
  const schema='nbx_catalogue_ж_'+randomBytes(5).toString('hex');
  const source='ребёнок';
  const parent='родитель';

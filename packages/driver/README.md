@@ -838,6 +838,14 @@ for (const schema of page.schemas) console.log(schema.name);
 
 `listMysqlTables(session, schema, {limit:64, offset:0})` returns immutable pages of server-visible persistent tables and views from INFORMATION_SCHEMA.TABLES. Use the exact schema name returned by schema discovery (binary comparison, not a case-insensitive guess). Each object retains schema, name, server-reported type, nullable storage engine and nullable collation. No SQL interpolation or default schema change. The same page bounds and operation options apply as for schema discovery. Empty results do not distinguish a nonexistent schema from one hidden by privileges. Temporary tables, row-count estimates, DDL definitions and consistent multi-page snapshots are outside this contract. Current result-decoding constraints apply.
 
+### Native MySQL column spatial reference systems
+
+`listMysqlColumns(session, schema, table, options?)` reports
+`spatialReferenceSystemId` when MySQL declares an SRID for a visible column.
+An explicit SRID 0 is returned as the number zero. Ordinary columns and
+spatial columns without an SRID declaration omit the attribute.
+[MySQL INFORMATION_SCHEMA.COLUMNS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-columns-table.html) · [MySQL spatial types](https://dev.mysql.com/doc/refman/8.4/en/spatial-type-overview.html)
+
 ### Native MySQL routine parameters
 
 `listMysqlRoutineParameters(session, schema, routineName, kind, options?)` lists the declared parameters for one exact stored procedure or function. Pass `'PROCEDURE'` or `'FUNCTION'` to select the object kind. Each immutable row preserves the server's ordinal position, parameter name, mode, SQL type, character set and collation. Function returns appear as position zero with mode `'RETURN'` and a null name.

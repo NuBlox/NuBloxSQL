@@ -3,7 +3,8 @@
 -- administrative permissions. Test password has no production use.
 CREATE TABLE IF NOT EXISTS nublox_test.nublox_least_privilege_fixture (
   id INT NOT NULL PRIMARY KEY,
-  value VARCHAR(60) NOT NULL
+  value VARCHAR(60) NOT NULL,
+  shape POINT SRID 4326
 );
 INSERT INTO nublox_test.nublox_least_privilege_fixture (id, value)
 VALUES (1, 'approved-read-only-test-row')
@@ -18,8 +19,8 @@ GRANT SELECT ON nublox_test.* TO 'nubloxsql_readonly'@'%';
 -- Separate database outside the application grant; no grants for the test
 -- principal. Do not use system-schema visibility as a proxy for access.
 CREATE DATABASE nbx_catalogue_private;
-CREATE TABLE nbx_catalogue_private.protected_fixture (id INT PRIMARY KEY);
-INSERT INTO nbx_catalogue_private.protected_fixture VALUES (1);
+CREATE TABLE nbx_catalogue_private.protected_fixture (id INT PRIMARY KEY, shape POINT SRID 0);
+INSERT INTO nbx_catalogue_private.protected_fixture (id) VALUES (1);
 
 -- EXECUTE grants visibility to metadata for this read-only invoker routine.
 -- The principal still has no SHOW_ROUTINE privilege or definition access.

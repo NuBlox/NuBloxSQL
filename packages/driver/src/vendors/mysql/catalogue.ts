@@ -141,6 +141,8 @@ export interface MysqlDeclaredColumn {
   readonly nullable:boolean;
   readonly characterSet:string|null;
   readonly collation:string|null;
+  /** Declared spatial reference system ID, including zero when explicitly declared. */
+  readonly spatialReferenceSystemId?:number;
   /** Whether MySQL includes the column in implicit column lists. */
   readonly visible?:boolean;
   /** Generated-column storage and expression, or null for an ordinary column. */
@@ -156,7 +158,7 @@ export interface MysqlColumnPage {
 const COLUMN_FIELDS=[
   ...['TABLE_SCHEMA','TABLE_NAME','COLUMN_NAME','DATA_TYPE','COLUMN_TYPE','IS_NULLABLE',
     'CHARACTER_SET_NAME','COLLATION_NAME','EXTRA','GENERATION_EXPRESSION'].map(catalogueUtf8Field),
-  'ORDINAL_POSITION'
+  'ORDINAL_POSITION','SRS_ID'
 ].join(', ');
 const COLUMN_SQL='SELECT '+COLUMN_FIELDS+
   ' FROM INFORMATION_SCHEMA.COLUMNS WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
@@ -192,16 +194,20 @@ export async function listMysqlColumns(
   const nonempty=(v:unknown):v is string=>typeof v==='string'&&v.length>0;
   const nullableText=(v:unknown):v is string|null=>v===null||nonempty(v);
   for(const row of rows){
-    if(!Array.isArray(row)||row.length!==11)
+    if(!Array.isArray(row)||row.length!==12)
       throw fail('PROTOCOL_ERROR','Invalid MySQL column catalogue row');
     const [owner,object,name,dataType,columnType,nullable,characterSet,collation,extra,expression]=
       row.slice(0,10).map(decodeCatalogueUtf8);
     const ordinal=positiveCatalogueInteger(row[10]);
+    const rawSrs=row[11];
+    const srs=typeof rawSrs==='bigint'?Number(rawSrs):rawSrs;
     if(owner!==schema||object!==table||!nonempty(name)||ordinal===null||
        ordinal<=previous||!nonempty(dataType)||!nonempty(columnType)||
        (nullable!=='YES'&&nullable!=='NO')||!nullableText(characterSet)||
        !nullableText(collation)||extra===null||expression===null||names.has(name))
       throw fail('PROTOCOL_ERROR','Invalid MySQL column catalogue row');
+    if(srs!==null&&(typeof srs!=='number'||!Number.isInteger(srs)||srs<0||srs>0xffff_ffff))
+      throw fail('PROTOCOL_ERROR','Invalid MySQL column spatial reference system ID');
     const virtual=/(?:^| )VIRTUAL GENERATED(?: |$)/.test(extra);
     const stored=/(?:^| )STORED GENERATED(?: |$)/.test(extra);
     if((virtual&&stored)||((virtual||stored)!==(expression.length>0)))
@@ -213,6 +219,7 @@ export async function listMysqlColumns(
     names.add(name);
     columns.push(Object.freeze({schema:owner,table:object,name,ordinalPosition:ordinal,
       dataType,columnType,nullable:nullable==='YES',characterSet,collation,
+      ...(srs===null?{}:{spatialReferenceSystemId:srs}),
       visible:!/(?:^| )INVISIBLE(?: |$)/.test(extra),generation}));
   }
   const hasMore=columns.length>limit;
