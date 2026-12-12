@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {streamMysqlText} from '../dist/index.js';
+import {describeMysqlPreparedStatement,streamMysqlText} from '../dist/index.js';
 import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,getMysqlSpatialReferenceSystem,listMysqlSpatialReferenceSystems,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlInnoDbTablespaces,readMysqlAccountIdentity,readMysqlServerConfiguration,listMysqlRoles,readMysqlPrivilegeGrants} from '../dist/index.js';
 
 // This test must never use a production database or privileged account.
@@ -69,6 +69,12 @@ secured('least-privilege MySQL user authenticates and cannot execute writes or D
   await readValue(db);
   await rejectedWrites(db);
   assert.equal(db.closed,false,'expected privilege errors must not corrupt session');
+  const description=await describeMysqlPreparedStatement(db,
+   'SELECT value AS label FROM nublox_least_privilege_fixture WHERE id=?');
+  assert.equal(description.parameters.length,1);
+  assert.equal(description.columns[0].originalName,'value');
+  await assert.rejects(describeMysqlPreparedStatement(db,'SELECT id FROM nbx_catalogue_private.protected_fixture'),
+   e=>e?.code==='DATABASE_ERROR'&&[1044,1142].includes(e.vendorCode));
   await db.transaction(async tx=>{
    await assert.rejects(streamMysqlText(tx,'SELECT id FROM nbx_catalogue_private.protected_fixture',
     ()=>assert.fail('Inaccessible rows must not reach the visitor')),

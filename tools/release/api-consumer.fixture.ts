@@ -13,7 +13,8 @@ import {
   type RelationalRowStream,type RowStreamOptions,
   type OperationOptions,type DatabasePool,type PoolOptions,
   type PoolStats,type PooledRelationalSession,
-  streamMysqlText,type MysqlTextStreamEvent,type MysqlTextStreamSummary,type MysqlTextStreamVisitor
+  streamMysqlText,type MysqlTextStreamEvent,type MysqlTextStreamSummary,type MysqlTextStreamVisitor,
+  describeMysqlPreparedStatement,type MysqlPreparedStatementDescription
 } from '@nublox/driver';
 
 type Equal<A,B>=
@@ -85,6 +86,14 @@ async function consumerUsage(session:RelationalSession,pool:DatabasePool,
   // @ts-expect-error transaction text streams use the enclosing operation options
   await streamMysqlText(tx,'SELECT 1',visit,timeout);
   void [streamed,leased,transactional];
+  const description:MysqlPreparedStatementDescription=
+    await describeMysqlPreparedStatement(session,'SELECT CAST(? AS SIGNED) AS value',timeout);
+  const nativeColumns:readonly Readonly<MysqlColumn>[]=description.columns;
+  const descriptionFromPool=await pool.withConnection(lease=>
+    describeMysqlPreparedStatement(lease,'SELECT 1',timeout));
+  void [nativeColumns,descriptionFromPool.warnings];
+  // @ts-expect-error immutable prepare-time metadata
+  description.columns[0].name='different';
   const prepared:RelationalPreparedStatement=await session.prepare('SELECT ?',timeout);
   await prepared.execute([2],timeout);
   await prepared.executeResults([3],timeout);

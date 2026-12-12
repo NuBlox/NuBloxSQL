@@ -4,6 +4,7 @@ import {EventEmitter} from 'node:events';
 import {fail} from '../dist/core/errors.js';
 import {PacketStream} from '../dist/vendors/mysql/protocol/framing.js';
 import {MysqlSession} from '../dist/vendors/mysql/adapter.js';
+import {describeMysqlPreparedStatement} from '../dist/index.js';
 import {F,T,sized,u16,u32} from '../dist/vendors/mysql/protocol/primitives.js';
 import {MAX_PACKET_BYTES,MAX_RESULT_CELLS} from '../dist/core/resources.js';
 
@@ -132,6 +133,24 @@ for(const [profile,flags] of [['legacy EOF',0],['deprecated EOF',F.DEPRECATE_EOF
     assert.deepEqual(f.sent.map(packet=>packet[0]),[0x16]);
 
     await statement.close();
+    assert.deepEqual(f.sent[1],Buffer.concat([Buffer.from([0x19]),u32(17)]));
+    assert.equal(f.socket.destroyed,false);
+    f.stream.destroy();
+  });
+
+  test(`statement description drains both groups and releases the handle with ${profile}`,async()=>{
+    const prepare=Buffer.from(prepareWithParametersAndColumns);
+    prepare.writeUInt16LE(3,10);
+    const f=fixture([prepare,...parameters,validColumn,...end],flags,false,true);
+    const description=await describeMysqlPreparedStatement(f.session,'SELECT ? + ?');
+    assert.equal(description.parameters.length,2);
+    assert.equal(description.columns.length,1);
+    assert.equal(description.columns[0].name,'value');
+    assert.equal(description.warnings,3);
+    assert.ok(Object.isFrozen(description)&&Object.isFrozen(description.columns)&&
+      Object.isFrozen(description.parameters)&&Object.isFrozen(description.parameters[0]));
+    assert.equal(f.remainingReplies,0);
+    assert.deepEqual(f.sent.map(packet=>packet[0]),[0x16,0x19]);
     assert.deepEqual(f.sent[1],Buffer.concat([Buffer.from([0x19]),u32(17)]));
     assert.equal(f.socket.destroyed,false);
     f.stream.destroy();

@@ -81,4 +81,5 @@ export type {MysqlView,MysqlViewDependency,MysqlViewDependencyPage,MysqlViewPage
 export {MysqlLongData} from './vendors/mysql/long-data.js';
 
 export {streamMysqlText} from './vendors/mysql/text-stream.js';
+export {describeMysqlPreparedStatement,type MysqlPreparedStatementDescription} from './vendors/mysql/prepared.js';
 export type {MysqlTextStreamEvent,MysqlTextStreamSummary,MysqlTextStreamVisitor} from './vendors/mysql/text-stream.js';

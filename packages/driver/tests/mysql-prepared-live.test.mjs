@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {connectDatabase,createDatabasePool} from '../dist/index.js';
+import {readFileSync} from 'node:fs';
+import {connectDatabase,createDatabasePool,describeMysqlPreparedStatement} from '../dist/index.js';
 
 const live=process.env.NUBLOX_LIVE_MYSQL==='1'?test:test.skip;
 const target={
@@ -8,6 +9,56 @@ const target={
   user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
   database:'nublox_test',security:'isolated-local',timeoutMs:6000
 };
+
+const descriptionTls=process.env.NUBLOX_LIVE_MYSQL_TLS==='1';
+const descriptionLive=descriptionTls?test:live;
+const descriptionTarget=()=>descriptionTls?{...target,security:'verified-tls',serverName:'localhost',
+ port:Number(process.env.MYSQL_TLS_PORT||3307),ca:readFileSync(process.env.NUBLOX_TLS_CA_FILE,'utf8')}:target;
+
+descriptionLive('native statement description exposes ordered metadata and closes without execution',async()=>{
+ const db=await connectDatabase(descriptionTarget());
+ const counters=async()=>{
+  const result=await db.queryText("SHOW SESSION STATUS WHERE Variable_name IN ('Com_stmt_prepare','Com_stmt_execute','Com_stmt_close')");
+  return new Map(result.rows.map(row=>[row.Variable_name.toLowerCase(),BigInt(row.Value)]));
+ };
+ try{
+  await db.queryText('CREATE TEMPORARY TABLE nbx_description (id INT PRIMARY KEY, label VARCHAR(30))');
+  const before=await counters();
+  const description=await describeMysqlPreparedStatement(db,
+   'SELECT CAST(? AS DECIMAL(12,3)) AS value, label AS value, id FROM nbx_description WHERE id=?');
+  assert.equal(description.parameters.length,2);
+  assert.deepEqual(description.columns.map(column=>column.name),['value','value','id']);
+  assert.equal(description.columns[0].decimals,3);
+  assert.equal(description.columns[1].originalName,'label');
+  assert.equal(description.columns[1].originalTable,'nbx_description');
+  assert.equal(description.columns[2].schema,'nublox_test');
+  const after=await counters();
+  assert.equal(after.get('com_stmt_prepare')-before.get('com_stmt_prepare'),1n);
+  assert.equal(after.get('com_stmt_close')-before.get('com_stmt_close'),1n);
+  assert.equal(after.get('com_stmt_execute')-before.get('com_stmt_execute'),0n);
+  const write=await describeMysqlPreparedStatement(db,'INSERT INTO nbx_description VALUES (?, ?)');
+  assert.equal(write.parameters.length,2);
+  assert.deepEqual(write.columns,[]);
+  assert.equal((await db.queryText('SELECT COUNT(*) AS count FROM nbx_description')).rows[0].count,0n);
+  await assert.rejects(describeMysqlPreparedStatement(db,'SELECT * FROM nbx_description_missing'),
+   {code:'DATABASE_ERROR',vendorCode:1146});
+  assert.equal((await db.queryText('SELECT 1 AS ready')).rows[0].ready,1n);
+ }finally{await db.close();}
+});
+
+descriptionLive('native statement description follows the pooled lease lifetime',async()=>{
+ const pool=createDatabasePool(descriptionTarget(),{maxConnections:1});
+ try{
+  let escaped;
+  const description=await pool.withConnection(async lease=>{
+   escaped=lease;
+   return describeMysqlPreparedStatement(lease,'SELECT 1 AS ready');
+  });
+  assert.deepEqual(description.parameters,[]);
+  assert.equal(description.columns[0].name,'ready');
+  await assert.rejects(describeMysqlPreparedStatement(escaped,'SELECT 1'),{code:'CONNECTION_CLOSED'});
+ }finally{await pool.close();}
+});
 
 
 live('strict outbound Unicode rejects lossy SQL and bound text without closing session',async()=>{

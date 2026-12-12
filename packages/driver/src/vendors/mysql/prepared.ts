@@ -1,7 +1,30 @@
 import {DriverError,fail} from '../../core/errors.js';
-import type {BindValue,QueryResult} from '../../core/contracts.js';
+import type {BindValue,MysqlColumn,QueryResult} from '../../core/contracts.js';
+import type {PooledRelationalSession} from '../../core/pooling.js';
 import {OperationQueueTimeoutError,type OperationOptions} from '../../core/resources.js';
-import type {RelationalPreparedStatement} from '../../models/relational.js';
+import type {RelationalPreparedStatement,RelationalSession} from '../../models/relational.js';
+
+/** Initial native metadata. Bind-dependent or subsequent result sets can differ. */
+export interface MysqlPreparedStatementDescription {
+  readonly parameters:readonly Readonly<MysqlColumn>[];
+  readonly columns:readonly Readonly<MysqlColumn>[];
+  readonly warnings:number;
+}
+
+export const mysqlDescribePrepared=Symbol('MySQL prepared statement description');
+export interface MysqlPreparedDescriptionSession {
+  [mysqlDescribePrepared](sql:string,options?:OperationOptions):Promise<MysqlPreparedStatementDescription>;
+}
+
+/** Read the native prepare response and send its handle close on the same connection. */
+export async function describeMysqlPreparedStatement(
+  session:RelationalSession|PooledRelationalSession,sql:string,options?:OperationOptions
+):Promise<MysqlPreparedStatementDescription>{
+  const native=session as typeof session&Partial<MysqlPreparedDescriptionSession>;
+  if(typeof native?.[mysqlDescribePrepared]!=='function')
+    throw fail('UNSUPPORTED_ENGINE','Statement description requires a native MySQL session');
+  return native[mysqlDescribePrepared](sql,options);
+}
 
 /** The statement belongs to one authenticated native MySQL session.
  * It must never migrate to a different physical connection. */
