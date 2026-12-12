@@ -6,15 +6,18 @@ import {requestedWriteSoakDuration,selectWriteSoakReport,validateWriteSoakEviden
   persistentWriteSoakDuration,readWriteSoakReport,validatePersistentWriteSoakEvidence}
   from './write-soak-evidence.mjs';
 
+const args=process.argv.slice(2);
+const requireStreamedCursor=args.at(-1)==='--require-streamed-cursor';
+if(requireStreamedCursor)args.pop();
 
 function verifyHosted(){
-  assert.equal(process.argv.length,3,'Artifact directory required');
-  const directory=resolve(process.argv[2]),runId=process.env.GITHUB_RUN_ID;
+  assert.equal(args.length,1,'Artifact directory required');
+  const directory=resolve(args[0]),runId=process.env.GITHUB_RUN_ID;
   const transport=process.env.NUBLOX_WRITE_SOAK_PROFILE??'isolated-local';
   const filename=join(directory,selectWriteSoakReport(readdirSync(directory),runId,transport));
   const context={
     revision:process.env.GITHUB_SHA,runId,event:process.env.GITHUB_EVENT_NAME,
-    hours:process.env.NUBLOX_ENDURANCE_HOURS,transport
+    hours:process.env.NUBLOX_ENDURANCE_HOURS,transport,requireStreamedCursor
   };
   const durationMs=requestedWriteSoakDuration(context.event,context.hours,transport);
   const decision=validateWriteSoakEvidence(readWriteSoakReport(filename,durationMs),context);
@@ -26,15 +29,15 @@ function verifyHosted(){
 }
 
 function verifyPersistent(){
-  const [,filename,revision,profile]=process.argv.slice(2);
-  assert.equal(process.argv.length,6,'Persistent report, exact SHA and profile required');
+  assert.equal(args.length,4,'Persistent report, exact SHA and profile required');
+  const [,filename,revision,profile]=args;
   const durationMs=persistentWriteSoakDuration(profile);
   return validatePersistentWriteSoakEvidence(readWriteSoakReport(resolve(filename),durationMs),
-    {revision,profile});
+    {revision,profile,requireStreamedCursor});
 }
 
 try{
-  const result=process.argv[2]==='--persistent'?verifyPersistent():verifyHosted();
+  const result=args[0]==='--persistent'?verifyPersistent():verifyHosted();
   console.log(JSON.stringify(result));
 }catch{
   console.error('Independent MySQL write-soak evidence verification failed');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {closeSync,constants,fstatSync,openSync,readSync} from 'node:fs';
 import {validateMemoryTimeline,validateProgressTimeline,longSoakDurationsMs,qualificationTimelineCapacity}
   from './soak-observations.mjs';
-import {parseWriteSoakOptions} from './write-soak.mjs';
+import {parseWriteSoakOptions,streamedWriteCursor,writeSoakRollbackEvery} from './write-soak.mjs';
 
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const whole=x=>Number.isSafeInteger(x)&&x>=0;
@@ -34,7 +34,9 @@ function assertTlsWriteChecks(env){
   },'TLS identity, authentication and least-privilege checks required');
 }
 
-export function validateWriteSoakEvidence(report,{revision,runId,event,hours,transport='isolated-local'}){
+export function validateWriteSoakEvidence(report,{
+  revision,runId,event,hours,transport='isolated-local',requireStreamedCursor=false
+}){
   assert.ok(transport==='isolated-local'||transport==='verified-tls');
   assert.match(revision??'',/^[a-f0-9]{40}$/);
   assert.match(runId??'',/^\d{1,15}$/);
@@ -56,12 +58,17 @@ export function validateWriteSoakEvidence(report,{revision,runId,event,hours,tra
   return Object.freeze({
     schemaVersion:1,kind:'mysql-write-soak-evidence',status:'passed',
     revision,runId,event,mysqlVersion:'8.4.13',transport,
-    ...validateWorkload(report,duration,env.serverVersion)
+    ...validateWorkload(report,duration,env.serverVersion,transport,requireStreamedCursor)
   });
 }
 
-function validateWorkload(report,duration,serverVersion){
-  const options=parseWriteSoakOptions(['--durationMs='+duration,'--concurrency=4']);
+function validateWorkload(report,duration,serverVersion,transport,requireStreamedCursor){
+  const streamed=report.options?.streamedCursor===1;
+  assert.ok(!requireStreamedCursor||streamed,'Streamed cursor evidence is required');
+  assert.ok(!streamed||transport==='verified-tls','Streamed cursor requires verified TLS');
+  const args=['--durationMs='+duration,'--concurrency=4'];
+  if(streamed)args.push('--streamedCursor=1');
+  const options=parseWriteSoakOptions(args);
   assert.deepEqual(report.options,options,'Write soak options differ from the approved profile');
   assert.deepEqual(report.errors,{unexpected:0,codes:[]});
   const w=report.workload;
@@ -104,6 +111,8 @@ function validateWorkload(report,duration,serverVersion){
     memoryTimeline:r.memoryTimeline
   });
   assert.deepEqual(r.progressEvidence,progress,'Inconsistent SQL work progress summary');
+  const cursor=streamed?validateStreamedCursor(w):undefined;
+  if(!streamed)assert.equal(w.streamedCursor,undefined);
   return {
     requestedDurationMs:duration,observedDurationMs:w.observedDurationMs,
     committedTransactions:committed,rolledBackTransactions:rolledBack,
@@ -111,8 +120,35 @@ function validateWorkload(report,duration,serverVersion){
     memorySamples:memory.samples,
     progressSamples:progress.samples,
     maxUnverifiedProgressMs:progress.maxUnverifiedProgressMs,
-    poolSlotsAfterClose:0,tableDropped:true
+    poolSlotsAfterClose:0,tableDropped:true,
+    ...(cursor?{streamedCursor:cursor}:{})
   };
+}
+
+function validateStreamedCursor(workload){
+  const {every,payloadBytes,rows}=streamedWriteCursor;
+  const total=workload.workers.reduce((sum,w)=>sum+Math.ceil(w.verified/every),0);
+  // The two schedules start at zero and their intervals are relatively prime.
+  const rolledBack=workload.workers.reduce(
+    (sum,w)=>sum+Math.ceil(w.verified/(every*writeSoakRollbackEvery)),0);
+  assert.ok(rolledBack>0&&total>rolledBack,'Cursor must verify both durable outcomes');
+  const reported=workload.streamedCursor?.latency;
+  assert.ok(object(reported),'Missing streamed cursor latency evidence');
+  const {minMs,p50Ms,p95Ms,p99Ms,maxMs}=reported;
+  const durations=[minMs,p50Ms,p95Ms,p99Ms,maxMs];
+  assert.ok(durations.every((value,i)=>Number.isFinite(value)&&value>=0&&
+    (i===0||value>=durations[i-1])),'Invalid streamed cursor latency evidence');
+  const elapsed=workload.observedDurationMs;
+  const operationsPerSecond=total*1000/elapsed;
+  const latency={count:total,elapsedMs:Math.round(elapsed*1000)/1000,
+    operationsPerSecond:Math.round(operationsPerSecond*1000)/1000,
+    minMs,p50Ms,p95Ms,p99Ms,maxMs,percentileMethod:'bounded-reservoir-nearest-rank',
+    latencySamples:Math.min(total,4096),latencySampleCapacity:4096};
+  assert.deepEqual(reported,latency,'Inconsistent streamed cursor latency evidence');
+  const checked={...streamedWriteCursor,committedReads:total-rolledBack,
+    rolledBackReads:rolledBack,uploadedBytes:total*payloadBytes,verifiedRows:total*rows,latency};
+  assert.deepEqual(workload.streamedCursor,checked,'Inconsistent streamed cursor totals');
+  return checked;
 }
 
 export function persistentWriteSoakDuration(profile){
@@ -122,7 +158,7 @@ export function persistentWriteSoakDuration(profile){
   throw Error('Choose the smoke, 24h or 72h persistent write profile');
 }
 
-export function validatePersistentWriteSoakEvidence(report,{revision,profile}){
+export function validatePersistentWriteSoakEvidence(report,{revision,profile,requireStreamedCursor=false}){
   assert.match(revision??'',/^[a-f0-9]{40}$/);
   const duration=persistentWriteSoakDuration(profile);
   assert.ok(object(report)&&report.schemaVersion===1&&
@@ -143,7 +179,7 @@ export function validatePersistentWriteSoakEvidence(report,{revision,profile}){
   return Object.freeze({
     schemaVersion:1,kind:'mysql-persistent-write-soak-evidence',status:'passed',
     revision,profile,node:env.node,mysqlVersion:'8.4.13',transport:env.transport,
-    ...validateWorkload(report,duration,env.serverVersion)
+    ...validateWorkload(report,duration,env.serverVersion,env.transport,requireStreamedCursor)
   });
 }
 

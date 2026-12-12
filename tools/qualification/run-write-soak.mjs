@@ -4,17 +4,18 @@ import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {platform,arch} from 'node:os';
-import {connectDatabase,createDatabasePool} from '../../packages/driver/dist/index.js';
+import {connectDatabase,createDatabasePool,MysqlLongData} from '../../packages/driver/dist/index.js';
 import {safeError} from './metrics.mjs';
 import {longSoakDurationsMs} from './soak-observations.mjs';
 import {parseWriteSoakOptions,checkWriteSoakEnvironment,
   checkVerifiedTlsWriteSoakEnvironment,verifyTlsWriteFixture,runWriteSoak} from './write-soak.mjs';
 
-const options=parseWriteSoakOptions(process.argv.slice(2));
 const profile=process.env.NUBLOX_WRITE_SOAK_PROFILE??'isolated-local';
 assert.ok(profile==='isolated-local'||profile==='verified-tls',
   'Only reviewed write-soak profiles are supported');
 const tls=profile==='verified-tls';
+const options=parseWriteSoakOptions(tls
+  ?[...process.argv.slice(2),'--streamedCursor=1']:process.argv.slice(2));
 if(longSoakDurationsMs.includes(options.durationMs))
   assert.ok(tls&&process.env.GITHUB_EVENT_NAME==='workflow_dispatch',
     'Extended write qualification requires a manually dispatched verified TLS fixture');
@@ -48,7 +49,7 @@ try{
     unrelatedCa:readFileSync(process.env.NUBLOX_TLS_OTHER_CA_FILE,'utf8')
   });
   const workload=await runWriteSoak({
-    connect:connectDatabase,createPool:createDatabasePool,
+    connect:connectDatabase,createPool:createDatabasePool,MysqlLongData,
     target,table,options,administratorTarget
   });
   report.workload=workload;

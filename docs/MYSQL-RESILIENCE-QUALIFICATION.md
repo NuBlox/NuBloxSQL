@@ -626,11 +626,18 @@ report="$NUBLOX_EVIDENCE_DIR/write-$profile.json"
 node tools/qualification/run-persistent-write-soak.mjs \
   "$profile" "$NUBLOX_EXPECTED_SHA" "$report" &&
 node tools/qualification/verify-write-soak-evidence.mjs --persistent \
-  "$report" "$NUBLOX_EXPECTED_SHA" "$profile" > "$report.decision.json"
+  "$report" "$NUBLOX_EXPECTED_SHA" "$profile" \
+  --require-streamed-cursor > "$report.decision.json"
 ```
 
 The report records fixture checks, confirmed reads and writes, rollback
 reconciliation, pool cleanup and bounded progress and memory timelines.
+Every sixteenth transaction on each worker is reconciled through a new
+checkout using a native cursor with a streamed 32 KiB binary parameter.
+MySQL returns the payload digest and durable counter in two ordered rows.
+The reader fetches one row at a time and pauses between rows. The verifier
+recomputes the committed and rolled-back cursor counts, uploaded bytes
+and verified rows from the per-worker transaction totals.
 An interrupted run leaves a running report, which the independent verifier
 rejects. Retain the original report, validator decision, host and server
 configuration, and image or binary digest. The persistent decision carries

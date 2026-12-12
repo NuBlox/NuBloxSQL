@@ -132,6 +132,45 @@ test('verified TLS write evidence cannot be replaced by local or forged TLS chec
     runId,'verified-tls'));
 });
 
+test('verified TLS streaming evidence reconciles every scheduled cursor read',t=>{
+  const context={...ctx,transport:'verified-tls',requireStreamedCursor:true};
+  const report=sample('push','0','verified-tls');
+  const directory=mkdtempSync(join(tmpdir(),'nublox-required-write-cursor-'));
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  mkdirSync(join(directory,'reports'));
+  const filename=join(directory,'reports','mysql-write-soak-tls-'+runId+'.json');
+  writeFileSync(filename,JSON.stringify(report));
+  assert.throws(()=>validateWriteSoakEvidence(report,context),/Streamed cursor evidence/);
+  assert.equal(runVerifier(directory,context).status,1);
+  report.options.streamedCursor=1;
+  assert.throws(()=>validateWriteSoakEvidence(report,context),/cursor latency/);
+  // Each of four workers uses a cursor at transaction indices 0, 16 and 32.
+  report.workload.streamedCursor={
+    every:16,payloadBytes:32768,chunkBytes:8192,rows:2,consumerPauseMs:5,
+    committedReads:8,rolledBackReads:4,uploadedBytes:393216,verifiedRows:24,
+    latency:{count:12,elapsedMs:10000,operationsPerSecond:1.2,
+      minMs:5,p50Ms:6,p95Ms:7,p99Ms:8,maxMs:8,percentileMethod:'bounded-reservoir-nearest-rank',
+      latencySamples:12,latencySampleCapacity:4096}
+  };
+  const verified=validateWriteSoakEvidence(report,context);
+  assert.deepEqual(verified.streamedCursor,report.workload.streamedCursor);
+  writeFileSync(filename,JSON.stringify(report));
+  const result=runVerifier(directory,context);
+  assert.equal(result.status,0,result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout),verified);
+  for(const field of ['committedReads','rolledBackReads','uploadedBytes','verifiedRows']){
+    const forged=structuredClone(report);
+    forged.workload.streamedCursor[field]++;
+    assert.throws(()=>validateWriteSoakEvidence(forged,context),/Inconsistent streamed cursor totals/);
+  }
+  for(const [field,value] of [['latencySamples',4097],['operationsPerSecond',0],
+    ['unexpectedField','untrusted evidence']]){
+    const forged=structuredClone(report);
+    forged.workload.streamedCursor.latency[field]=value;
+    assert.throws(()=>validateWriteSoakEvidence(forged,context),/Inconsistent streamed cursor latency/);
+  }
+});
+
 test('write-soak evidence rejects long-duration SQL stagnation',()=>{
   const report=structuredClone(sample('schedule'));
   const timeline=new BoundedProgressTimeline();
@@ -153,9 +192,10 @@ test('write-soak evidence rejects long-duration SQL stagnation',()=>{
   }),/gap without confirmed progress/);
 });
 
-function runVerifier(directory,{event='workflow_dispatch',hours,transport}){
+function runVerifier(directory,{event='workflow_dispatch',hours,transport,requireStreamedCursor}){
   return spawnSync(process.execPath,[
-    fileURLToPath(new URL('./verify-write-soak-evidence.mjs',import.meta.url)),join(directory,'reports')
+    fileURLToPath(new URL('./verify-write-soak-evidence.mjs',import.meta.url)),join(directory,'reports'),
+    ...(requireStreamedCursor?['--require-streamed-cursor']:[])
   ],{
     cwd:directory,encoding:'utf8',
     env:{...process.env,GITHUB_EVENT_NAME:event,GITHUB_SHA:revision,GITHUB_RUN_ID:runId,

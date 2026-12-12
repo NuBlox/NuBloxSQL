@@ -44,7 +44,8 @@ async function run(){
   const target={...base,user:'nublox_write_test',password:MYSQL_WRITE_PASSWORD};
   const administratorTarget={...base,user:'root',password:MYSQL_PASSWORD};
   const table='nublox_write_soak_'+randomInt(100_000_000_000_000,200_000_000_000_000);
-  const options=parseWriteSoakOptions(['--durationMs='+durationMs,'--concurrency=4']);
+  const options=parseWriteSoakOptions(['--durationMs='+durationMs,'--concurrency=4',
+    '--streamedCursor=1']);
   const output=resolve(reportPath);
   const report={schemaVersion:1,kind:'mysql-persistent-write-soak',status:'running',profile,
     startedAt:new Date().toISOString(),finishedAt:null,
@@ -56,12 +57,14 @@ async function run(){
   try{
     const tsc=join(root,'node_modules','typescript','bin','tsc');
     execFileSync(process.execPath,[tsc,'-p','packages/driver/tsconfig.json'],{cwd:root,stdio:'ignore'});
-    const {connectDatabase,createDatabasePool}=await import('../../packages/driver/dist/index.js');
+    const {connectDatabase,createDatabasePool,MysqlLongData}=
+      await import('../../packages/driver/dist/index.js');
     report.environment.tlsChecks=await verifyTlsWriteFixture({
       connect:connectDatabase,target,table,unrelatedCa
     });
     report.workload=await runWriteSoak({
-      connect:connectDatabase,createPool:createDatabasePool,target,administratorTarget,table,options
+      connect:connectDatabase,createPool:createDatabasePool,MysqlLongData,
+      target,administratorTarget,table,options
     });
     report.environment.serverVersion=report.workload.serverVersion;
     report.status='passed';

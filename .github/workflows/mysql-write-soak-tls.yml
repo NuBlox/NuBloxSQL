@@ -74,7 +74,7 @@ jobs:
         run: |
           node --test tools/qualification/write-soak.test.mjs \
             tools/qualification/write-soak-evidence.test.mjs
-      - name: Execute real TLS durable write and rollback qualification
+      - name: Exercise durable writes, rollback and streamed cursor reads over TLS
         shell: bash
         run: |
           set -euo pipefail
@@ -131,7 +131,7 @@ jobs:
         run: |
           node --test tools/qualification/write-soak-evidence.test.mjs
           node tools/qualification/verify-write-soak-evidence.mjs \
-            artifacts/write-soak-tls-evidence
+            artifacts/write-soak-tls-evidence --require-streamed-cursor
       - name: Retain verified TLS write decision
         uses: actions/upload-artifact@v4
         with:
