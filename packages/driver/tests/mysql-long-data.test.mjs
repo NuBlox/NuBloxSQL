@@ -90,6 +90,36 @@ live('MySQL rejects incomplete UTF-8 uploads before executing the statement',asy
  }
 });
 
+live('native prepared writes preserve binding positions while a source suspends',async()=>{
+ const db=await connectDatabase({...target,statementCacheSize:2});
+ const caption=Buffer.from('雪💬');
+ const original=Buffer.from([255,0]);
+ const replacement=Buffer.from([1,2]);
+ function bindings(id){
+  const text=new MysqlLongData(caption.length,async function*(){
+   yield caption.subarray(0,1);
+   values[2]=splitValue(replacement);
+   yield caption.subarray(1);
+  },'utf8');
+  const values=[id,text,splitValue(original)];
+  return values;
+ }
+ try{
+  await db.queryText('CREATE TEMPORARY TABLE nbx_stream_bindings (id INT PRIMARY KEY, body TEXT CHARACTER SET utf8mb4, raw BLOB)');
+  const insert='INSERT INTO nbx_stream_bindings VALUES (?,?,?)';
+  const stmt=await db.prepare(insert);
+  try{
+   await stmt.execute(bindings(1));
+   await stmt.execute([2,'reused',replacement]);
+  }finally{await stmt.close();}
+  await db.query(insert,bindings(3));
+  await db.query(insert,bindings(4));
+  await db.transaction(tx=>tx.query(insert,bindings(5)));
+  assert.deepEqual((await db.query('SELECT body,raw FROM nbx_stream_bindings ORDER BY id')).rowValues,
+   [['雪💬',original],['reused',replacement],['雪💬',original],['雪💬',original],['雪💬',original]]);
+ }finally{await db.close();}
+});
+
 live('native cursors and row streams accept mixed streamed parameters on a pooled lease',async()=>{
  const pool=createDatabasePool(target,{maxConnections:1});
  try{

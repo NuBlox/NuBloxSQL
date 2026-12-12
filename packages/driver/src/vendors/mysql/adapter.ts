@@ -399,14 +399,17 @@ export class MysqlSession implements RelationalSession {
     if(!Array.isArray(params)||params.length!==expected)
       throw fail('INVALID_INPUT','Prepared statement parameter count mismatch');
     const hasLongData=params.some(value=>boundMysqlLongData(value)!==undefined);
+    // Source callbacks can suspend and update the caller's array. Upload the
+    // same parameter positions that were encoded and checked for this command.
+    const parameters=hasLongData?params.slice():params;
     let command:Buffer;
-    try{command=execute(id,params,false,hasLongData);}
+    try{command=execute(id,parameters,false,hasLongData);}
     catch(error){
       if(error instanceof TypeError||error instanceof RangeError)
         throw fail('INVALID_INPUT','Invalid prepared statement bound parameter');
       throw error;
     }
-    const streamed=hasLongData&&await this.uploadLongParameters(id,params);
+    const streamed=hasLongData&&await this.uploadLongParameters(id,parameters);
     this.stream.reset();
     await this.send(command);
     const results:QueryResult[]=[];

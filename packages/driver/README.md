@@ -938,6 +938,8 @@ await db.query('INSERT INTO photos (caption) VALUES (?)', [caption]);
 
 Pass the value to a native prepared materialized query or explicit prepared
 statement. A pooled lease and managed transaction may use the same binding.
+The driver uses the same parameter positions and source objects for native
+command encoding and upload, including when a source callback suspends.
 Prepared batches also accept streamed text and BLOB bindings. Their 16 MiB
 input limit includes all declared stream lengths and inline parameters.
 The driver checks the complete batch before starting any stream source.
