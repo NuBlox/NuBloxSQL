@@ -65,6 +65,12 @@
       "imported": "getMysqlRoutineDefinition"
     },
     {
+      "name": "getMysqlSpatialReferenceSystem",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "getMysqlSpatialReferenceSystem"
+    },
+    {
       "name": "insertMysqlRows",
       "kind": "value",
       "from": "./vendors/mysql/bulk-insert.js",
@@ -555,6 +561,12 @@
       "kind": "type",
       "from": "./vendors/mysql/session-state.js",
       "imported": "MysqlSessionState"
+    },
+    {
+      "name": "MysqlSpatialReferenceSystem",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlSpatialReferenceSystem"
     },
     {
       "name": "MysqlStorageEngine",

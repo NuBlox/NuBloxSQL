@@ -199,14 +199,13 @@ export async function listMysqlColumns(
     const [owner,object,name,dataType,columnType,nullable,characterSet,collation,extra,expression]=
       row.slice(0,10).map(decodeCatalogueUtf8);
     const ordinal=positiveCatalogueInteger(row[10]);
-    const rawSrs=row[11];
-    const srs=typeof rawSrs==='bigint'?Number(rawSrs):rawSrs;
+    const srs=row[11]===null?null:unsignedCatalogueId(row[11]);
     if(owner!==schema||object!==table||!nonempty(name)||ordinal===null||
        ordinal<=previous||!nonempty(dataType)||!nonempty(columnType)||
        (nullable!=='YES'&&nullable!=='NO')||!nullableText(characterSet)||
        !nullableText(collation)||extra===null||expression===null||names.has(name))
       throw fail('PROTOCOL_ERROR','Invalid MySQL column catalogue row');
-    if(srs!==null&&(typeof srs!=='number'||!Number.isInteger(srs)||srs<0||srs>0xffff_ffff))
+    if(srs===undefined)
       throw fail('PROTOCOL_ERROR','Invalid MySQL column spatial reference system ID');
     const virtual=/(?:^| )VIRTUAL GENERATED(?: |$)/.test(extra);
     const stored=/(?:^| )STORED GENERATED(?: |$)/.test(extra);
@@ -227,6 +226,43 @@ export async function listMysqlColumns(
     throw fail('RESOURCE_LIMIT','MySQL column pagination offset exceeds supported limit');
   return Object.freeze({columns:Object.freeze(columns.slice(0,limit)),
     nextOffset:hasMore?offset+limit:null});
+}
+
+export interface MysqlSpatialReferenceSystem {
+  readonly id:number;
+  readonly name:string;
+  readonly organization:string|null;
+  readonly organizationCoordinateSystemId:number|null;
+  /** MySQL's original Well-Known Text definition, empty for SRID zero. */
+  readonly definition:string;
+  readonly description:string|null;
+}
+
+const SPATIAL_REFERENCE_SYSTEM_SQL='SELECT SRS_ID, ORGANIZATION_COORDSYS_ID, '+
+  ['SRS_NAME','ORGANIZATION','DEFINITION','DESCRIPTION'].map(catalogueUtf8Field).join(', ')+
+  ' FROM INFORMATION_SCHEMA.ST_SPATIAL_REFERENCE_SYSTEMS WHERE SRS_ID=? LIMIT 2';
+
+/** Read the server's definition for an exact spatial reference system ID. */
+export async function getMysqlSpatialReferenceSystem(
+  session:RelationalSession|PooledRelationalSession,
+  id:number,options:OperationOptions={}
+):Promise<MysqlSpatialReferenceSystem|null>{
+  if(typeof id!=='number'||unsignedCatalogueId(id)===undefined)
+    throw fail('INVALID_INPUT','MySQL spatial reference system ID must be an unsigned 32-bit integer');
+  if(session?.info?.engine!=='mysql')
+    throw fail('UNSUPPORTED_ENGINE','Spatial reference system discovery requires a MySQL session');
+  const {rowValues:rows}=await session.query(SPATIAL_REFERENCE_SYSTEM_SQL,[id],options);
+  if(!Array.isArray(rows)||rows.length>1)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL spatial reference system result');
+  if(rows.length===0)return null;
+  const [row]=rows;
+  if(!Array.isArray(row)||row.length!==6||unsignedCatalogueId(row[0])!==id)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL spatial reference system row');
+  const organizationCoordinateSystemId=row[1]===null?null:unsignedCatalogueId(row[1]);
+  const [name,organization,definition,description]=row.slice(2).map(decodeCatalogueUtf8);
+  if(name===null||definition===null||organizationCoordinateSystemId===undefined)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL spatial reference system row');
+  return Object.freeze({id,name,organization,organizationCoordinateSystemId,definition,description});
 }
 
 /** One index key part, not an entire index. Composite indexes may span pages. */
@@ -342,6 +378,12 @@ function catalogueText(value: unknown): value is string {
 function positiveCatalogueInteger(value: unknown): number | null {
   const number = typeof value === 'bigint' ? Number(value) : value;
   return typeof number === 'number' && Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+function unsignedCatalogueId(value:unknown):number|undefined{
+  const number=typeof value==='bigint'?Number(value):value;
+  return typeof number==='number'&&Number.isInteger(number)&&number>=0&&number<=0xffff_ffff
+    ?number:undefined;
 }
 
 /** One component of a server-declared primary or foreign key. */
