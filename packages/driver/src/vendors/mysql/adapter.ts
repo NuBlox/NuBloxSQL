@@ -1026,16 +1026,28 @@ export class MysqlSession implements RelationalSession {
       try{
         if(!Array.isArray(params)||params.length!==parameterCount)
           throw fail('INVALID_INPUT','Cursor prepared statement parameter count mismatch');
+        const hasLongData=params.some(value=>boundMysqlLongData(value)!==undefined);
+        // A source can suspend or mutate the caller's array during upload.
+        // Encode the cursor command and upload from the same parameter list.
+        const parameters=hasLongData?params.slice():params;
         let command:Buffer;
-        try{command=execute(id,params,true);}
+        try{command=execute(id,parameters,true,hasLongData);}
         catch(error){
           if(error instanceof TypeError||error instanceof RangeError)
             throw fail('INVALID_INPUT','Invalid cursor bound parameter');
           throw error;
         }
+        const streamed=hasLongData&&await this.uploadLongParameters(id,parameters);
         this.stream.reset();
-        await this.send(command);
-        const first=await this.get();
+        let first:Buffer;
+        try{
+          await this.send(command);
+          first=await this.get();
+        }catch(error){
+          // A streamed EXECUTE error can leave uploaded parameter state.
+          if(streamed)this.destroy(error);
+          throw error;
+        }
         if(isOk(first)){
           // A single complete OK is a known command boundary. An invalid OK
           // or one advertising further results is not: do not send CLOSE

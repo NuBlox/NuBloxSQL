@@ -527,5 +527,8 @@ async function longDataUsage(lease:PooledRelationalSession) {
   yield Uint8Array.of(0xe9,0x9b,0xaa);
  },'utf8');
  await lease.query('INSERT INTO files (caption) VALUES (?)',[text],timeout);
+ await lease.withRowStream('SELECT CAST(? AS CHAR)',[text],async rows=>{
+  for await(const row of rows)void row.values;
+ },{fetchSize:1,highWaterMark:1});
 }
 void longDataUsage;

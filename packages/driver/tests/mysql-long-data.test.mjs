@@ -90,6 +90,64 @@ live('MySQL rejects incomplete UTF-8 uploads before executing the statement',asy
  }
 });
 
+live('native cursors and row streams accept mixed streamed parameters on a pooled lease',async()=>{
+ const pool=createDatabasePool(target,{maxConnections:1});
+ try{
+  const firstId=await pool.withConnection(async db=>{
+   assert.ok(db.info.capabilities.includes('mysql.prepared-long-data-cursor'));
+   const id=(await db.query('SELECT CONNECTION_ID()')).rowValues[0][0];
+   const binary=Buffer.from([255,0]);
+   const bytes=Buffer.from('雪💬');
+   const text=new MysqlLongData(bytes.length,async function*(){
+    yield bytes.subarray(0,1);
+    bindings[1]=null;
+    yield bytes.subarray(1);
+   },'utf8');
+   const bindings=[text,splitValue(binary)];
+   const sql='SELECT CAST(? AS CHAR), CAST(? AS BINARY), n FROM (SELECT 1 n UNION ALL SELECT 2) AS sample ORDER BY n';
+   await db.withCursor(sql,bindings,async cursor=>{
+    const first=await cursor.next();
+    assert.equal(first.done,false);
+    assert.deepEqual(first.value.values,['雪💬',binary,1n]);
+   },{fetchSize:1});
+   const values=await db.withRowStream(sql,[splitValue(bytes,'utf8'),splitValue(binary)],async rows=>{
+    const collected=[];
+    for await(const row of rows)collected.push(row.values);
+    return collected;
+   },{fetchSize:1,highWaterMark:1});
+   assert.deepEqual(values,[['雪💬',binary,1n],['雪💬',binary,2n]]);
+   return id;
+  });
+  await pool.withConnection(async db=>{
+   assert.equal((await db.query('SELECT CONNECTION_ID()')).rowValues[0][0],firstId);
+  });
+ }finally{await pool.close();}
+});
+
+live('streamed cursor source failures prevent entry to both result callbacks',async()=>{
+ const db=await connectDatabase(target);
+ const work=()=>assert.fail('source failure entered the result callback');
+ try{
+  const invalid=new MysqlLongData(1,async function*(){yield Uint8Array.of(255);},'utf8');
+  await assert.rejects(db.withCursor('SELECT CAST(? AS CHAR)',[invalid],work),{code:'INVALID_INPUT'});
+  assert.equal(db.closed,false);
+  assert.deepEqual((await db.query('SELECT 1')).rowValues,[[1n]]);
+  const incomplete=new MysqlLongData(2,async function*(){yield Uint8Array.of(0xe9,0x9b);},'utf8');
+  await assert.rejects(db.withRowStream('SELECT CAST(? AS CHAR)',[incomplete],work),{code:'INVALID_INPUT'});
+  assert.equal(db.closed,true);
+ }finally{await db.close();}
+});
+
+live('a streamed cursor keeps the server error when the native execution is rejected',async()=>{
+ const db=await connectDatabase(target);
+ const invalidJson=new MysqlLongData(1,async function*(){yield Uint8Array.of(123);},'utf8');
+ try{
+  await assert.rejects(db.withCursor('SELECT CAST(? AS JSON)',[invalidJson],
+   ()=>assert.fail('rejected execution entered the cursor callback')),{code:'DATABASE_ERROR'});
+  assert.equal(db.closed,true);
+ }finally{await db.close();}
+});
+
 live('MySQL sends native long parameters in bounded chunks and preserves prepared statement reuse',async()=>{
  const db=await connectDatabase({...target,statementCacheSize:2});
  const a=Buffer.alloc(65538,0xa1),b=Buffer.alloc(8192,0x8e);
