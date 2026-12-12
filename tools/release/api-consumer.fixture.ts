@@ -186,8 +186,10 @@ async function columnCatalogueUsage(session:RelationalSession,lease:PooledRelati
   const entries:readonly MysqlDeclaredColumn[]=page.columns;
   const visibility:boolean|undefined=entries[0].visible;
   const storage:'VIRTUAL'|'STORED'|undefined=entries[0].generation?.storage;
+  const spatialReferenceSystemId:number|undefined=entries[0].spatialReferenceSystemId;
   void visibility;
   void storage;
+  void spatialReferenceSystemId;
   // @ts-expect-error immutable visibility metadata
   entries[0].visible=false;
   await listMysqlColumns(lease,'app','items',{offset:page.nextOffset??0});
@@ -195,6 +197,8 @@ async function columnCatalogueUsage(session:RelationalSession,lease:PooledRelati
   await listMysqlColumns(session,'app');
   // @ts-expect-error immutable metadata
   entries[0].ordinalPosition=2;
+  // @ts-expect-error immutable spatial reference metadata
+  entries[0].spatialReferenceSystemId=4326;
 }
 void columnCatalogueUsage;
 

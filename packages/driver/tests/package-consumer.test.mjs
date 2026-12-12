@@ -122,11 +122,11 @@ if(process.env.NUBLOX_LIVE_MYSQL==='1'){
     assert.equal(typeof storage.entries[0].tableId,'bigint');
     const ddl=await getMysqlObjectDefinition(session,{kind:'procedure',schema:'nublox_test',name:'nublox_multi_result'});
     assert.match(ddl.definition,/CREATE.*PROCEDURE/i);
-    await session.queryText('CREATE TABLE nbx_package_column_attributes (id INT PRIMARY KEY, calculated INT GENERATED ALWAYS AS (id+1) STORED INVISIBLE)');
+    await session.queryText('CREATE TABLE nbx_package_column_attributes (id INT PRIMARY KEY, calculated INT GENERATED ALWAYS AS (id+1) STORED INVISIBLE, position POINT SRID 0)');
     try{
       const attributes=await listMysqlColumns(session,'nublox_test','nbx_package_column_attributes');
-      assert.deepEqual(attributes.columns.map(c=>[c.visible,c.generation?.storage??null]),
-        [[true,null],[false,'STORED']]);
+      assert.deepEqual(attributes.columns.map(c=>[c.visible,c.generation?.storage??null,c.spatialReferenceSystemId]),
+        [[true,null,undefined],[false,'STORED',undefined],[true,null,0]]);
     }finally{
       await session.queryText('DROP TABLE nbx_package_column_attributes');
     }
