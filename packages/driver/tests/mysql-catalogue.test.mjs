@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {listMysqlSchemas,listMysqlTables,listMysqlColumns,connectDatabase,createDatabasePool} from '../dist/index.js';
+import {listMysqlSchemas,listMysqlTables,listMysqlColumns,getMysqlSpatialReferenceSystem,connectDatabase,createDatabasePool} from '../dist/index.js';
 
 const catalogueWireRow=row=>row.map(value=>typeof value==='string'?Buffer.from(value):value);
 const tuple=name=>catalogueWireRow([name,'utf8mb4','utf8mb4_bin']);
@@ -190,6 +190,28 @@ test('column discovery preserves unsigned spatial reference IDs and omits absent
  }
 });
 
+test('spatial reference lookup binds the ID and validates one exact catalogue row',async()=>{
+ const row=catalogueWireRow([4326n,4326n,'WGS 84','EPSG','GEOGCS["WGS 84"]','説明']);
+ const {session,calls}=fake([row]);
+ const options={signal:new AbortController().signal,timeoutMs:123};
+ const found=await getMysqlSpatialReferenceSystem(session,4326,options);
+ assert.deepEqual(found,{id:4326,name:'WGS 84',organization:'EPSG',
+  organizationCoordinateSystemId:4326,definition:'GEOGCS["WGS 84"]',description:'説明'});
+ assert.ok(Object.isFrozen(found));
+ assert.match(calls[0][0],/ST_SPATIAL_REFERENCE_SYSTEMS WHERE SRS_ID=\? LIMIT 2$/);
+ assert.deepEqual(calls[0].slice(1),[[4326],options]);
+ assert.equal(await getMysqlSpatialReferenceSystem(fake([]).session,4294967295),null);
+ for(const id of [-1,1.5,4294967296,'4326']){
+  await assert.rejects(getMysqlSpatialReferenceSystem(session,id),{code:'INVALID_INPUT'});
+ }
+ for(const rows of [[row,row],[[1n,...row.slice(1)]],[[row[0],-1,...row.slice(2)]],
+  [[...row.slice(0,4),null,row[5]]]]){
+  await assert.rejects(getMysqlSpatialReferenceSystem(fake(rows).session,4326),
+   {code:'PROTOCOL_ERROR'});
+ }
+ assert.equal(calls.length,1);
+});
+
 liveCatalogueProfile('declared spatial columns preserve explicit SRID zero and geographic IDs',async()=>{
  const db=await connectDatabase(catalogueTarget());
  let created=false;
@@ -207,6 +229,24 @@ liveCatalogueProfile('declared spatial columns preserve explicit SRID zero and g
   try{if(created)await db.queryText('DROP TABLE nbx_catalogue_spatial');}
   finally{await db.close();}
  }
+});
+
+liveCatalogueProfile('spatial reference lookup preserves native zero and WGS 84 definitions',async()=>{
+ const db=await connectDatabase(catalogueTarget());
+ try{
+  const geographic=await getMysqlSpatialReferenceSystem(db,4326);
+  assert.equal(geographic.name,'WGS 84');
+  assert.equal(geographic.organization,'EPSG');
+  assert.equal(geographic.organizationCoordinateSystemId,4326);
+  assert.match(geographic.definition,/^GEOGCS\["WGS 84"/);
+  const zero=await getMysqlSpatialReferenceSystem(db,0);
+  assert.deepEqual(zero,{id:0,name:'',organization:null,
+   organizationCoordinateSystemId:null,definition:'',description:null});
+  await db.queryText("SET SESSION character_set_results='binary'");
+  assert.deepEqual(await getMysqlSpatialReferenceSystem(db,4326),geographic);
+  assert.deepEqual(await getMysqlSpatialReferenceSystem(db,0),zero);
+  assert.equal(await getMysqlSpatialReferenceSystem(db,4294967295),null);
+ }finally{await db.close();}
 });
 
 live('native declared column pages match SHOW FULL COLUMNS for table and view',async()=>{

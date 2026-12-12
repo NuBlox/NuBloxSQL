@@ -846,6 +846,13 @@ An explicit SRID 0 is returned as the number zero. Ordinary columns and
 spatial columns without an SRID declaration omit the attribute.
 [MySQL INFORMATION_SCHEMA.COLUMNS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-columns-table.html) · [MySQL spatial types](https://dev.mysql.com/doc/refman/8.4/en/spatial-type-overview.html)
 
+Use `getMysqlSpatialReferenceSystem(session, id, options?)` to resolve
+an exact numeric SRID on the same server. The immutable result includes
+the server's Well-Known Text definition, name, organization, organization
+coordinate-system ID and description. A missing ID returns `null`.
+For SRID 0, MySQL returns empty name and definition strings and null
+organization metadata. [MySQL spatial reference systems catalogue](https://dev.mysql.com/doc/refman/8.4/en/information-schema-st-spatial-reference-systems-table.html)
+
 ### Native MySQL routine parameters
 
 `listMysqlRoutineParameters(session, schema, routineName, kind, options?)` lists the declared parameters for one exact stored procedure or function. Pass `'PROCEDURE'` or `'FUNCTION'` to select the object kind. Each immutable row preserves the server's ordinal position, parameter name, mode, SQL type, character set and collation. Function returns appear as position zero with mode `'RETURN'` and a null name.

@@ -180,7 +180,8 @@ async function tableCatalogueUsage(session:RelationalSession,lease:PooledRelatio
 }
 void tableCatalogueUsage;
 
-import {listMysqlColumns,type MysqlDeclaredColumn,type MysqlColumnPage} from '@nublox/driver';
+import {getMysqlSpatialReferenceSystem,listMysqlColumns,type MysqlDeclaredColumn,type MysqlColumnPage,
+  type MysqlSpatialReferenceSystem} from '@nublox/driver';
 async function columnCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
   const page:MysqlColumnPage=await listMysqlColumns(session,'app','items',{limit:32,...timeout});
   const entries:readonly MysqlDeclaredColumn[]=page.columns;
@@ -189,7 +190,16 @@ async function columnCatalogueUsage(session:RelationalSession,lease:PooledRelati
   const spatialReferenceSystemId:number|undefined=entries[0].spatialReferenceSystemId;
   void visibility;
   void storage;
-  void spatialReferenceSystemId;
+  if(spatialReferenceSystemId!==undefined){
+    const reference:MysqlSpatialReferenceSystem|null=
+      await getMysqlSpatialReferenceSystem(lease,spatialReferenceSystemId,timeout);
+    if(reference){
+      const definition:string=reference.definition;
+      void definition;
+      // @ts-expect-error immutable native spatial definition
+      reference.definition='';
+    }
+  }
   // @ts-expect-error immutable visibility metadata
   entries[0].visible=false;
   await listMysqlColumns(lease,'app','items',{offset:page.nextOffset??0});

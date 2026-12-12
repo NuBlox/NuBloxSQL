@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlInnoDbTablespaces,readMysqlAccountIdentity,readMysqlServerConfiguration,listMysqlRoles,readMysqlPrivilegeGrants} from '../dist/index.js';
+import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,getMysqlSpatialReferenceSystem,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlInnoDbTablespaces,readMysqlAccountIdentity,readMysqlServerConfiguration,listMysqlRoles,readMysqlPrivilegeGrants} from '../dist/index.js';
 
 // This test must never use a production database or privileged account.
 // The dedicated disposable fixture is installed explicitly by CI.
@@ -196,6 +196,8 @@ secured('column catalogue respects restricted principal visibility',async()=>{
   const page=await listMysqlColumns(db,'nublox_test',fixture);
   assert.deepEqual(page.columns.map(c=>[c.name,c.visible,c.generation,c.spatialReferenceSystemId]),
    [['id',true,null,undefined],['value',true,null,undefined],['shape',true,null,4326]]);
+  const spatial=await getMysqlSpatialReferenceSystem(db,page.columns[2].spatialReferenceSystemId);
+  assert.equal(spatial?.organizationCoordinateSystemId,4326);
   assert.deepEqual(await listMysqlColumns(db,'nbx_catalogue_private','protected_fixture'),{columns:[],nextOffset:null});
   await readValue(db);
  }finally{await db.close();}
