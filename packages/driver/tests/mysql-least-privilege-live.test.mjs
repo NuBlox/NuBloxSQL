@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {streamMysqlText} from '../dist/index.js';
 import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,getMysqlSpatialReferenceSystem,listMysqlSpatialReferenceSystems,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlInnoDbTablespaces,readMysqlAccountIdentity,readMysqlServerConfiguration,listMysqlRoles,readMysqlPrivilegeGrants} from '../dist/index.js';
 
 // This test must never use a production database or privileged account.
@@ -69,6 +70,15 @@ secured('least-privilege MySQL user authenticates and cannot execute writes or D
   await rejectedWrites(db);
   assert.equal(db.closed,false,'expected privilege errors must not corrupt session');
   await db.transaction(async tx=>{
+   await assert.rejects(streamMysqlText(tx,'SELECT id FROM nbx_catalogue_private.protected_fixture',
+    ()=>assert.fail('Inaccessible rows must not reach the visitor')),
+   e=>e?.code==='DATABASE_ERROR'&&[1044,1142].includes(e.vendorCode));
+   const values=[];
+   const stream=await streamMysqlText(tx,'SELECT value FROM nublox_least_privilege_fixture',event=>{
+    if(event.kind==='row')values.push(event.row.value);
+   });
+   assert.deepEqual(stream,{resultSets:1,rows:1});
+   assert.deepEqual(values,['approved-read-only-test-row']);
    const res=await tx.query('SELECT ? AS scoped_value',[87]);
    assert.equal(res.rows[0].scoped_value,87n);
   });

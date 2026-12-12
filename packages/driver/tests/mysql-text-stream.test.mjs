@@ -242,3 +242,104 @@ live('verified TLS pooled stream tracks early abort and discards only the interr
     assert.notEqual(await pool.withConnection(connectionId),first);
   }finally{await pool.close();}
 });
+
+live('verified TLS transaction stream sees uncommitted writes and drains trailing results',async()=>{
+  const session=await connectDatabase(verifiedTarget());
+  try{
+    await session.queryText('CREATE TEMPORARY TABLE nbx_tx_stream_values (value INT) ENGINE=InnoDB');
+    let escaped;
+    await session.transaction(async tx=>{
+      escaped=tx;
+      await tx.query('INSERT INTO nbx_tx_stream_values VALUES (?)',[37]);
+      const values=[];
+      let complete=false;
+      const stream=streamMysqlText(tx,'SELECT value FROM nbx_tx_stream_values',async event=>{
+        if(event.kind==='row'){
+          values.push(event.row.value);
+          await assert.rejects(tx.queryText('SELECT 1'),{code:'INVALID_INPUT'});
+          await assert.rejects(session.queryText('SELECT 1'),{code:'INVALID_INPUT'});
+        }
+        if(event.kind==='end')complete=event.complete;
+      });
+      const queued=tx.queryText('SELECT 2 AS answer').then(result=>{
+        assert.equal(complete,true);
+        return result;
+      });
+      const [summary,queuedResult]=await Promise.allSettled([stream,queued]);
+      if(summary.status==='rejected')throw summary.reason;
+      if(queuedResult.status==='rejected')throw queuedResult.reason;
+      assert.deepEqual(summary.value,{resultSets:1,rows:1});
+      assert.deepEqual(values,[37]);
+      assert.equal(queuedResult.value.rows[0].answer,2n);
+      const events=[];
+      assert.deepEqual(await streamMysqlText(tx,'CALL nublox_multi_result(41)',event=>{
+        if(event.kind==='end'||event.kind==='ack')events.push([event.kind,event.complete]);
+      }),{resultSets:3,rows:2});
+      assert.deepEqual(events,[['end',false],['end',false],['ack',true]]);
+      await assert.rejects(streamMysqlText(tx,'SELECT 1 FROM nbx_tx_stream_missing',()=>{}),
+        {code:'DATABASE_ERROR',vendorCode:1146});
+      await assert.rejects(streamMysqlText(tx,'SELECT 1',()=>{},{timeoutMs:100}),
+        {code:'INVALID_INPUT'});
+      assert.equal((await tx.queryText('SELECT COUNT(*) AS count FROM nbx_tx_stream_values')).rows[0].count,1n);
+    });
+    await assert.rejects(streamMysqlText(escaped,'SELECT 1',()=>{}),{code:'CONNECTION_CLOSED'});
+    assert.equal((await session.queryText('SELECT value FROM nbx_tx_stream_values')).rows[0].value,37);
+    const visitorError=new Error('Terminal visitor rejected');
+    await assert.rejects(session.transaction(async tx=>{
+      await tx.query('INSERT INTO nbx_tx_stream_values VALUES (?)',[42]);
+      await streamMysqlText(tx,'SELECT 1',event=>{
+        if(event.kind==='end')throw visitorError;
+      });
+    }),error=>error===visitorError);
+    assert.equal((await session.queryText('SELECT COUNT(*) AS count FROM nbx_tx_stream_values')).rows[0].count,1n);
+  }finally{await session.close();}
+});
+
+live('verified TLS transaction stream abort rolls back writes and retires a pooled connection',async()=>{
+  const target=verifiedTarget();
+  const session=await connectDatabase(target);
+  const pool=createDatabasePool(target,{maxConnections:1});
+  try{
+    await session.queryText('CREATE TABLE nbx_tx_stream_abort (id INT PRIMARY KEY) ENGINE=InnoDB');
+    let firstId;
+    await pool.withConnection(async lease=>{
+      firstId=(await lease.queryText('SELECT CONNECTION_ID() AS id')).rows[0].id;
+      const controller=new AbortController();
+      await assert.rejects(lease.transaction(async tx=>{
+        await tx.query('INSERT INTO nbx_tx_stream_abort VALUES (?)',[1]);
+        await streamMysqlText(tx,'CALL nublox_multi_result(41)',event=>{
+          if(event.kind==='row')controller.abort();
+        });
+      },{signal:controller.signal}),{code:'CANCELLED'});
+      assert.equal(lease.closed,true);
+    });
+    await pool.withConnection(async lease=>{
+      const result=await lease.queryText('SELECT CONNECTION_ID() AS id, COUNT(*) AS count FROM nbx_tx_stream_abort');
+      assert.notEqual(result.rows[0].id,firstId);
+      assert.equal(result.rows[0].count,0n);
+    });
+  }finally{
+    try{await session.queryText('DROP TABLE IF EXISTS nbx_tx_stream_abort');}
+    finally{await pool.close();await session.close();}
+  }
+});
+
+live('verified TLS transaction stream rejects an implicit commit before delivering its acknowledgement',async()=>{
+  const target=verifiedTarget();
+  const session=await connectDatabase(target);
+  const observer=await connectDatabase(target);
+  try{
+    await session.queryText('CREATE TABLE nbx_tx_stream_commit (id INT PRIMARY KEY) ENGINE=InnoDB');
+    const events=[];
+    await assert.rejects(session.transaction(async tx=>{
+      await tx.query('INSERT INTO nbx_tx_stream_commit VALUES (?)',[1]);
+      await streamMysqlText(tx,'CREATE TABLE nbx_tx_stream_ddl (id INT)',event=>events.push(event));
+    }),{code:'TRANSACTION_OUTCOME_UNKNOWN'});
+    assert.deepEqual(events,[]);
+    assert.equal(session.closed,true);
+    assert.equal((await observer.queryText('SELECT COUNT(*) AS count FROM nbx_tx_stream_commit')).rows[0].count,1n);
+  }finally{
+    try{await observer.queryText('DROP TABLE IF EXISTS nbx_tx_stream_commit, nbx_tx_stream_ddl');}
+    finally{await session.close();await observer.close();}
+  }
+});

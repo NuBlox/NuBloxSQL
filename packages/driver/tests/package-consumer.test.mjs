@@ -12,7 +12,7 @@ const consumer=`
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {rootCertificates} from 'node:tls';
-import {getMysqlSpatialReferenceSystem,listMysqlSpatialReferenceSystems} from '@nublox/driver';
+import {getMysqlSpatialReferenceSystem,listMysqlSpatialReferenceSystems,streamMysqlText} from '@nublox/driver';
 import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,listMysqlViewDependencies,listMysqlViews,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,MysqlJson,MysqlTime,MysqlDate,MysqlDateTime,MysqlLongData,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlStorageEngines,listMysqlInnoDbTablespaces,listMysqlInnoDbTableStorage,listMysqlRoles,readMysqlAccountIdentity,readMysqlServerConfiguration,readMysqlEffectiveGrants,readMysqlPrivilegeGrants,listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
@@ -41,6 +41,14 @@ if(process.env.NUBLOX_LIVE_MYSQL_TLS==='1'){
       assert.equal(referencePage.systems[0].id,0);
       assert.equal(referencePage.nextOffset,1);
       assert.ok((await listMysqlViews(session,'nublox_test',{limit:1})).views.length<=1);
+      await session.transaction(async tx=>{
+        const values=[];
+        const report=await streamMysqlText(tx,'SELECT 23 AS marker',event=>{
+          if(event.kind==='row')values.push(event.row.marker);
+        });
+        assert.deepEqual(report,{resultSets:1,rows:1});
+        assert.deepEqual(values,[23n]);
+      },{accessMode:'read-only'});
       if(process.env.NUBLOX_TEST_MYSQL_VERSION)
         assert.equal(session.info.version,process.env.NUBLOX_TEST_MYSQL_VERSION);
       assert.equal((await session.queryText("SHOW SESSION STATUS LIKE 'Ssl_cipher'")).rows[0].Value.length>0,true);
