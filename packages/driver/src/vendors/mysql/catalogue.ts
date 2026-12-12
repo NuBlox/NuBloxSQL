@@ -141,6 +141,13 @@ export interface MysqlDeclaredColumn {
   readonly nullable:boolean;
   readonly characterSet:string|null;
   readonly collation:string|null;
+  /** Native catalogue rendering. Null covers both DEFAULT NULL and no DEFAULT clause. */
+  readonly defaultValue?:{
+    readonly kind:'literal'|'expression';
+    readonly value:string;
+  }|null;
+  /** Whether MySQL declares the column AUTO_INCREMENT. */
+  readonly autoIncrement?:boolean;
   /** Declared spatial reference system ID, including zero when explicitly declared. */
   readonly spatialReferenceSystemId?:number;
   /** Whether MySQL includes the column in implicit column lists. */
@@ -157,7 +164,8 @@ export interface MysqlColumnPage {
 }
 const COLUMN_FIELDS=[
   ...['TABLE_SCHEMA','TABLE_NAME','COLUMN_NAME','DATA_TYPE','COLUMN_TYPE','IS_NULLABLE',
-    'CHARACTER_SET_NAME','COLLATION_NAME','EXTRA','GENERATION_EXPRESSION'].map(catalogueUtf8Field),
+    'CHARACTER_SET_NAME','COLLATION_NAME','EXTRA','GENERATION_EXPRESSION',
+    'COLUMN_DEFAULT'].map(catalogueUtf8Field),
   'ORDINAL_POSITION','SRS_ID'
 ].join(', ');
 const COLUMN_SQL='SELECT '+COLUMN_FIELDS+
@@ -194,12 +202,12 @@ export async function listMysqlColumns(
   const nonempty=(v:unknown):v is string=>typeof v==='string'&&v.length>0;
   const nullableText=(v:unknown):v is string|null=>v===null||nonempty(v);
   for(const row of rows){
-    if(!Array.isArray(row)||row.length!==12)
+    if(!Array.isArray(row)||row.length!==13)
       throw fail('PROTOCOL_ERROR','Invalid MySQL column catalogue row');
-    const [owner,object,name,dataType,columnType,nullable,characterSet,collation,extra,expression]=
-      row.slice(0,10).map(decodeCatalogueUtf8);
-    const ordinal=positiveCatalogueInteger(row[10]);
-    const srs=row[11]===null?null:unsignedCatalogueId(row[11]);
+    const [owner,object,name,dataType,columnType,nullable,characterSet,collation,extra,expression,defaultText]=
+      row.slice(0,11).map(decodeCatalogueUtf8);
+    const ordinal=positiveCatalogueInteger(row[11]);
+    const srs=row[12]===null?null:unsignedCatalogueId(row[12]);
     if(owner!==schema||object!==table||!nonempty(name)||ordinal===null||
        ordinal<=previous||!nonempty(dataType)||!nonempty(columnType)||
        (nullable!=='YES'&&nullable!=='NO')||!nullableText(characterSet)||
@@ -214,10 +222,15 @@ export async function listMysqlColumns(
     const generation=virtual||stored
       ?Object.freeze({storage:virtual?'VIRTUAL' as const:'STORED' as const,expression})
       :null;
+    const defaultValue:MysqlDeclaredColumn['defaultValue']=defaultText===null?null:Object.freeze({
+      kind:/(?:^| )DEFAULT_GENERATED(?: |$)/.test(extra)?'expression':'literal',
+      value:defaultText
+    });
     previous=ordinal;
     names.add(name);
     columns.push(Object.freeze({schema:owner,table:object,name,ordinalPosition:ordinal,
-      dataType,columnType,nullable:nullable==='YES',characterSet,collation,
+      dataType,columnType,nullable:nullable==='YES',characterSet,collation,defaultValue,
+      autoIncrement:/(?:^| )auto_increment(?: |$)/.test(extra),
       ...(srs===null?{}:{spatialReferenceSystemId:srs}),
       visible:!/(?:^| )INVISIBLE(?: |$)/.test(extra),generation}));
   }

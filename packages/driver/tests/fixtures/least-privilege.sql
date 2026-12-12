@@ -3,7 +3,7 @@
 -- administrative permissions. Test password has no production use.
 CREATE TABLE IF NOT EXISTS nublox_test.nublox_least_privilege_fixture (
   id INT NOT NULL PRIMARY KEY,
-  value VARCHAR(60) NOT NULL,
+  value VARCHAR(60) NOT NULL DEFAULT 'fallback',
   shape POINT SRID 4326
 );
 INSERT INTO nublox_test.nublox_least_privilege_fixture (id, value)

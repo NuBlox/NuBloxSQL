@@ -338,6 +338,16 @@ character sets. Their native prepared reads project catalogue text as UTF-8
 binary values and leave the caller's character-set settings in effect.
 [MySQL connection character sets](https://dev.mysql.com/doc/refman/8.4/en/charset-connection.html)
 
+### Native MySQL column defaults
+
+`listMysqlColumns` reports the server's `AUTO_INCREMENT` declaration and
+returns `COLUMN_DEFAULT` as an immutable literal or expression value, using
+MySQL's `DEFAULT_GENERATED` flag. Both an absent default clause and explicit
+`DEFAULT NULL` appear as `null`. Defaults are MySQL's rendered catalogue
+metadata. On MySQL 8.4.13 the native catalogue rendered the supplementary
+character in a UTF-8 default as `?`, even with UTF-8 results enabled.
+[MySQL INFORMATION_SCHEMA.COLUMNS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-columns-table.html)
+
 ### Native MySQL view declarations
 
 `listMysqlViews(session, schema, options?)` returns an immutable page of
