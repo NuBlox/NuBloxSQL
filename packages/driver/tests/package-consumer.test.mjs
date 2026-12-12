@@ -64,6 +64,12 @@ if(process.env.NUBLOX_LIVE_MYSQL_TLS==='1'){
         [[streamedText],['inline']],{mode:'non-atomic'});
       assert.equal(streamedBatch.outcome,'completed');
       assert.deepEqual(streamedBatch.items.map(item=>item.results[0].rowValues[0][0]),['雪','inline']);
+      const cursorText=await session.withCursor('SELECT CAST(? AS CHAR)',[streamedText],async cursor=>{
+        const first=await cursor.next();
+        assert.equal(first.done,false);
+        return first.value.values[0];
+      });
+      assert.equal(cursorText,'雪');
       await session.queryText('CREATE TEMPORARY TABLE nbx_package_ack (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, payload INT) AUTO_INCREMENT=9007199254740992');
       const prepared=await session.query('INSERT INTO nbx_package_ack (payload) VALUES (?)',[11]);
       const text=await session.queryText('INSERT INTO nbx_package_ack (payload) VALUES (22)');

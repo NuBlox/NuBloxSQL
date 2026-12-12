@@ -942,7 +942,10 @@ Prepared batches also accept streamed text and BLOB bindings. Their 16 MiB
 input limit includes all declared stream lengths and inline parameters.
 The driver checks the complete batch before starting any stream source.
 See [prepared batch outcomes](../../docs/MYSQL-CAPABILITY-BASELINE.md#wp20--nbx-022-prepared-statement-batches).
-For cursors, supply inline text or byte-array bindings.
+Native `withCursor` and `withRowStream` also accept these bindings for row
+queries. They finish the upload before exposing the result callback. The
+operation deadline covers upload, cursor opening and result reads.
+`session.info.capabilities` exposes `mysql.prepared-long-data-cursor`.
 Bind an empty string for empty text and an empty byte array for an empty BLOB.
 The source should react to cancellation and avoid using the same connection
 while uploading.
