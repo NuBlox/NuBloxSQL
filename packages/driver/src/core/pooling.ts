@@ -1,5 +1,6 @@
 import {mysqlTextStream,type MysqlTextStreamSession,type MysqlTextStreamVisitor} from '../vendors/mysql/text-stream.js';
 import {mysqlDescribePrepared,type MysqlPreparedDescriptionSession} from '../vendors/mysql/prepared.js';
+import {mysqlReadDiagnostics,type MysqlDiagnosticsSession} from '../vendors/mysql/diagnostics.js';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {fail} from './errors.js';
 import {validDeadline,type OperationOptions} from './resources.js';
@@ -57,7 +58,8 @@ export interface DatabasePool {
   withConnection<T>(work:(session:PooledRelationalSession)=>Promise<T>):Promise<T>;
   close():Promise<void>;
 }
-export interface PoolSession extends RelationalSession, Partial<MysqlTextStreamSession>, Partial<MysqlPreparedDescriptionSession> {
+export interface PoolSession extends RelationalSession, Partial<MysqlTextStreamSession>,
+  Partial<MysqlPreparedDescriptionSession>, Partial<MysqlDiagnosticsSession> {
   /** Vendor-owned non-destructive health check, e.g. MySQL COM_PING. */
   healthCheckForPool(timeoutMs:number):Promise<void>;
   /** Vendor-owned reset of transactions, variables and prepared statements. */
@@ -330,6 +332,7 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
     };
     const nativeTextStream=activeSession[mysqlTextStream];
     const nativeDescribePrepared=activeSession[mysqlDescribePrepared];
+    const nativeReadDiagnostics=activeSession[mysqlReadDiagnostics];
     const lease:PooledRelationalSession=Object.freeze({
       ...(nativeTextStream && {
         [mysqlTextStream]:(sql:string,visit:MysqlTextStreamVisitor,options?:OperationOptions)=>
@@ -338,6 +341,10 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
       ...(nativeDescribePrepared && {
         [mysqlDescribePrepared]:(sql:string,options?:OperationOptions)=>
           track(()=>nativeDescribePrepared.call(activeSession,sql,options))
+      }),
+      ...(nativeReadDiagnostics && {
+        [mysqlReadDiagnostics]:(limit:number,offset:number,options:OperationOptions)=>
+          track(()=>nativeReadDiagnostics.call(activeSession,limit,offset,options))
       }),
       get info(){return activeSession.info;},
       get closed(){return revoked();},

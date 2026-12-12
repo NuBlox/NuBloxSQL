@@ -212,6 +212,17 @@ construction and a safe query builder are separate future work.
   existing contract: in-flight cancellation closes the physical connection.
 - CLIENT_MULTI_STATEMENTS and LOCAL INFILE uploads remain disabled.
 
+### Native statement diagnostics
+
+Use `readMysqlDiagnostics(session, options?)` on the same session or active
+pool lease immediately after the statement of interest. It returns immutable
+error, warning and note codes in server order, the native condition count and
+`nextOffset` for another retained page. The count can exceed the number of
+conditions available when MySQL's `max_error_count` limits retention.
+The count and page share one serialized operation. Finish reading before
+other SQL runs on the same connection. The typed page omits MySQL's message text.
+[MySQL SHOW WARNINGS](https://dev.mysql.com/doc/refman/8.4/en/show-warnings.html)
+
 ### Native prepared statement description
 
 `describeMysqlPreparedStatement(session, sql, options?)` returns the
