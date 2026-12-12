@@ -72,6 +72,14 @@ Access to a particular statement follows the authenticated MySQL account.
 [Original post-merge qualification](https://github.com/NuBlox/NuBloxSQL/commit/508ce6e5afee4279af42b88d9feca5ccfc9ed927/checks) ·
 [MySQL 8.4.13 Text Resultset protocol](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_com_query_response_text_resultset.html)
 
+Managed MySQL transaction callbacks can also pass their transaction handle to
+`streamMysqlText`. The stream shares the transaction's exclusive connection,
+command queue, deadline and cancellation. The driver validates the final
+native transaction status before delivering the terminal event and verifies
+the server state after a complete SQL error. Visitor calls cannot re-enter
+the transaction. [MySQL OK packet](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_basic_ok_packet.html) ·
+[MySQL implicit commit rules](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html)
+
 ## Evidence ledger (same main revision)
 
 | ID | Workflow run(s) | Observed result / limitation |

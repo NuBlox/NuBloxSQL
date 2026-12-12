@@ -18,7 +18,7 @@ import {MysqlStatementCache,cacheableMysqlSql,type CachedMysqlStatement} from '.
 import {ok,parseTrackedOk,prepareOk,eofStatus,assertSingleResult,binaryResultColumnCount,isReplacementEof,parseReplacementEof} from './protocol/results.js';
 import {binaryValues,columnKeys,objectRow} from './types.js';
 import {hasOnlyUtf8mb4TextColumns,planTextFields,textValues} from './text-results.js';
-import {mysqlTextStream,type MysqlTextStreamEvent,type MysqlTextStreamSummary,type MysqlTextStreamVisitor} from './text-stream.js';
+import {mysqlTextStream,type MysqlTextStreamEvent,type MysqlTextStreamSession,type MysqlTextStreamSummary,type MysqlTextStreamVisitor} from './text-stream.js';
 import {serverPacket,eof,isOk} from './errors.js';
 import {validate} from './configuration.js';
 import {negotiatedMysqlCapabilities} from './capabilities.js';
@@ -38,6 +38,9 @@ const SERVER_MORE_RESULTS_EXISTS=0x0008;
 
 class TextVisitorFailure extends DriverError {
   constructor(readonly original:unknown){super('INVALID_INPUT','MySQL text stream visitor failed');}
+}
+function throwTextStreamError(error:unknown):never{
+  throw error instanceof TextVisitorFailure?error.original:error;
 }
 
 const TRANSACTION_ISOLATION: ReadonlyMap<TransactionIsolationLevel, string> = new Map([
@@ -922,15 +925,20 @@ export class MysqlSession implements RelationalSession {
     try{
       return await this.serial(()=>this.scope.run(context,()=>this.visitTextResults(sql,visit)),options);
     }catch(error){
-      if(error instanceof TextVisitorFailure)throw error.original;
-      throw error;
+      throwTextStreamError(error);
     }finally{
       context.active=false;
     }
   }
 
-  private async visitTextResults(sql:string,visit:MysqlTextStreamVisitor):Promise<MysqlTextStreamSummary>{
+  private async visitTextResults(
+    sql:string,visit:MysqlTextStreamVisitor,checkCompletion?:(status:number)=>void
+  ):Promise<MysqlTextStreamSummary>{
     const command=this.textCommand(sql);
+    const finish=(status:number):void=>{
+      this.stream.endDemandReads();
+      checkCompletion?.(status);
+    };
     const deliver=async(event:MysqlTextStreamEvent):Promise<void>=>{
       // A packet continuation can run after the active guard closes.
       this.assertOpen();
@@ -949,7 +957,7 @@ export class MysqlSession implements RelationalSession {
           const ack=this.commandOk(next,true);
           const status=ack.status??0;
           complete=!(status&SERVER_MORE_RESULTS_EXISTS);
-          if(complete)this.stream.endDemandReads();
+          if(complete)finish(status);
           await deliver({kind:'ack',index,complete,status,warnings:ack.warnings??0,
             affectedRows:ack.affectedRows,insertId:ack.insertId});
         }else{
@@ -970,7 +978,7 @@ export class MysqlSession implements RelationalSession {
               const {status,warnings}=this.resultEnd(packet);
               const outParameters=this.outParameterStatus(metadataStatus,status);
               complete=!(status&SERVER_MORE_RESULTS_EXISTS)&&!outParameters;
-              if(complete)this.stream.endDemandReads();
+              if(complete)finish(status);
               await deliver({kind:'end',index,complete,status,warnings,outParameters});
               break;
             }
@@ -1414,13 +1422,17 @@ export class MysqlSession implements RelationalSession {
       try {
         let transactionActive=true;
         const context={active:true,kind:'transaction' as const};
+        const visitorContext={get active(){return context.active;},kind:'text stream' as const};
         const pending=new Set<Promise<unknown>>();
         // Commands issued concurrently through tx.query must execute in order
         // on the same MySQL socket. They cannot enter the parent serial queue,
         // which is exclusively held by the transaction callback.
         let transactionTail:Promise<void>=Promise.resolve();
         const schedule=<R>(run:()=>Promise<R>):Promise<R>=>{
-          if(!transactionActive||this.closed||this.scope.getStore()!==context)
+          const currentScope=this.scope.getStore();
+          if(transactionActive&&!this.closed&&currentScope===visitorContext)
+            return Promise.reject(fail('INVALID_INPUT','Transaction commands are not allowed in a MySQL text stream visitor'));
+          if(!transactionActive||this.closed||currentScope!==context)
             return Promise.reject(fail('CONNECTION_CLOSED','Transaction scope is not active'));
           // Transaction commands bypass the parent serial queue while holding
           // its exclusive lock. Bound this separate backlog by the same
@@ -1456,8 +1468,7 @@ export class MysqlSession implements RelationalSession {
         // explicit COMMIT executed by the application. A syntactically valid
         // reply is not proof that this managed transaction is still open.
         // Inspect the final server-reported status of every scoped result.
-        const assertStillInTransaction=(results:readonly QueryResult[]):void=>{
-          const status=results.at(-1)?.status;
+        const assertStillInTransaction=(status:number|undefined):void=>{
           if(typeof status!=='number'||(status&SERVER_STATUS_IN_TRANS)===0){
             const error=fail('TRANSACTION_OUTCOME_UNKNOWN',
               'MySQL ended the managed transaction before driver COMMIT; previous writes may already be durable');
@@ -1472,21 +1483,16 @@ export class MysqlSession implements RelationalSession {
         // statement can have committed earlier InnoDB work *before* returning
         // DATABASE_ERROR. Verify the actual server state on this same socket
         // before allowing the normal callback-error ROLLBACK path.
-        const executeScoped=async(
-          sql:string,values:readonly BindValue[],textProtocol=false
-        ):Promise<QueryResult[]>=>{
-          let results:QueryResult[];
+        const checkScopedSqlError=async<R>(run:()=>Promise<R>):Promise<R>=>{
           try{
-            results=textProtocol
-              ?await this.executeTextResults(sql)
-              :await this.executeResults(sql,values,batchBudget);
+            return await run();
           }catch(error){
             if(!(error instanceof DriverError&&error.code==='DATABASE_ERROR')||this.closed)
               throw error;
             try{
               this.stream.reset();
               await this.send(Buffer.from([0x0e])); // Native COM_PING
-              assertStillInTransaction([this.commandOk(await this.get())]);
+              assertStillInTransaction(this.commandOk(await this.get()).status);
             }catch(probeError){
               if(probeError instanceof DriverError&&
                  probeError.code==='TRANSACTION_OUTCOME_UNKNOWN')
@@ -1500,10 +1506,17 @@ export class MysqlSession implements RelationalSession {
             // handle the original SQL error or allow normal ROLLBACK.
             throw error;
           }
-          assertStillInTransaction(results);
+        };
+        const executeScoped=async(
+          sql:string,values:readonly BindValue[],textProtocol=false
+        ):Promise<QueryResult[]>=>{
+          const results=await checkScopedSqlError(()=>textProtocol
+            ?this.executeTextResults(sql)
+            :this.executeResults(sql,values,batchBudget));
+          assertStillInTransaction(results.at(-1)?.status);
           return results;
         };
-        const transaction:RelationalTransaction=Object.freeze({
+        const transaction:RelationalTransaction&MysqlTextStreamSession=Object.freeze({
           query:(sql:string,values:readonly BindValue[]=[])=>schedule(async()=>{
             const results=await executeScoped(sql,values);
             if(results.length!==1)
@@ -1520,7 +1533,15 @@ export class MysqlSession implements RelationalSession {
                 'Text SQL returned multiple results; use queryTextResults');
             return results[0];
           }),
-          queryTextResults:(sql:string)=>schedule(()=>executeScoped(sql,[],true))
+          queryTextResults:(sql:string)=>schedule(()=>executeScoped(sql,[],true)),
+          [mysqlTextStream]:(sql:string,visit:MysqlTextStreamVisitor,streamOptions?:OperationOptions)=>{
+            if(streamOptions!==undefined)
+              return Promise.reject(fail('INVALID_INPUT','Set text stream options on the enclosing MySQL transaction'));
+            if(typeof visit!=='function')
+              return Promise.reject(fail('INVALID_INPUT','MySQL text stream visitor must be a function'));
+            return schedule(()=>checkScopedSqlError(()=>this.scope.run(visitorContext,
+              ()=>this.visitTextResults(sql,visit,assertStillInTransaction)))).catch(throwTextStreamError);
+          }
         });
         let value:T;
         try {
@@ -1576,7 +1597,7 @@ export class MysqlSession implements RelationalSession {
           try {await this.control('ROLLBACK');}catch{this.destroy();}
         }
       }
-    },options);
+    },options).catch(throwTextStreamError);
     if(!outcome.success)throw outcome.error;
     return outcome.value;
   }

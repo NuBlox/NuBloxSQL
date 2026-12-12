@@ -81,7 +81,10 @@ async function consumerUsage(session:RelationalSession,pool:DatabasePool,
   const leased:Promise<MysqlTextStreamSummary>=pool.withConnection(
     lease=>streamMysqlText(lease,'SELECT 1',visit,timeout)
   );
-  void [streamed,leased];
+  const transactional:MysqlTextStreamSummary=await streamMysqlText(tx,'SELECT 1',visit);
+  // @ts-expect-error transaction text streams use the enclosing operation options
+  await streamMysqlText(tx,'SELECT 1',visit,timeout);
+  void [streamed,leased,transactional];
   const prepared:RelationalPreparedStatement=await session.prepare('SELECT ?',timeout);
   await prepared.execute([2],timeout);
   await prepared.executeResults([3],timeout);

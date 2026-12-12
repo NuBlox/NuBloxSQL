@@ -245,6 +245,15 @@ awaited scope and use an AbortSignal to stop early. Cancellation and deadlines
 close the physical session. A visitor error propagates to the caller and
 closes the session if its result boundary is incomplete.
 
+Inside a managed transaction, call `streamMysqlText(tx, sql, visit)` with the
+callback's transaction object. The transaction's existing signal and timeout
+cover the stream. Await the stream before the transaction callback returns.
+Finish each visitor before issuing another command through the transaction or
+its owning session. The driver checks the final MySQL status before delivering
+the terminal event. If SQL has already ended the managed transaction, the
+driver retires the connection and reports `TRANSACTION_OUTCOME_UNKNOWN`.
+[MySQL implicit commit rules](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html)
+
 ### Binary result data fidelity
 
 - Signed/unsigned TINYINT, SMALLINT, MEDIUMINT, INT and BIGINT respect SQL numeric domains; MEDIUMINT remains a four-byte binary wire field with a 24-bit logical range. YEAR accepts 0000 or 1901–2155 regardless of the metadata unsigned flag. BIGINT values are returned as **bigint**, not lossy JavaScript numbers. Both protocols reject non-finite FLOAT/DOUBLE results and text FLOAT overflow; valid text approximations are not re-rounded to binary32.

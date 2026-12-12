@@ -2,7 +2,7 @@ import type {MysqlColumn,QueryResult} from '../../core/contracts.js';
 import {fail} from '../../core/errors.js';
 import type {PooledRelationalSession} from '../../core/pooling.js';
 import type {OperationOptions} from '../../core/resources.js';
-import type {RelationalSession} from '../../models/relational.js';
+import type {RelationalSession,RelationalTransaction} from '../../models/relational.js';
 
 export type MysqlTextStreamEvent =
   | {readonly kind:'metadata'; readonly index:number; readonly columns:readonly Readonly<MysqlColumn>[];
@@ -29,16 +29,29 @@ export interface MysqlTextStreamSession {
 /**
  * Visit each result of trusted literal SQL in wire order. The visitor is
  * awaited before the next event, and the session is exclusively held until
- * the final MySQL acknowledgement. Use an AbortSignal to stop early.
+ * the final MySQL acknowledgement. Managed transactions use their enclosing
+ * AbortSignal and deadline.
  * Copy or retain values only as needed by the application.
  */
-export async function streamMysqlText(
+export function streamMysqlText(
+  transaction:RelationalTransaction,
+  sql:string,
+  visit:MysqlTextStreamVisitor
+):Promise<MysqlTextStreamSummary>;
+/** Stream trusted literal SQL on a session or pooled lease. */
+export function streamMysqlText(
   session:RelationalSession|PooledRelationalSession,
   sql:string,
   visit:MysqlTextStreamVisitor,
-  options:OperationOptions={}
+  options?:OperationOptions
+):Promise<MysqlTextStreamSummary>;
+export async function streamMysqlText(
+  target:RelationalSession|PooledRelationalSession|RelationalTransaction,
+  sql:string,
+  visit:MysqlTextStreamVisitor,
+  options?:OperationOptions
 ):Promise<MysqlTextStreamSummary>{
-  const native=session as (RelationalSession|PooledRelationalSession)&Partial<MysqlTextStreamSession>;
+  const native=target as typeof target&Partial<MysqlTextStreamSession>;
   if(typeof native?.[mysqlTextStream]!=='function')
     throw fail('UNSUPPORTED_ENGINE','Text streaming requires a native MySQL session');
   return native[mysqlTextStream](sql,visit,options);
