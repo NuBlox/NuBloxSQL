@@ -189,8 +189,19 @@ async function columnCatalogueUsage(session:RelationalSession,lease:PooledRelati
   const visibility:boolean|undefined=entries[0].visible;
   const storage:'VIRTUAL'|'STORED'|undefined=entries[0].generation?.storage;
   const spatialReferenceSystemId:number|undefined=entries[0].spatialReferenceSystemId;
+  const autoIncrement:boolean|undefined=entries[0].autoIncrement;
+  const defaultValue=entries[0].defaultValue;
+  if(defaultValue){
+    const kind:'literal'|'expression'=defaultValue.kind;
+    const value:string=defaultValue.value;
+    void kind;
+    void value;
+    // @ts-expect-error immutable native default metadata
+    defaultValue.value='';
+  }
   void visibility;
   void storage;
+  void autoIncrement;
   if(spatialReferenceSystemId!==undefined){
     const reference:MysqlSpatialReferenceSystem|null=
       await getMysqlSpatialReferenceSystem(lease,spatialReferenceSystemId,timeout);

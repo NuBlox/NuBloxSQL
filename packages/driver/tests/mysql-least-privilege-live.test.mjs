@@ -196,6 +196,8 @@ secured('column catalogue respects restricted principal visibility',async()=>{
   const page=await listMysqlColumns(db,'nublox_test',fixture);
   assert.deepEqual(page.columns.map(c=>[c.name,c.visible,c.generation,c.spatialReferenceSystemId]),
    [['id',true,null,undefined],['value',true,null,undefined],['shape',true,null,4326]]);
+  assert.deepEqual(page.columns.map(c=>[c.defaultValue,c.autoIncrement]),
+   [[null,false],[{kind:'literal',value:'fallback'},false],[null,false]]);
   const spatial=await getMysqlSpatialReferenceSystem(db,page.columns[2].spatialReferenceSystemId);
   assert.equal(spatial?.organizationCoordinateSystemId,4326);
   const systems=await listMysqlSpatialReferenceSystems(db,{limit:1});

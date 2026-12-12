@@ -154,9 +154,9 @@ live('native table pages preserve table and view identity, engine and collation'
  }
 });
 
-const col=(name,ordinal,extra='',expression='',srs=null)=>
+const col=(name,ordinal,extra='',expression='',srs=null,defaultText=null)=>
  [...catalogueWireRow(['app','items',name,srs===null?'int':'point',
-  srs===null?'int unsigned':'point','NO',null,null,extra,expression,ordinal]),srs];
+  srs===null?'int unsigned':'point','NO',null,null,extra,expression,defaultText,ordinal]),srs];
 test('column discovery binds exact names, preserves type and ordinal gaps',async()=>{
  const {session,calls}=fake([col('a',1n),col('c',3n),col('d',4n)]);
  const page=await listMysqlColumns(session,'app','items',{limit:2,offset:1});
@@ -188,6 +188,20 @@ test('column discovery preserves unsigned spatial reference IDs and omits absent
    code:'PROTOCOL_ERROR',message:'Invalid MySQL column spatial reference system ID'
   });
  }
+});
+test('column discovery preserves literal and expression defaults and auto-increment',async()=>{
+ const {session,calls}=fake([col('id',1,'auto_increment'),col('label',2,'','',null,''),
+  col('created',3,'DEFAULT_GENERATED on update CURRENT_TIMESTAMP(3)','',null,'CURRENT_TIMESTAMP(3)'),
+  col('optional',4,'DEFAULT_GENERATED','',null,'NULL')]);
+ const {columns}=await listMysqlColumns(session,'app','items');
+ assert.match(calls[0][0],/CAST\(CONVERT\(COLUMN_DEFAULT USING utf8mb4\) AS BINARY\)/);
+ assert.deepEqual(columns.map(c=>[c.name,c.defaultValue,c.autoIncrement]),[
+  ['id',null,true],['label',{kind:'literal',value:''},false],
+  ['created',{kind:'expression',value:'CURRENT_TIMESTAMP(3)'},false],
+  ['optional',{kind:'expression',value:'NULL'},false]]);
+ assert.ok(Object.isFrozen(columns[1].defaultValue)&&Object.isFrozen(columns[2].defaultValue));
+ await assert.rejects(listMysqlColumns(fake([col('bad',1,'','',null,Buffer.from([0xff]))]).session,
+  'app','items'),{code:'PROTOCOL_ERROR'});
 });
 
 test('spatial reference lookup binds the ID and validates one exact catalogue row',async()=>{
@@ -337,6 +351,46 @@ live('declared columns preserve invisible and generated attributes under binary 
   assert.ok(Object.isFrozen(columns[2].generation));
  }finally{
   try{if(created)await db.queryText('DROP DATABASE nbx_catalogue_column_attributes');}
+  finally{await db.close();}
+ }
+});
+
+liveCatalogueProfile('declared column defaults agree with native catalogue under binary results',async()=>{
+ const db=await connectDatabase(catalogueTarget());
+ let created=false;
+ try{
+  await db.queryText(`CREATE TABLE nbx_catalogue_defaults (
+   id INT PRIMARY KEY AUTO_INCREMENT, absent INT, explicit_null INT DEFAULT NULL,
+   empty_default VARCHAR(12) NOT NULL DEFAULT '',
+   text_default VARCHAR(12) NOT NULL DEFAULT 'mañana🌱',
+   binary_default VARBINARY(3) NOT NULL DEFAULT 0xFF,
+   expr INT DEFAULT (ABS(-7)), null_expr INT DEFAULT (NULL),
+   changed TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+  ) DEFAULT CHARSET=utf8mb4`);
+  created=true;
+  await db.queryText("SET SESSION character_set_results='utf8mb4'");
+  const native=(await db.queryText(`SELECT COLUMN_NAME,COLUMN_DEFAULT,EXTRA
+   FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA='nublox_test'
+   AND TABLE_NAME='nbx_catalogue_defaults' ORDER BY ORDINAL_POSITION`)).rowValues;
+  await db.queryText("SET SESSION character_set_results='binary'");
+  const first=await listMysqlColumns(db,'nublox_test','nbx_catalogue_defaults',{limit:5});
+  assert.equal(first.nextOffset,5);
+  const second=await listMysqlColumns(db,'nublox_test','nbx_catalogue_defaults',
+   {limit:5,offset:first.nextOffset});
+  assert.equal(second.nextOffset,null);
+  const columns=[...first.columns,...second.columns];
+  assert.deepEqual(columns.map(c=>[c.name,c.defaultValue?.value??null]),native.map(row=>row.slice(0,2)));
+  assert.deepEqual(columns.map(c=>c.defaultValue?.kind??null),
+   [null,null,null,'literal','literal','literal','expression','expression','expression']);
+  assert.deepEqual(columns.filter(c=>c.autoIncrement).map(c=>c.name),['id']);
+  assert.equal(columns[3].defaultValue.value,'');
+  assert.match(columns[4].defaultValue.value,/^mañana/);
+  assert.match(columns[5].defaultValue.value,/^0xFF$/i);
+  assert.match(columns[7].defaultValue.value,/^NULL$/i);
+  assert.match(columns[8].defaultValue.value,/^CURRENT_TIMESTAMP\(3\)$/i);
+  assert.equal((await db.queryText('SELECT @@character_set_results')).rowValues[0][0].toString(),'binary');
+ }finally{
+  try{if(created)await db.queryText('DROP TABLE nbx_catalogue_defaults');}
   finally{await db.close();}
  }
 });
