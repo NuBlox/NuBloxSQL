@@ -85,9 +85,11 @@ const options=parseWriteSoakOptions(['--durationMs=400','--concurrency=2',
   '--maxTransactions=1000']);
 test('mixed committed writes and deliberate rollback preserve durable state',async()=>{
   const f=fixture();
+  const progress=[];
   const result=await runWriteSoak({...f,target:{engine:'mysql'},
     administratorTarget:{engine:'mysql',role:'administrator'},
-    table:'nublox_write_soak_12345',options});
+    table:'nublox_write_soak_12345',options,onProgress:sample=>progress.push(sample)});
+  assert.deepEqual(progress,[{elapsedMs:0,verifiedReads:0,rssBytes:90000000,heapUsedBytes:20000000}]);
   assert.ok(result.observedDurationMs>=400);
   assert.ok(result.committedTransactions>=2);
   assert.ok(result.rolledBackTransactions>=2);
@@ -99,6 +101,41 @@ test('mixed committed writes and deliberate rollback preserve durable state',asy
     result.completedTransactions);
   assert.equal(result.tableDropped,true);
   assert.equal(f.state.dropped,true);
+});
+test('a progress write failure closes the pool and removes the fixture table',async()=>{
+  const f=fixture();
+  const error=new Error('Progress write failed');
+  await assert.rejects(runWriteSoak({...f,target:{engine:'mysql'},
+    table:'nublox_write_soak_12345',options,onProgress:()=>{throw error;}}),error);
+  assert.deepEqual(f.state,{created:true,dropped:true,closed:true});
+});
+test('a periodic progress write failure stops new transactions and still cleans up',async t=>{
+  const f=fixture();
+  const timer=setInterval;
+  let sampleProgress;
+  t.mock.method(globalThis,'setInterval',(callback,delay)=>{
+    assert.equal(delay,30000);
+    sampleProgress=callback;
+    return timer(callback,delay);
+  });
+  const pool=f.createPool();
+  const beforeCheckout=pool.withConnection;
+  let checkouts=0;
+  pool.withConnection=fn=>{
+    if(++checkouts===5)sampleProgress();
+    return beforeCheckout(fn);
+  };
+  const seen=[];
+  const error=new Error('Periodic progress write failed');
+  await assert.rejects(runWriteSoak({...f,target:{engine:'mysql'},createPool:()=>pool,
+    table:'nublox_write_soak_12345',options,onProgress:sample=>{
+      seen.push(sample);
+      if(seen.length===2)throw error;
+    }}),error);
+  assert.equal(seen.length,2);
+  assert.ok(seen[1].elapsedMs>0&&seen[1].verifiedReads>0);
+  assert.equal(checkouts,6);
+  assert.deepEqual(f.state,{created:true,dropped:true,closed:true});
 });
 test('unexpected counter or silently swallowed rollback is fatal and cleaned up',async()=>{
   for(const variant of [{corrupt:true},{swallowRollback:true}]){

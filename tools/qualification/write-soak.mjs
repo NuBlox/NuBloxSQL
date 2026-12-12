@@ -141,7 +141,7 @@ async function verifyStreamedCursor(lease,sql,worker,iteration,counter,MysqlLong
 
 export async function runWriteSoak({
   connect,createPool,MysqlLongData,target,table,options,now=()=>performance.now(),
-  memoryUsage=memory,administratorTarget=target
+  memoryUsage=memory,administratorTarget=target,onProgress
 }){
   assert.match(table??'',/^nublox_write_soak_\d{1,15}$/);
   assert.equal(typeof connect,'function');
@@ -185,12 +185,17 @@ export async function runWriteSoak({
     const progressTimeline=new BoundedProgressTimeline({capacity});
     let attempts=0,completed=0,failure=null;
     const start=now();
-    timeline.record(0,memoryUsage());
-    progressTimeline.record(0,completed);
+    const recordProgress=elapsedMs=>{
+      const usage=memoryUsage();
+      timeline.record(elapsedMs,usage);
+      progressTimeline.record(elapsedMs,completed);
+      onProgress?.({elapsedMs,verifiedReads:completed,rssBytes:usage.rss,heapUsedBytes:usage.heapUsed});
+    };
+    recordProgress(0);
     timer=setInterval(()=>{
-      const elapsed=now()-start;
-      timeline.record(elapsed,memoryUsage());
-      progressTimeline.record(elapsed,completed);
+      if(failure)return;
+      try{recordProgress(now()-start);}
+      catch(error){failure=error;}
     },30000);
     timer.unref();
     const workers=Array.from({length:options.concurrency},(_,worker)=>(async()=>{
@@ -243,7 +248,7 @@ export async function runWriteSoak({
           else counters[worker].committed++;
           completed++;
           samples.record(now()-began);
-        }catch(error){failure=error;} // No replay of any ambiguous write.
+        }catch(error){failure??=error;} // No replay of any ambiguous write.
       }
     })());
     await Promise.all(workers);

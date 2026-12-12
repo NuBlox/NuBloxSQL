@@ -11,7 +11,7 @@ import {safeError} from './metrics.mjs';
 import {persistentWriteSoakDuration} from './write-soak-evidence.mjs';
 import {parseWriteSoakOptions,runWriteSoak,verifyTlsWriteFixture} from './write-soak.mjs';
 
-function saveCompleted(path,report){
+function replaceReport(path,report){
   const temporary=mkdtempSync(join(dirname(path),'.nublox-write-soak-'));
   try{
     const file=join(temporary,'report.json');
@@ -52,7 +52,7 @@ async function run(){
     environment:{revision,node:process.version,platform:platform(),arch:arch(),
       logicalCpus:availableParallelism(),memoryBytes:totalmem(),
       transport:base.security,serverVersion:null,clientPrincipal:target.user,tlsChecks:null},
-    options,workload:null,errors:{unexpected:0,codes:[]}};
+    options,progress:null,workload:null,errors:{unexpected:0,codes:[]}};
   writeFileSync(output,JSON.stringify(report,null,2)+'\n',{mode:0o600,flag:'wx'});
   try{
     const tsc=join(root,'node_modules','typescript','bin','tsc');
@@ -64,9 +64,15 @@ async function run(){
     });
     report.workload=await runWriteSoak({
       connect:connectDatabase,createPool:createDatabasePool,MysqlLongData,
-      target,administratorTarget,table,options
+      target,administratorTarget,table,options,
+      onProgress:sample=>{
+        const progress={sampledAt:new Date().toISOString(),...sample};
+        replaceReport(output,{...report,progress});
+        report.progress=progress;
+      }
     });
     report.environment.serverVersion=report.workload.serverVersion;
+    delete report.progress;
     report.status='passed';
   }catch(error){
     process.exitCode=1;
@@ -74,7 +80,7 @@ async function run(){
     report.errors={unexpected:1,codes:[safeError(error)]};
   }finally{
     report.finishedAt=new Date().toISOString();
-    saveCompleted(output,report);
+    replaceReport(output,report);
   }
   console.log(JSON.stringify({kind:report.kind,status:report.status,profile,revision,errors:report.errors}));
 }
