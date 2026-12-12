@@ -74,7 +74,7 @@ jobs:
         run: |
           node --test tools/qualification/write-soak.test.mjs \
             tools/qualification/write-soak-evidence.test.mjs
-      - name: Execute real TLS durable write and rollback qualification
+      - name: Exercise durable writes, rollback and streamed cursor reads over TLS
         shell: bash
         run: |
           set -euo pipefail
@@ -128,6 +128,8 @@ jobs:
           name: mysql-write-soak-tls-${{ github.run_id }}
           path: artifacts/write-soak-tls-evidence
       - name: Independently validate TLS security and durable outcomes
+        env:
+          NUBLOX_REQUIRE_STREAMED_CURSOR: '1'
         run: |
           node --test tools/qualification/write-soak-evidence.test.mjs
           node tools/qualification/verify-write-soak-evidence.mjs \

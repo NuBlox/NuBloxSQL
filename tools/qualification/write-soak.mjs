@@ -3,7 +3,9 @@
  * Qualification only; no automatic SQL replay, no customer database access.
  */
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
+import {setTimeout as delay} from 'node:timers/promises';
 import {integerOption} from './metrics.mjs';
 import {BoundedLatencySamples,BoundedMemoryTimeline,BoundedProgressTimeline,
   validateMemoryTimeline,validateProgressTimeline,longSoakDurationsMs,qualificationTimelineCapacity} from './soak-observations.mjs';
@@ -12,8 +14,13 @@ function qualificationWriteBudget(durationMs){
   return longSoakDurationsMs.includes(durationMs)?1_000_000_000:100_000_000;
 }
 
+export const streamedWriteCursor=Object.freeze({
+  every:16,payloadBytes:32768,chunkBytes:8192,rows:2,consumerPauseMs:5
+});
+export const writeSoakRollbackEvery=11;
+
 export function parseWriteSoakOptions(args){
-  const allowed=new Set(['durationMs','concurrency','maxTransactions']),given={};
+  const allowed=new Set(['durationMs','concurrency','maxTransactions','streamedCursor']),given={};
   for(const arg of args){
     const match=/^--([A-Za-z]+)=([0-9]+)$/.exec(arg);
     if(!match||!allowed.has(match[1])||Object.hasOwn(given,match[1]))
@@ -24,12 +31,15 @@ export function parseWriteSoakOptions(args){
     {name:'durationMs',min:400,max:longSoakDurationsMs.at(-1)});
   if(durationMs>7200000&&!longSoakDurationsMs.includes(durationMs))
     throw Error('Unsupported extended write soak duration');
+  if(given.streamedCursor!==undefined&&given.streamedCursor!=='1')
+    throw Error('Use --streamedCursor=1 to enable the verified TLS cursor workload');
   const budget=qualificationWriteBudget(durationMs);
   return Object.freeze({
     durationMs,
     concurrency:integerOption(given.concurrency??4,{name:'concurrency',min:2,max:8}),
     maxTransactions:integerOption(given.maxTransactions??budget,
-      {name:'maxTransactions',min:100,max:budget})
+      {name:'maxTransactions',min:100,max:budget}),
+    ...(given.streamedCursor?{streamedCursor:1}:{})
   });
 }
 export function checkWriteSoakEnvironment(env){
@@ -105,13 +115,41 @@ const toCount=value=>{
   return count;
 };
 const memory=()=>process.memoryUsage();
+
+async function verifyStreamedCursor(lease,sql,worker,iteration,counter,MysqlLongData){
+  const {payloadBytes,chunkBytes,rows,consumerPauseMs}=streamedWriteCursor;
+  const payload=Buffer.alloc(payloadBytes,0xa5);
+  payload.writeUInt32BE(worker);
+  payload.writeUInt32BE(iteration,4);
+  const digest=createHash('sha256').update(payload).digest('hex');
+  const input=new MysqlLongData(payload.length,async function*(){
+    for(let offset=0;offset<payload.length;offset+=chunkBytes)
+      yield payload.subarray(offset,offset+chunkBytes);
+  });
+  await lease.withCursor(sql,[input,worker],async cursor=>{
+    let slot=0;
+    for await(const {row} of cursor){
+      assert.equal(toCount(row.slot),slot,'Streamed cursor row order mismatch');
+      assert.equal(toCount(row.counter),counter,'Streamed cursor counter mismatch');
+      assert.equal(row.digest,digest,'Streamed cursor payload mismatch');
+      if(++slot<rows)await delay(consumerPauseMs);
+    }
+    assert.equal(slot,rows,'Streamed cursor returned an incorrect row count');
+    assert.equal(cursor.closed,true,'Streamed cursor remained open');
+  },{fetchSize:1});
+}
+
 export async function runWriteSoak({
-  connect,createPool,target,table,options,now=()=>performance.now(),
+  connect,createPool,MysqlLongData,target,table,options,now=()=>performance.now(),
   memoryUsage=memory,administratorTarget=target
 }){
   assert.match(table??'',/^nublox_write_soak_\d{1,15}$/);
   assert.equal(typeof connect,'function');
   assert.equal(typeof createPool,'function');
+  if(options.streamedCursor){
+    assert.equal(target.security,'verified-tls');
+    assert.equal(typeof MysqlLongData,'function');
+  }
   const p=table;
   const sql={
     create:'CREATE TABLE '+p+' (worker_id INT NOT NULL PRIMARY KEY, counter BIGINT NOT NULL) ENGINE=InnoDB',
@@ -119,6 +157,9 @@ export async function runWriteSoak({
     lock:'SELECT counter FROM '+p+' WHERE worker_id=? FOR UPDATE',
     update:'UPDATE '+p+' SET counter=counter+1 WHERE worker_id=?',
     read:'SELECT counter FROM '+p+' WHERE worker_id=?',
+    cursor:'SELECT counter,SHA2(?,256) AS digest,sequence.slot FROM '+p+
+      ' CROSS JOIN (SELECT 0 AS slot UNION ALL SELECT 1) AS sequence'+
+      ' WHERE worker_id=? ORDER BY sequence.slot',
     audit:'SELECT worker_id,counter FROM '+p+' ORDER BY worker_id',
     drop:'DROP TABLE '+p
   };
@@ -137,6 +178,8 @@ export async function runWriteSoak({
     pool=createPool(target,{maxConnections:options.concurrency,
       acquireTimeoutMs:12000,idleTimeoutMs:60000,healthCheckTimeoutMs:2000});
     const samples=new BoundedLatencySamples();
+    const cursorSamples=options.streamedCursor?new BoundedLatencySamples():null;
+    let cursorRollbacks=0;
     const capacity=qualificationTimelineCapacity(options.durationMs);
     const timeline=new BoundedMemoryTimeline({capacity});
     const progressTimeline=new BoundedProgressTimeline({capacity});
@@ -158,7 +201,8 @@ export async function runWriteSoak({
           return;
         }
         attempts++;
-        const rollback=iteration++%11===0;
+        const operation=iteration++;
+        const rollback=operation%writeSoakRollbackEvery===0;
         const expected=counters[worker].committed;
         const began=now();
         try{
@@ -181,9 +225,17 @@ export async function runWriteSoak({
           });
           // Separate checkout after transaction end must see COMMIT or ROLLBACK.
           await pool.withConnection(async lease=>{
+            const durable=expected+(rollback?0:1);
+            if(cursorSamples&&operation%streamedWriteCursor.every===0){
+              const cursorStart=now();
+              await verifyStreamedCursor(lease,sql.cursor,worker,operation,durable,MysqlLongData);
+              cursorSamples.record(now()-cursorStart);
+              if(rollback)cursorRollbacks++;
+              return;
+            }
             const read=await lease.query(sql.read,[worker]);
             assert.equal(read.rows.length,1);
-            assert.equal(toCount(read.rows[0].counter),expected+(rollback?0:1),
+            assert.equal(toCount(read.rows[0].counter),durable,
               'Persisted counter failed transaction reconciliation');
           });
           counters[worker].verified++;
@@ -235,11 +287,21 @@ export async function runWriteSoak({
     const progressEvidence=validateProgressTimeline(progressTrace,{
       minDurationMs:options.durationMs,expectedCompleted:completed,memoryTimeline
     });
+    if(cursorSamples)
+      assert.ok(cursorRollbacks>0&&cursorRollbacks<cursorSamples.count,
+        'Streamed cursor must reconcile both committed writes and rollbacks');
     result={serverVersion:admin.info.version,requestedDurationMs:options.durationMs,
       observedDurationMs:elapsed,attemptedTransactions:attempts,
       completedTransactions:completed,committedTransactions:committed,
       rolledBackTransactions:rolledBack,verifiedReads:completed,
       finalCounterSum:finalSum,workers:summary,latency:samples.summarize(elapsed),
+      ...(cursorSamples?{streamedCursor:{
+        ...streamedWriteCursor,
+        committedReads:cursorSamples.count-cursorRollbacks,rolledBackReads:cursorRollbacks,
+        uploadedBytes:cursorSamples.count*streamedWriteCursor.payloadBytes,
+        verifiedRows:cursorSamples.count*streamedWriteCursor.rows,
+        latency:cursorSamples.summarize(elapsed)
+      }}:{}),
       resources:{poolBeforeClose:beforeClose,poolAfterClose:afterClose,
         memoryTimeline,memoryTrend,
         progressTimeline:progressTrace,progressEvidence}};

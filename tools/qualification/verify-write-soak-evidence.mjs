@@ -14,7 +14,8 @@ function verifyHosted(){
   const filename=join(directory,selectWriteSoakReport(readdirSync(directory),runId,transport));
   const context={
     revision:process.env.GITHUB_SHA,runId,event:process.env.GITHUB_EVENT_NAME,
-    hours:process.env.NUBLOX_ENDURANCE_HOURS,transport
+    hours:process.env.NUBLOX_ENDURANCE_HOURS,transport,
+    requireStreamedCursor:process.env.NUBLOX_REQUIRE_STREAMED_CURSOR==='1'
   };
   const durationMs=requestedWriteSoakDuration(context.event,context.hours,transport);
   const decision=validateWriteSoakEvidence(readWriteSoakReport(filename,durationMs),context);
@@ -26,11 +27,13 @@ function verifyHosted(){
 }
 
 function verifyPersistent(){
-  const [,filename,revision,profile]=process.argv.slice(2);
-  assert.equal(process.argv.length,6,'Persistent report, exact SHA and profile required');
+  const [,filename,revision,profile,...flags]=process.argv.slice(2);
+  assert.ok(process.argv.length>=6&&
+    (flags.length===0||(flags.length===1&&flags[0]==='--require-streamed-cursor')),
+    'Persistent report, exact SHA and profile required');
   const durationMs=persistentWriteSoakDuration(profile);
   return validatePersistentWriteSoakEvidence(readWriteSoakReport(resolve(filename),durationMs),
-    {revision,profile});
+    {revision,profile,requireStreamedCursor:flags.length===1});
 }
 
 try{

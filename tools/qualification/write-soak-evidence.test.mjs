@@ -132,6 +132,31 @@ test('verified TLS write evidence cannot be replaced by local or forged TLS chec
     runId,'verified-tls'));
 });
 
+test('verified TLS streaming evidence reconciles every scheduled cursor read',()=>{
+  const context={...ctx,transport:'verified-tls',requireStreamedCursor:true};
+  const report=sample('push','0','verified-tls');
+  assert.throws(()=>validateWriteSoakEvidence(report,context),/Streamed cursor evidence/);
+  report.options.streamedCursor=1;
+  assert.throws(()=>validateWriteSoakEvidence(report,context),/cursor latency/);
+  // Each of four workers uses a cursor at transaction indices 0, 16 and 32.
+  report.workload.streamedCursor={
+    every:16,payloadBytes:32768,chunkBytes:8192,rows:2,consumerPauseMs:5,
+    committedReads:8,rolledBackReads:4,uploadedBytes:393216,verifiedRows:24,
+    latency:{count:12,operationsPerSecond:1.2,minMs:5,p50Ms:6,p95Ms:7,p99Ms:8,maxMs:8,
+      latencySamples:12,latencySampleCapacity:4096}
+  };
+  assert.deepEqual(validateWriteSoakEvidence(report,context).streamedCursor,
+    report.workload.streamedCursor);
+  for(const field of ['committedReads','rolledBackReads','uploadedBytes','verifiedRows']){
+    const forged=structuredClone(report);
+    forged.workload.streamedCursor[field]++;
+    assert.throws(()=>validateWriteSoakEvidence(forged,context),/Inconsistent streamed cursor totals/);
+  }
+  const forged=structuredClone(report);
+  forged.workload.streamedCursor.latency.latencySamples=4097;
+  assert.throws(()=>validateWriteSoakEvidence(forged,context),/Invalid streamed cursor latency/);
+});
+
 test('write-soak evidence rejects long-duration SQL stagnation',()=>{
   const report=structuredClone(sample('schedule'));
   const timeline=new BoundedProgressTimeline();
