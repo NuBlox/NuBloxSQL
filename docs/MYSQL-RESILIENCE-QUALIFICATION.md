@@ -632,6 +632,12 @@ node tools/qualification/verify-write-soak-evidence.mjs --persistent \
 
 The report records fixture checks, confirmed reads and writes, rollback
 reconciliation, pool cleanup and bounded progress and memory timelines.
+While the workload runs, the runner atomically replaces the report with the
+latest running snapshot every 30 seconds. The snapshot records its UTC sample
+time, elapsed milliseconds, reconciled reads, RSS and used heap in bytes.
+Check the sample time and whether the reconciled read count advances to tell
+if the workload is progressing. A `running` or failed report cannot qualify
+the profile. Keep the last snapshot for diagnosis after an interruption.
 Every sixteenth transaction on each worker is reconciled through a new
 checkout using a native cursor with a streamed 32 KiB binary parameter.
 MySQL returns the payload digest and durable counter in two ordered rows.
