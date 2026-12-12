@@ -142,7 +142,8 @@ test('verified TLS streaming evidence reconciles every scheduled cursor read',()
   report.workload.streamedCursor={
     every:16,payloadBytes:32768,chunkBytes:8192,rows:2,consumerPauseMs:5,
     committedReads:8,rolledBackReads:4,uploadedBytes:393216,verifiedRows:24,
-    latency:{count:12,operationsPerSecond:1.2,minMs:5,p50Ms:6,p95Ms:7,p99Ms:8,maxMs:8,
+    latency:{count:12,elapsedMs:10000,operationsPerSecond:1.2,
+      minMs:5,p50Ms:6,p95Ms:7,p99Ms:8,maxMs:8,percentileMethod:'bounded-reservoir-nearest-rank',
       latencySamples:12,latencySampleCapacity:4096}
   };
   assert.deepEqual(validateWriteSoakEvidence(report,context).streamedCursor,
@@ -152,9 +153,12 @@ test('verified TLS streaming evidence reconciles every scheduled cursor read',()
     forged.workload.streamedCursor[field]++;
     assert.throws(()=>validateWriteSoakEvidence(forged,context),/Inconsistent streamed cursor totals/);
   }
-  const forged=structuredClone(report);
-  forged.workload.streamedCursor.latency.latencySamples=4097;
-  assert.throws(()=>validateWriteSoakEvidence(forged,context),/Invalid streamed cursor latency/);
+  for(const [field,value] of [['latencySamples',4097],['operationsPerSecond',0],
+    ['unexpectedField','untrusted evidence']]){
+    const forged=structuredClone(report);
+    forged.workload.streamedCursor.latency[field]=value;
+    assert.throws(()=>validateWriteSoakEvidence(forged,context),/Inconsistent streamed cursor latency/);
+  }
 });
 
 test('write-soak evidence rejects long-duration SQL stagnation',()=>{

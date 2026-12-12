@@ -132,14 +132,19 @@ function validateStreamedCursor(workload){
   const rolledBack=workload.workers.reduce(
     (sum,w)=>sum+Math.ceil(w.verified/(every*writeSoakRollbackEvery)),0);
   assert.ok(rolledBack>0&&total>rolledBack,'Cursor must verify both durable outcomes');
-  const latency=workload.streamedCursor?.latency;
-  assert.ok(object(latency)&&latency.count===total&&
-    latency.latencySampleCapacity===4096&&latency.latencySamples===Math.min(total,4096)&&
-    [latency.operationsPerSecond,latency.minMs,latency.p50Ms,latency.p95Ms,
-      latency.p99Ms,latency.maxMs].every(value=>Number.isFinite(value)&&value>=0)&&
-    latency.minMs<=latency.p50Ms&&latency.p50Ms<=latency.p95Ms&&
-    latency.p95Ms<=latency.p99Ms&&latency.p99Ms<=latency.maxMs,
-  'Invalid streamed cursor latency evidence');
+  const reported=workload.streamedCursor?.latency;
+  assert.ok(object(reported),'Missing streamed cursor latency evidence');
+  const {minMs,p50Ms,p95Ms,p99Ms,maxMs}=reported;
+  const durations=[minMs,p50Ms,p95Ms,p99Ms,maxMs];
+  assert.ok(durations.every((value,i)=>Number.isFinite(value)&&value>=0&&
+    (i===0||value>=durations[i-1])),'Invalid streamed cursor latency evidence');
+  const elapsed=workload.observedDurationMs;
+  const operationsPerSecond=total*1000/elapsed;
+  const latency={count:total,elapsedMs:Math.round(elapsed*1000)/1000,
+    operationsPerSecond:Math.round(operationsPerSecond*1000)/1000,
+    minMs,p50Ms,p95Ms,p99Ms,maxMs,percentileMethod:'bounded-reservoir-nearest-rank',
+    latencySamples:Math.min(total,4096),latencySampleCapacity:4096};
+  assert.deepEqual(reported,latency,'Inconsistent streamed cursor latency evidence');
   const checked={...streamedWriteCursor,committedReads:total-rolledBack,
     rolledBackReads:rolledBack,uploadedBytes:total*payloadBytes,verifiedRows:total*rows,latency};
   assert.deepEqual(workload.streamedCursor,checked,'Inconsistent streamed cursor totals');
