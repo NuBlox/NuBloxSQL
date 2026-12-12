@@ -212,6 +212,19 @@ construction and a safe query builder are separate future work.
   existing contract: in-flight cancellation closes the physical connection.
 - CLIENT_MULTI_STATEMENTS and LOCAL INFILE uploads remain disabled.
 
+### Native prepared statement description
+
+`describeMysqlPreparedStatement(session, sql, options?)` returns the
+server's initial parameter definitions, result column definitions and warning
+count on a direct session or active pool lease. Definitions are immutable
+and preserve wire order, including duplicate column aliases. The driver
+finishes the native prepare exchange and sends the statement close on the
+same connection. Parameters are described as MySQL reports them during
+preparation. Actual bound values, schema changes and later procedure results
+can affect execution metadata. Use prepared execution to obtain the results.
+[MySQL COM_STMT_PREPARE](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_com_stmt_prepare.html) ·
+[MySQL COM_STMT_CLOSE](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_com_stmt_close.html)
+
 ### Bounded MySQL text streaming (experimental)
 
 Use `streamMysqlText(session, sql, visit, options?)` for a trusted literal

@@ -13,7 +13,7 @@ import {execute,fetchRows,longDataPacket,LONG_DATA_CHUNK_BYTES,LONG_DATA_HEADER_
 import {MysqlCursor} from './cursor.js';
 import {cursorRowStream} from '../../core/row-stream.js';
 import {MysqlMaterializationBudget,getMysqlBatchBudget} from './materialization.js';
-import {MysqlPreparedStatement} from './prepared.js';
+import {MysqlPreparedStatement,mysqlDescribePrepared,type MysqlPreparedStatementDescription} from './prepared.js';
 import {MysqlStatementCache,cacheableMysqlSql,type CachedMysqlStatement} from './statement-cache.js';
 import {ok,parseTrackedOk,prepareOk,eofStatus,assertSingleResult,binaryResultColumnCount,isReplacementEof,parseReplacementEof} from './protocol/results.js';
 import {binaryValues,columnKeys,objectRow} from './types.js';
@@ -25,7 +25,7 @@ import {negotiatedMysqlCapabilities} from './capabilities.js';
 import {readMetadata,readMetadataWithStatus,readColumnDefinitions,readReplacementCursorMetadata} from './metadata.js';
 import {DriverError,fail} from '../../core/errors.js';
 import {MAX_RESULT_ROWS,MAX_RESULT_CELLS,MAX_RESULT_SETS,MAX_PARAMETERS,MAX_COLUMNS,MAX_PREPARED_STATEMENTS,operationOptions,OperationGuard,OperationQueueTimeoutError,type OperationOptions} from '../../core/resources.js';
-import type {BindValue,MysqlTarget,QueryResult,SessionInfo} from '../../core/contracts.js';
+import type {BindValue,MysqlColumn,MysqlTarget,QueryResult,SessionInfo} from '../../core/contracts.js';
 import type {RelationalSession,RelationalTransaction,RelationalCursorRow,CursorOptions,RelationalRowStream,RowStreamOptions,TransactionIsolationLevel,TransactionOptions} from '../../models/relational.js';
 
 type ValidMysqlTarget=MysqlTarget&{timeoutMs:number};
@@ -39,6 +39,8 @@ const SERVER_MORE_RESULTS_EXISTS=0x0008;
 class TextVisitorFailure extends DriverError {
   constructor(readonly original:unknown){super('INVALID_INPUT','MySQL text stream visitor failed');}
 }
+type PreparedReference={id:number;parameterCount:number};
+type DescribedPreparation=PreparedReference&{description:MysqlPreparedStatementDescription};
 function throwTextStreamError(error:unknown):never{
   throw error instanceof TextVisitorFailure?error.original:error;
 }
@@ -304,12 +306,14 @@ export class MysqlSession implements RelationalSession {
 
   /** COM_STMT_PREPARE assigns one server statement ID; metadata is consumed
    * completely before the next command can enter the MySQL packet stream. */
-  private async prepareNative(sql:string):Promise<{id:number;parameterCount:number}>{
+  private async prepareNative(sql:string):Promise<PreparedReference>;
+  private async prepareNative(sql:string,describe:true):Promise<DescribedPreparation>;
+  private async prepareNative(sql:string,describe=false):Promise<PreparedReference|DescribedPreparation>{
     this.assertOpen();
     this.validatePreparedSql(sql);
     this.stream.reset();
     await this.send(Buffer.concat([Buffer.from([0x16]),Buffer.from(sql,'utf8')]));
-    const {id,columnCount,parameterCount}=prepareOk(await this.get());
+    const {id,columnCount,parameterCount,warnings}=prepareOk(await this.get());
     // The server has allocated an ID and may still be streaming metadata.
     // If any metadata packet fails validation (including a typed server
     // DATABASE_ERROR), no protocol boundary can be trusted for reuse.
@@ -317,9 +321,21 @@ export class MysqlSession implements RelationalSession {
     try{
       if(parameterCount>MAX_PARAMETERS||columnCount>MAX_COLUMNS)
         throw fail('RESOURCE_LIMIT','Prepared statement metadata exceeds supported limits');
-      if(parameterCount)await this.metadata(parameterCount);
-      if(columnCount)await this.metadata(columnCount);
-      return {id,parameterCount};
+      let parameters:MysqlColumn[]|undefined,columns:MysqlColumn[]|undefined;
+      if(parameterCount){
+        const definitions=await this.metadata(parameterCount);
+        if(describe)parameters=definitions;
+      }
+      if(columnCount){
+        const definitions=await this.metadata(columnCount);
+        if(describe)columns=definitions;
+      }
+      if(!describe)return {id,parameterCount};
+      return {id,parameterCount,description:Object.freeze({
+        parameters:Object.freeze(parameters?.map(column=>Object.freeze(column))??[]),
+        columns:Object.freeze(columns?.map(column=>Object.freeze(column))??[]),
+        warnings
+      })};
     }catch(error){
       this.destroy(error instanceof DriverError?error:undefined);
       throw error;
@@ -1277,6 +1293,24 @@ export class MysqlSession implements RelationalSession {
         rows.destroy();
       }
     },cursorOptions);
+  }
+
+  /** Prepare and release within the same serialized command scope. */
+  async [mysqlDescribePrepared](
+    sql:string,options:OperationOptions={}
+  ):Promise<MysqlPreparedStatementDescription>{
+    return this.serial(async()=>{
+      this.validatePreparedSql(sql);
+      await this.reservePreparedCapacity(1);
+      const {id,description}=await this.prepareNative(sql,true);
+      try{
+        await this.closeNative(id);
+      }catch(error){
+        this.destroy(error instanceof DriverError?error:undefined);
+        throw error;
+      }
+      return description;
+    },options);
   }
 
   /** Create an explicitly owned reusable statement for this session alone. */

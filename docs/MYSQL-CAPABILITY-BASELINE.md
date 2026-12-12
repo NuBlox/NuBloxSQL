@@ -80,6 +80,16 @@ the server state after a complete SQL error. Visitor calls cannot re-enter
 the transaction. [MySQL OK packet](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_basic_ok_packet.html) ·
 [MySQL implicit commit rules](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html)
 
+## Native prepared statement description
+
+`describeMysqlPreparedStatement` exposes the frozen native prepare-time
+parameter and result definitions and warning count. It consumes both
+declared metadata groups under the existing size limits, then sends the
+native close for the temporary handle. It works on direct sessions and
+active pooled leases. Execution metadata can differ with the bound values
+and later results.
+[MySQL COM_STMT_PREPARE](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_com_stmt_prepare.html)
+
 ## Evidence ledger (same main revision)
 
 | ID | Workflow run(s) | Observed result / limitation |

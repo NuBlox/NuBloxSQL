@@ -41,6 +41,12 @@
       "imported": "DatabaseTarget"
     },
     {
+      "name": "describeMysqlPreparedStatement",
+      "kind": "value",
+      "from": "./vendors/mysql/prepared.js",
+      "imported": "describeMysqlPreparedStatement"
+    },
+    {
       "name": "DriverError",
       "kind": "value",
       "from": "./core/errors.js",
@@ -447,6 +453,12 @@
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "MysqlPartitionPage"
+    },
+    {
+      "name": "MysqlPreparedStatementDescription",
+      "kind": "type",
+      "from": "./vendors/mysql/prepared.js",
+      "imported": "MysqlPreparedStatementDescription"
     },
     {
       "name": "MysqlPrivilegeGrant",
