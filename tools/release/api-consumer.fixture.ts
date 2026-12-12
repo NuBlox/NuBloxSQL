@@ -180,8 +180,9 @@ async function tableCatalogueUsage(session:RelationalSession,lease:PooledRelatio
 }
 void tableCatalogueUsage;
 
-import {getMysqlSpatialReferenceSystem,listMysqlColumns,type MysqlDeclaredColumn,type MysqlColumnPage,
-  type MysqlSpatialReferenceSystem} from '@nublox/driver';
+import {getMysqlSpatialReferenceSystem,listMysqlColumns,listMysqlSpatialReferenceSystems,
+  type MysqlDeclaredColumn,type MysqlColumnPage,type MysqlSpatialReferenceSystem,
+  type MysqlSpatialReferenceSystemPage} from '@nublox/driver';
 async function columnCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
   const page:MysqlColumnPage=await listMysqlColumns(session,'app','items',{limit:32,...timeout});
   const entries:readonly MysqlDeclaredColumn[]=page.columns;
@@ -203,6 +204,11 @@ async function columnCatalogueUsage(session:RelationalSession,lease:PooledRelati
   // @ts-expect-error immutable visibility metadata
   entries[0].visible=false;
   await listMysqlColumns(lease,'app','items',{offset:page.nextOffset??0});
+  const systems:MysqlSpatialReferenceSystemPage=await listMysqlSpatialReferenceSystems(lease,{limit:8,...timeout});
+  if(systems.nextOffset!==null)
+    await listMysqlSpatialReferenceSystems(lease,{offset:systems.nextOffset});
+  // @ts-expect-error immutable spatial reference inventory
+  systems.systems.pop();
   // @ts-expect-error table name required
   await listMysqlColumns(session,'app');
   // @ts-expect-error immutable metadata

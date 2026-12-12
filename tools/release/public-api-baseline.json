@@ -167,6 +167,12 @@
       "imported": "listMysqlSchemas"
     },
     {
+      "name": "listMysqlSpatialReferenceSystems",
+      "kind": "value",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "listMysqlSpatialReferenceSystems"
+    },
+    {
       "name": "listMysqlStorageEngines",
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
@@ -567,6 +573,12 @@
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "MysqlSpatialReferenceSystem"
+    },
+    {
+      "name": "MysqlSpatialReferenceSystemPage",
+      "kind": "type",
+      "from": "./vendors/mysql/catalogue.js",
+      "imported": "MysqlSpatialReferenceSystemPage"
     },
     {
       "name": "MysqlStorageEngine",

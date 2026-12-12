@@ -265,6 +265,8 @@ column, including zero. MySQL's null declaration is omitted from the metadata.
 `getMysqlSpatialReferenceSystem` looks up an exact ID through the caller's
 native session and preserves MySQL's WKT definition and nullable authority
 metadata. A missing catalogue entry returns `null`.
+`listMysqlSpatialReferenceSystems` returns matching bounded metadata pages
+in numeric SRID order, with continuation through `nextOffset`.
 [MySQL spatial reference systems catalogue](https://dev.mysql.com/doc/refman/8.4/en/information-schema-st-spatial-reference-systems-table.html)
 
 ### WP20 / NBX-020 native object definitions

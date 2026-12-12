@@ -238,9 +238,27 @@ export interface MysqlSpatialReferenceSystem {
   readonly description:string|null;
 }
 
-const SPATIAL_REFERENCE_SYSTEM_SQL='SELECT SRS_ID, ORGANIZATION_COORDSYS_ID, '+
+export interface MysqlSpatialReferenceSystemPage {
+  readonly systems:readonly MysqlSpatialReferenceSystem[];
+  readonly nextOffset:number|null;
+}
+
+const SPATIAL_REFERENCE_SELECT='SELECT SRS_ID, ORGANIZATION_COORDSYS_ID, '+
   ['SRS_NAME','ORGANIZATION','DEFINITION','DESCRIPTION'].map(catalogueUtf8Field).join(', ')+
-  ' FROM INFORMATION_SCHEMA.ST_SPATIAL_REFERENCE_SYSTEMS WHERE SRS_ID=? LIMIT 2';
+  ' FROM INFORMATION_SCHEMA.ST_SPATIAL_REFERENCE_SYSTEMS';
+const SPATIAL_REFERENCE_SYSTEM_SQL=SPATIAL_REFERENCE_SELECT+' WHERE SRS_ID=? LIMIT 2';
+const SPATIAL_REFERENCE_SYSTEM_LIST_SQL=SPATIAL_REFERENCE_SELECT+' ORDER BY SRS_ID LIMIT ? OFFSET ?';
+
+function decodeSpatialReferenceSystem(row:unknown):MysqlSpatialReferenceSystem{
+  if(!Array.isArray(row)||row.length!==6)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL spatial reference system row');
+  const id=unsignedCatalogueId(row[0]);
+  const organizationCoordinateSystemId=row[1]===null?null:unsignedCatalogueId(row[1]);
+  const [name,organization,definition,description]=row.slice(2).map(decodeCatalogueUtf8);
+  if(id===undefined||name===null||definition===null||organizationCoordinateSystemId===undefined)
+    throw fail('PROTOCOL_ERROR','Invalid MySQL spatial reference system row');
+  return Object.freeze({id,name,organization,organizationCoordinateSystemId,definition,description});
+}
 
 /** Read the server's definition for an exact spatial reference system ID. */
 export async function getMysqlSpatialReferenceSystem(
@@ -255,14 +273,29 @@ export async function getMysqlSpatialReferenceSystem(
   if(!Array.isArray(rows)||rows.length>1)
     throw fail('PROTOCOL_ERROR','Invalid MySQL spatial reference system result');
   if(rows.length===0)return null;
-  const [row]=rows;
-  if(!Array.isArray(row)||row.length!==6||unsignedCatalogueId(row[0])!==id)
+  const system=decodeSpatialReferenceSystem(rows[0]);
+  if(system.id!==id)
     throw fail('PROTOCOL_ERROR','Invalid MySQL spatial reference system row');
-  const organizationCoordinateSystemId=row[1]===null?null:unsignedCatalogueId(row[1]);
-  const [name,organization,definition,description]=row.slice(2).map(decodeCatalogueUtf8);
-  if(name===null||definition===null||organizationCoordinateSystemId===undefined)
-    throw fail('PROTOCOL_ERROR','Invalid MySQL spatial reference system row');
-  return Object.freeze({id,name,organization,organizationCoordinateSystemId,definition,description});
+  return system;
+}
+
+/** Page through the native spatial catalogue in ascending numeric SRID order. */
+export async function listMysqlSpatialReferenceSystems(
+  session:RelationalSession|PooledRelationalSession,
+  options:MysqlSchemaPageOptions={}
+):Promise<MysqlSpatialReferenceSystemPage>{
+  const {rows,limit,offset}=await readMysqlCatalogue(session,[],options,SPATIAL_REFERENCE_SYSTEM_LIST_SQL);
+  const systems:MysqlSpatialReferenceSystem[]=[];
+  let previousId=-1;
+  for(const row of rows){
+    const system=decodeSpatialReferenceSystem(row);
+    if(system.id<=previousId)
+      throw fail('PROTOCOL_ERROR','Invalid MySQL spatial reference system order');
+    previousId=system.id;
+    systems.push(system);
+  }
+  return Object.freeze({systems:Object.freeze(systems.slice(0,limit)),
+    nextOffset:catalogueNextOffset(systems.length,limit,offset)});
 }
 
 /** One index key part, not an entire index. Composite indexes may span pages. */

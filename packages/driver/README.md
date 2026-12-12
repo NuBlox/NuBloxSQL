@@ -853,6 +853,12 @@ coordinate-system ID and description. A missing ID returns `null`.
 For SRID 0, MySQL returns empty name and definition strings and null
 organization metadata. [MySQL spatial reference systems catalogue](https://dev.mysql.com/doc/refman/8.4/en/information-schema-st-spatial-reference-systems-table.html)
 
+Use `listMysqlSpatialReferenceSystems(session, options?)` to browse the
+same catalogue in ascending numeric SRID order, including SRID 0. The
+response contains immutable `systems` and a `nextOffset` that is null
+on the last page. The normal catalogue page bounds and cancellation
+options apply. Changes to the server catalogue can shift subsequent pages.
+
 ### Native MySQL routine parameters
 
 `listMysqlRoutineParameters(session, schema, routineName, kind, options?)` lists the declared parameters for one exact stored procedure or function. Pass `'PROCEDURE'` or `'FUNCTION'` to select the object kind. Each immutable row preserves the server's ordinal position, parameter name, mode, SQL type, character set and collation. Function returns appear as position zero with mode `'RETURN'` and a null name.
