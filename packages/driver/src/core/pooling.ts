@@ -8,9 +8,13 @@ import {validDeadline,type OperationOptions} from './resources.js';
 import type {RelationalSession,RelationalTransaction,RelationalPreparedStatement,RelationalCursor,CursorOptions,RelationalRowStream,RowStreamOptions,TransactionOptions} from '../models/relational.js';
 import type {BindValue,QueryResult,SessionInfo} from './contracts.js';
 
+const MAX_PENDING_ACQUISITIONS=1024;
+
 export interface PoolOptions {
   /** Maximum open or connecting sessions, from 1 to 32. */
   readonly maxConnections:number;
+  /** Maximum queued checkouts, from 1 to 1024 (default: 1024). */
+  readonly maxPendingAcquisitions?:number;
   /** Deadline for queuing and establishing a connection, 100–120000 ms. */
   readonly acquireTimeoutMs?:number;
   /** Close unused native sessions after 100–3600000 ms (default: 60000). */
@@ -99,6 +103,7 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
   /** All shutdown callers join the same native disposal barrier. */
   private closePromise:Promise<void>|null=null;
   private readonly max:number;
+  private readonly maxPending:number;
   private readonly acquireMs:number;
   private readonly idleMs:number;
   private readonly healthMs:number;
@@ -113,6 +118,10 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
     if(!options||typeof options!=='object'||!Number.isInteger(options.maxConnections)||
       options.maxConnections<1||options.maxConnections>32)
       throw fail('INVALID_INPUT','Pool maxConnections must be an integer from 1 to 32');
+    const {maxPendingAcquisitions=MAX_PENDING_ACQUISITIONS}=options;
+    if(!Number.isSafeInteger(maxPendingAcquisitions)||
+      maxPendingAcquisitions<1||maxPendingAcquisitions>MAX_PENDING_ACQUISITIONS)
+      throw fail('INVALID_INPUT','Pool maxPendingAcquisitions must be an integer from 1 to 1024');
     const acquireMs=options.acquireTimeoutMs??15000;
     const idleMs=options.idleTimeoutMs??60000;
     const healthMs=options.healthCheckTimeoutMs??1500;
@@ -123,6 +132,7 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
     if(!validDeadline(healthMs))
       throw fail('INVALID_INPUT','Invalid pool health-check timeout');
     this.max=options.maxConnections;
+    this.maxPending=maxPendingAcquisitions;
     this.acquireMs=acquireMs;
     this.idleMs=idleMs;
     this.healthMs=healthMs;
@@ -244,7 +254,7 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
   private acquire(signal:AbortSignal|undefined):Promise<S>{
     if(this.stopped)return Promise.reject(fail('CONNECTION_CLOSED','Pool is closed'));
     if(signal?.aborted)return Promise.reject(fail('CANCELLED','Pool acquisition cancelled'));
-    if(this.pending.length>=1024)
+    if(this.pending.length>=this.maxPending)
       return Promise.reject(fail('RESOURCE_LIMIT','Too many pending pool acquisitions'));
     return new Promise<S>((resolve,reject)=>{
       const waiter:Waiter<S>={

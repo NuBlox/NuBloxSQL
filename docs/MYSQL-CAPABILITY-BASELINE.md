@@ -386,6 +386,15 @@ handles zero and incomplete dates, and the target fractional precision.
 DATE and DATETIME results remain strings.
 [MySQL DATE and DATETIME types](https://dev.mysql.com/doc/refman/8.4/en/datetime.html) · [MySQL binary protocol values](https://dev.mysql.com/doc/dev/mysql-server/8.4.11/page_protocol_binary_resultset.html)
 
+### MySQL pool queue admission
+
+`createDatabasePool(target, {maxConnections, maxPendingAcquisitions})`
+accepts a queue ceiling of 1–1,024 waiters. The default remains 1,024.
+A full queue rejects new checkouts with `RESOURCE_LIMIT` before they
+can allocate a waiter, start a dial or run SQL. FIFO ordering continues
+for accepted waiters. Cancelling one queued checkout makes room for a
+new arrival without disturbing the active lease.
+
 ### Native MySQL TIME binding
 
 Pass `new MysqlTime('-26:03:04.123456')` in prepared bindings to send a signed

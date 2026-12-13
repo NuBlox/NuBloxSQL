@@ -321,9 +321,9 @@ live('verified-TLS pooled connections retain encryption and clear session state'
  }finally{await pool.close();}
 });
 
-live('pool acquisition cancellation leaves the active MySQL TLS lease usable',async()=>{
+live('pool queue rejects overload and recovers on the active MySQL TLS connection',async()=>{
  const {createDatabasePool}=await import('../dist/index.js');
- const pool=createDatabasePool(trustedTarget(),{maxConnections:1});
+ const pool=createDatabasePool(trustedTarget(),{maxConnections:1,maxPendingAcquisitions:2});
  const release=Promise.withResolvers();
  const entered=Promise.withResolvers();
  const activeSignal=new AbortController();
@@ -341,13 +341,18 @@ live('pool acquisition cancellation leaves the active MySQL TLS lease usable',as
   const cancelled=pool.withConnection(async()=>assert.fail('cancelled waiter received a lease'),
     {signal:waiterSignal.signal});
   const next=pool.withConnection(async lease=>(await lease.queryText('SELECT CONNECTION_ID()')).rowValues[0][0]);
+  await assert.rejects(pool.withConnection(async()=>assert.fail('overloaded checkout received a lease')),
+    {code:'RESOURCE_LIMIT'});
   assert.equal(pool.stats.pending,2);
+  assert.equal(pool.stats.size,1);
   waiterSignal.abort();
   await assert.rejects(cancelled,{code:'CANCELLED'});
   assert.equal(pool.stats.pending,1);
+  const replacement=pool.withConnection(async lease=>(await lease.queryText('SELECT CONNECTION_ID()')).rowValues[0][0]);
+  assert.equal(pool.stats.pending,2);
   activeSignal.abort();
   release.resolve();
-  assert.equal(await next,id);
+  assert.deepEqual(await Promise.all([next,replacement]),[id,id]);
   assert.equal(pool.stats.acquireTimeouts,0);
   assert.equal(pool.stats.created,1);
  }finally{

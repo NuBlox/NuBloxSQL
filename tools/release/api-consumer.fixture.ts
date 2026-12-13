@@ -50,7 +50,7 @@ const alsoTarget:DatabaseTarget=target;
 const timeout:OperationOptions={signal:new AbortController().signal,timeoutMs:5000};
 const cursorOptions:CursorOptions={...timeout,fetchSize:16};
 const streamOptions:RowStreamOptions={...cursorOptions,highWaterMark:2};
-const options:PoolOptions={maxConnections:2,acquireTimeoutMs:1200,
+const options:PoolOptions={maxConnections:2,maxPendingAcquisitions:8,acquireTimeoutMs:1200,
   idleTimeoutMs:10000,healthCheckTimeoutMs:2000};
 const _engine:SessionInfo['engine']='mysql';
 const _model:SessionInfo['model']='relational';
