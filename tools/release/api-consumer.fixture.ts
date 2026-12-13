@@ -165,6 +165,9 @@ const unsupported:DatabaseTarget={...target,engine:'postgres'};
 const invalidCache:MysqlTarget={...target,statementCacheSize:'8'};
 // @ts-expect-error security modes are intentionally restricted
 const insecure:MysqlTarget={...target,security:'plaintext'};
+const strictTls:MysqlTarget={...target,security:'verified-tls',minTlsVersion:'TLSv1.3'};
+// @ts-expect-error the minimum cannot allow a TLS version below 1.2
+const weakTls:MysqlTarget={...strictTls,minTlsVersion:'TLSv1.1'};
 // @ts-expect-error database parameters cannot be arbitrary nested objects
 const badValue:BindValue={inject:'something'};
 // @ts-expect-error a bounded pool requires maxConnections

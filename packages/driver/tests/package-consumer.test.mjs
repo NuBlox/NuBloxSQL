@@ -28,7 +28,7 @@ if(process.env.NUBLOX_LIVE_MYSQL_TLS==='1'){
   const target={
     engine:'mysql',host:'127.0.0.1',port:Number(process.env.MYSQL_TLS_PORT||3307),
     user:process.env.MYSQL_USER||'root',password:process.env.MYSQL_PASSWORD||'test-password',
-    database:'nublox_test',security:'verified-tls',serverName:'localhost',
+    database:'nublox_test',security:'verified-tls',serverName:'localhost',minTlsVersion:'TLSv1.2',
     ca:readFileSync(process.env.NUBLOX_TLS_CA_FILE,'utf8')
   };
   await assert.rejects(connectDatabase({...target,ca:rootCertificates[0]}),e=>e.code==='TLS_FAILED');
