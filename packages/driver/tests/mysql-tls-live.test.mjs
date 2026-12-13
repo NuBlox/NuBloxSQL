@@ -49,14 +49,18 @@ live('verified MySQL TLS: trusted CA, hostname, authenticated session and prepar
     assert.equal(result.rows[0].greeting,'TLS connected');
     assert.equal(result.rows[0].number,42n);
 
-    // Prove that this exact MySQL session reports a negotiated cipher,
-    // not just that the client requested secure transport.
-    const status=await session.query(
-      "SELECT VARIABLE_VALUE AS cipher FROM performance_schema.session_status WHERE VARIABLE_NAME = 'Ssl_cipher'"
+    const tlsInfo=session.info.tls;
+    assert.ok(Object.isFrozen(session.info)&&tlsInfo&&Object.isFrozen(tlsInfo));
+    const status=await session.queryText(
+      "SHOW SESSION STATUS WHERE Variable_name IN ('Ssl_version','Ssl_cipher')"
     );
-    assert.equal(status.rows.length,1);
-    assert.equal(typeof status.rows[0].cipher,'string');
-    assert.ok(status.rows[0].cipher.length>0,'MySQL session must report an active TLS cipher');
+    const native=Object.fromEntries(status.rowValues);
+    const cipher=session.socket.getCipher();
+    assert.equal(tlsInfo.protocol,native.Ssl_version);
+    assert.equal(cipher.name,native.Ssl_cipher);
+    assert.match(tlsInfo.cipherSuite,/^TLS_[A-Z0-9_]+$/);
+    assert.equal(tlsInfo.cipherSuite,cipher.standardName);
+    assert.deepEqual(Object.keys(tlsInfo).sort(),['cipherSuite','protocol']);
   }finally{
     await session.close();
   }
@@ -276,13 +280,17 @@ live('verified-TLS pooled connections retain encryption and clear session state'
  const {createDatabasePool}=await import('../dist/index.js');
  const pool=createDatabasePool(trustedTarget(),{maxConnections:1});
  try{
+  let firstTls;
   const first=await pool.withConnection(async lease=>{
    assert.equal(lease.info.transport,'verified-tls');
+   firstTls=lease.info.tls;
+   assert.ok(firstTls&&Object.isFrozen(firstTls));
    const id=(await lease.query('SELECT CONNECTION_ID() AS id')).rows[0].id;
    await lease.query('SET @nublox_tls_pool_marker = 9');
    return id;
   });
   const second=await pool.withConnection(async lease=>{
+   assert.equal(lease.info.tls,firstTls);
    assert.equal((await lease.query('SELECT @nublox_tls_pool_marker AS marker')).rows[0].marker,null);
    const status=await lease.query(
     "SELECT VARIABLE_VALUE AS cipher FROM performance_schema.session_status WHERE VARIABLE_NAME = 'Ssl_cipher'"

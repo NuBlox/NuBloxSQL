@@ -1,7 +1,7 @@
 export {connectDatabase} from './core/connection.js';
 export {DriverError} from './core/errors.js';
 export {MysqlSession} from './vendors/mysql/adapter.js';
-export type {BindValue,MysqlTarget,DatabaseTarget,MysqlColumn,QueryResult,SessionInfo} from './core/contracts.js';
+export type {BindValue,MysqlTarget,DatabaseTarget,MysqlColumn,QueryResult,SessionInfo,MysqlTlsInfo} from './core/contracts.js';
 export type {RelationalSession,RelationalTransaction,RelationalPreparedStatement,RelationalCursor,RelationalCursorRow,CursorOptions,RelationalRowStream,RowStreamOptions,TransactionIsolationLevel,TransactionOptions} from './models/relational.js';
 
 export type {OperationOptions} from './core/resources.js';

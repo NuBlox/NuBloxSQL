@@ -37,6 +37,9 @@ if(process.env.NUBLOX_LIVE_MYSQL_TLS==='1'){
   try{
     const firstId=await pool.withConnection(async session=>{
       assert.equal(session.info.transport,'verified-tls');
+      assert.match(session.info.tls.protocol,/^TLSv1\.[23]$/);
+      assert.match(session.info.tls.cipherSuite,/^TLS_[A-Z0-9_]+$/);
+      assert.ok(Object.isFrozen(session.info.tls));
       const description=await describeMysqlPreparedStatement(session,'SELECT CAST(? AS SIGNED) AS item');
       assert.equal(description.parameters.length,1);
       assert.equal(description.columns[0].name,'item');
