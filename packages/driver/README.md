@@ -32,6 +32,13 @@ try {
 
 The `ca` option is a PEM certificate **string**, not a file path. `serverName` specifies the expected certificate identity when it differs from the TCP address. Verified TLS requires a valid certificate and matching server identity. Unencrypted `isolated-local` is restricted to literal `127.0.0.1` or `::1` endpoints and is **not** an appropriate production remote deployment.
 
+Verified-TLS connections default to a minimum of TLS 1.2. Set
+`minTlsVersion: 'TLSv1.3'` to require TLS 1.3 or higher on direct connections
+and on new connections opened by a pool. A server that only offers TLS 1.2
+then fails with `TLS_FAILED`. The pool captures the minimum when it is
+created. The option is valid only with `security: 'verified-tls'`.
+[MySQL TLS negotiation](https://dev.mysql.com/doc/refman/8.4/en/encrypted-connection-protocols-ciphers.html)
+
 On verified TLS, `session.info.tls` and `lease.info.tls` expose the negotiated
 `protocol` and IETF `cipherSuite` from the authenticated physical connection.
 The snapshot is immutable and excludes certificate and credential material.

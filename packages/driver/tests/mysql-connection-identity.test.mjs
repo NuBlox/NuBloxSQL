@@ -43,6 +43,15 @@ test('verified TLS rejects blank, NUL and invalid explicit server identities',()
   assert.equal(validate({...target,serverName:undefined,ca:undefined}).security,'verified-tls');
 });
 
+test('minimum TLS version accepts only TLSv1.2 and TLSv1.3 in verified mode',()=>{
+  const target={...baseline,security:'verified-tls'};
+  for(const minTlsVersion of ['TLSv1.2','TLSv1.3'])
+    assert.equal(validate({...target,minTlsVersion}).minTlsVersion,minTlsVersion);
+  for(const minTlsVersion of ['TLSv1.1','TLSv1.4','1.3',null,1.3])
+    assert.throws(()=>validate({...target,minTlsVersion}),{code:'INVALID_INPUT'});
+  assert.throws(()=>validate({...baseline,minTlsVersion:'TLSv1.3'}),{code:'INVALID_INPUT'});
+});
+
 test('invalid connection identities reject before any TCP connection opens',{timeout:3000},async()=>{
   const sockets=new Set();
   const server=net.createServer(socket=>{
@@ -61,7 +70,9 @@ test('invalid connection identities reject before any TCP connection opens',{tim
       {...target,database:'db\0other'},
       {...target,security:'verified-tls',serverName:''},
       {...target,security:'verified-tls',serverName:'localhost\0evil'},
-      {...target,security:'verified-tls',ca:''}
+      {...target,security:'verified-tls',ca:''},
+      {...target,security:'verified-tls',minTlsVersion:'TLSv1.1'},
+      {...target,minTlsVersion:'TLSv1.3'}
     ];
     const results=await Promise.allSettled(invalid.map(t=>connectMysql(t)));
     assert.ok(results.every(x=>x.status==='rejected'&&x.reason.code==='INVALID_INPUT'));

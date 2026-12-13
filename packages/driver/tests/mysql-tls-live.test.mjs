@@ -78,6 +78,25 @@ live('verified MySQL TLS accepts an IPv4 certificate identity and rejects a diff
   await assert.rejects(connectDatabase({...target,serverName:'127.0.0.2'}),error=>error?.code==='TLS_FAILED');
 });
 
+live('an explicit TLSv1.3 minimum applies to direct and pooled MySQL sessions',async()=>{
+  const {createDatabasePool}=await import('../dist/index.js');
+  const target={...trustedTarget(),minTlsVersion:'TLSv1.3'};
+  const session=await connectDatabase(target);
+  try{
+    assert.equal(session.info.tls.protocol,'TLSv1.3');
+    assert.deepEqual((await session.queryText('SELECT 1')).rowValues,[[1n]]);
+  }finally{await session.close();}
+  const pool=createDatabasePool(target,{maxConnections:1});
+  try{
+    await pool.withConnection(async lease=>{
+      assert.equal(lease.info.tls.protocol,'TLSv1.3');
+      assert.deepEqual((await lease.queryText('SELECT 1')).rowValues,[[1n]]);
+    });
+  }finally{await pool.close();}
+  await assert.rejects(connectDatabase({...target,serverName:'mismatch.invalid'}),
+    {code:'TLS_FAILED'});
+});
+
 live('verified MySQL TLS preserves exact scalars in text, prepared, and cursor results',async()=>{
   const session=await connectDatabase(trustedTarget());
   try{

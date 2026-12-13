@@ -80,6 +80,14 @@ the server state after a complete SQL error. Visitor calls cannot re-enter
 the transaction. [MySQL OK packet](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_basic_ok_packet.html) ·
 [MySQL implicit commit rules](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html)
 
+## Minimum TLS version
+
+The MySQL connection target accepts a minimum TLS version of TLS 1.2 or 1.3
+in verified mode. The default remains TLS 1.2. Pools capture the requested
+minimum at construction and carry it into every new physical connection.
+The runtime enforces the floor during negotiation, before MySQL login.
+[Node.js TLS context options](https://nodejs.org/docs/latest-v22.x/api/tls.html#tlscreatesecurecontextoptions)
+
 ## Negotiated TLS session details
 
 `SessionInfo.tls` reports the protocol and IETF cipher suite observed on the

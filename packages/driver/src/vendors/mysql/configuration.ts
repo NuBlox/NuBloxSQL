@@ -13,7 +13,7 @@ export function validate(target:MysqlTarget):MysqlTarget & {timeoutMs:number}{
     throw fail('UNSUPPORTED_ENGINE','Only the MySQL native adapter is implemented');
 
   const {
-    host,port,user,password,database,security,ca,serverName,
+    host,port,user,password,database,security,ca,serverName,minTlsVersion,
     timeoutMs=15000,queueTimeoutMs,statementCacheSize=0
   }=target;
 
@@ -35,6 +35,10 @@ export function validate(target:MysqlTarget):MysqlTarget & {timeoutMs:number}{
   if(security==='isolated-local'&&!['127.0.0.1','::1'].includes(host))
     throw fail('INVALID_INPUT','Unencrypted connections are restricted to literal loopback addresses');
 
+  if(minTlsVersion!==undefined&&(security!=='verified-tls'||
+    (minTlsVersion!=='TLSv1.2'&&minTlsVersion!=='TLSv1.3')))
+    throw fail('INVALID_INPUT','Minimum TLS version requires verified-tls and TLSv1.2 or TLSv1.3');
+
   if(security==='verified-tls'&&(
     (ca!==undefined&&
       (typeof ca!=='string'||!ca.trim()||containsNul(ca)||!wellFormedUtf16(ca)))||
@@ -43,5 +47,5 @@ export function validate(target:MysqlTarget):MysqlTarget & {timeoutMs:number}{
   ))
     throw fail('INVALID_INPUT','Invalid TLS identity configuration');
 
-  return {...target,timeoutMs};
+  return {...target,security,timeoutMs,minTlsVersion};
 }

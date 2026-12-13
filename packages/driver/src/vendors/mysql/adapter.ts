@@ -1802,7 +1802,7 @@ export async function connectMysql(
       const secureSocket=tls.connect({
         socket,servername:net.isIP(expectedIdentity)?undefined:expectedIdentity,
         checkServerIdentity:(_host,certificate)=>tls.checkServerIdentity(expectedIdentity,certificate),
-        ca:target.ca,minVersion:'TLSv1.2',rejectUnauthorized:true
+        ca:target.ca,minVersion:target.minTlsVersion??'TLSv1.2',rejectUnauthorized:true
       });
       active=secureSocket;
       await new Promise<void>((resolve,reject)=>{
