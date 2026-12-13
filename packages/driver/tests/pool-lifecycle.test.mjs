@@ -19,9 +19,23 @@ function fake(id,{probeFails=false}={}){
 }
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
-test('pool acquisition cancellation removes only its waiter and preserves FIFO',async()=>{
+test('pool queue ceiling validates the public options range',async()=>{
+  for(const maxPendingAcquisitions of [0,-1,1.5,1025,Infinity,NaN,null,'2']){
+    assert.throws(()=>new ConnectionPool(async()=>assert.fail('invalid pool dial'),{
+      maxConnections:1,maxPendingAcquisitions
+    }),{code:'INVALID_INPUT'});
+  }
+  for(const maxPendingAcquisitions of [1,1024,undefined]){
+    const pool=new ConnectionPool(async()=>assert.fail('unused pool dial'),{
+      maxConnections:1,maxPendingAcquisitions
+    });
+    await pool.close();
+  }
+});
+
+test('pool queue admission rejects overload and cancellation frees one FIFO place',async()=>{
   let dials=0;
-  const pool=new ConnectionPool(async()=>fake(++dials),{maxConnections:1});
+  const pool=new ConnectionPool(async()=>fake(++dials),{maxConnections:1,maxPendingAcquisitions:2});
   const gate=Promise.withResolvers();
   const entered=Promise.withResolvers();
   const controller=new AbortController();
@@ -35,14 +49,28 @@ test('pool acquisition cancellation removes only its waiter and preserves FIFO',
     try{
       await entered.promise;
       const cancelled=pool.withConnection(async()=>assert.fail('aborted lease'),{signal:controller.signal});
-      const next=pool.withConnection(async lease=>(await lease.query('id')).rows[0].id);
+      const order=[];
+      const next=pool.withConnection(async lease=>{
+        order.push('first');
+        return (await lease.query('id')).rows[0].id;
+      });
+      await assert.rejects(pool.withConnection(async()=>assert.fail('overloaded lease')),{
+        code:'RESOURCE_LIMIT'
+      });
       assert.equal(pool.stats.pending,2);
+      assert.equal(dials,1);
       controller.abort();
       await assert.rejects(cancelled,{code:'CANCELLED'});
       assert.equal(pool.stats.pending,1);
+      const replacement=pool.withConnection(async lease=>{
+        order.push('second');
+        return (await lease.query('id')).rows[0].id;
+      });
+      assert.equal(pool.stats.pending,2);
       assert.equal(pool.stats.acquireTimeouts,0);
       gate.resolve();
-      assert.equal(await next,1);
+      assert.deepEqual(await Promise.all([next,replacement]),[1,1]);
+      assert.deepEqual(order,['first','second']);
     }finally{
       gate.resolve();
       await held;
