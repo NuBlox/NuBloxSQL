@@ -363,6 +363,29 @@ live('pool queue rejects overload and recovers on the active MySQL TLS connectio
 });
 
 
+live('pool maximum lifetime replaces an aged MySQL TLS connection after the lease',async()=>{
+ const {createDatabasePool}=await import('../dist/index.js');
+ const pool=createDatabasePool(trustedTarget(),{maxConnections:1,maxConnectionLifetimeMs:1000});
+ try{
+  const first=await pool.withConnection(async lease=>{
+   const id=(await lease.queryText('SELECT CONNECTION_ID()')).rowValues[0][0];
+   await new Promise(resolve=>setTimeout(resolve,1100));
+   assert.equal(pool.stats.expired,0);
+   assert.deepEqual((await lease.queryText('SELECT CONNECTION_ID()')).rowValues,[[id]]);
+   return id;
+  });
+  assert.equal(pool.stats.expired,1);
+  assert.equal(pool.stats.size,0);
+  const second=await pool.withConnection(async lease=>{
+   assert.equal(lease.info.transport,'verified-tls');
+   return (await lease.queryText('SELECT CONNECTION_ID()')).rowValues[0][0];
+  });
+  assert.notEqual(first,second);
+  assert.equal(pool.stats.created,2);
+ }finally{await pool.close();}
+ assert.equal(pool.stats.size,0);
+});
+
 live('verified TLS reusable native statement survives repeated execution and closes safely',async()=>{
   const db=await connectDatabase(trustedTarget());
   try{

@@ -395,6 +395,14 @@ can allocate a waiter, start a dial or run SQL. FIFO ordering continues
 for accepted waiters. Cancelling one queued checkout makes room for a
 new arrival without disturbing the active lease.
 
+### MySQL pool connection lifetime
+
+Set `maxConnectionLifetimeMs` to retire native sessions between leases after
+a configured elapsed lifetime. An active borrower retains ownership through
+callback completion. An expired native session retains its physical pool slot
+until close completes. The next borrower receives a fresh native session.
+[MySQL connection interfaces](https://dev.mysql.com/doc/refman/8.4/en/connection-interfaces.html)
+
 ### Native MySQL TIME binding
 
 Pass `new MysqlTime('-26:03:04.123456')` in prepared bindings to send a signed
