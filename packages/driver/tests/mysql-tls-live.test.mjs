@@ -386,6 +386,39 @@ live('pool maximum lifetime replaces an aged MySQL TLS connection after the leas
  assert.equal(pool.stats.size,0);
 });
 
+live('Baltic collations preserve MySQL latin7 and cp1257 repertoires over verified TLS',async()=>{
+ const db=await connectDatabase(trustedTarget());
+ try{
+  const catalogue=await db.queryText(
+   "SELECT ID, COLLATION_NAME FROM INFORMATION_SCHEMA.COLLATIONS "+
+   "WHERE CHARACTER_SET_NAME IN ('latin7','cp1257') ORDER BY ID"
+  );
+  assert.deepEqual(catalogue.rowValues.map(([id,name])=>[Number(id),name]),[
+   [20,'latin7_estonian_cs'],[29,'cp1257_lithuanian_ci'],[41,'latin7_general_ci'],
+   [42,'latin7_general_cs'],[58,'cp1257_bin'],[59,'cp1257_general_ci'],[79,'latin7_bin']
+  ]);
+  const allBytes=Array.from({length:256},(_,byte)=>byte);
+  const unassigned=new Set([0x81,0x83,0x88,0x8a,0x8c,0x90,0x98,0x9a,0x9c,0x9f,0xa1,0xa5]);
+  for(const [charset,bytes] of [
+   ['latin7',allBytes],['cp1257',allBytes.filter(byte=>!unassigned.has(byte))]
+  ]){
+   const literal="_"+charset+" X'"+Buffer.from(bytes).toString('hex')+"'";
+   await db.queryText("SET SESSION character_set_results='utf8mb4'");
+   const reference=(await db.queryText('SELECT CONVERT('+literal+' USING utf8mb4) AS value')).rows[0].value;
+   assert.equal([...reference].length,bytes.length);
+   await db.queryText('SET SESSION character_set_results=NULL');
+   for(const [id,name] of catalogue.rowValues.filter(([,name])=>name.startsWith(charset+'_'))){
+    const sql='SELECT '+literal+' COLLATE '+name+' AS value';
+    for(const result of [await db.queryText(sql),await db.query(sql)]){
+     assert.equal(result.columns[0].charset,Number(id));
+     assert.deepEqual(result.rowValues,[[reference]]);
+    }
+   }
+  }
+  assert.equal(db.closed,false);
+ }finally{await db.close();}
+});
+
 live('verified TLS reusable native statement survives repeated execution and closes safely',async()=>{
   const db=await connectDatabase(trustedTarget());
   try{

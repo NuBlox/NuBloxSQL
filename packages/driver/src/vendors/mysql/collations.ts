@@ -46,7 +46,7 @@ const utf8mb4Ids=new Set([
 
 type CharsetName=
   'big5'|'sjis'|'cp932'|'euckr'|'gb2312'|'gbk'|'gb18030'|
-  'latin2'|'cp1250'|'cp1251'|'greek'|'latin5'|'hebrew'|'cp1256'|
+  'latin2'|'cp1250'|'cp1251'|'greek'|'latin5'|'hebrew'|'cp1256'|'latin7'|'cp1257'|
   'ucs2'|'utf16'|'utf16le'|'utf32';
 
 /** Selected MySQL 8.4/9.x collation identifiers, not ordinal ranges. */
@@ -65,6 +65,8 @@ const additionalRows:readonly (readonly [number,CharsetName])[]=[
     [30,'latin5'],[78,'latin5'],
     [16,'hebrew'],[71,'hebrew'],
     [57,'cp1256'],[67,'cp1256'],
+    [20,'latin7'],[41,'latin7'],[42,'latin7'],[79,'latin7'],
+    [29,'cp1257'],[58,'cp1257'],[59,'cp1257'],
     [35,'ucs2'],[90,'ucs2'],
     [54,'utf16'],[55,'utf16'],
     [56,'utf16le'],[62,'utf16le'],
@@ -88,8 +90,15 @@ const legacyDecoders:Readonly<Record<string,TextDecoder>>={
   cp1251:new TextDecoder('windows-1251',{fatal:true}),
   greek:new TextDecoder('iso-8859-7',{fatal:true}),
   hebrew:new TextDecoder('iso-8859-8',{fatal:true}),
-  cp1256:new TextDecoder('windows-1256',{fatal:true})
+  cp1256:new TextDecoder('windows-1256',{fatal:true}),
+  latin7:new TextDecoder('iso-8859-13',{fatal:true}),
+  cp1257:new TextDecoder('windows-1257',{fatal:true})
 };
+
+// Runtime Windows-1257 decoders may accept unassigned bytes as C1 controls.
+const unassignedCp1257Bytes=new Set([
+  0x81,0x83,0x88,0x8a,0x8c,0x90,0x98,0x9a,0x9c,0x9f,0xa1,0xa5
+]);
 
 const sjisOverrides=new Map<number,string>([
   [0x815f,'\\'],[0x8160,'〜'],[0x8161,'‖'],[0x817c,'−'],
@@ -347,6 +356,10 @@ export function decodeMysqlText(bytes:Buffer,collation:number):string{
     case 'greek':
       // MySQL's Greek repertoire uses modifier letters for these bytes.
       return legacyDecoders.greek.decode(bytes).replace(/[‘’]/g,ch=>ch==='‘'?'ʽ':'ʼ');
+    case 'cp1257':
+      for(const byte of bytes)if(unassignedCp1257Bytes.has(byte))
+        throw Error('Unassigned byte in MySQL cp1257 column');
+      return legacyDecoders.cp1257.decode(bytes);
     case 'hebrew':
       return legacyDecoders.hebrew.decode(bytes).replace(/¯/g,'‾');
     default:return legacyDecoders[name].decode(bytes);
