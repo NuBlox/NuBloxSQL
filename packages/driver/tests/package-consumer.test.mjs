@@ -12,7 +12,7 @@ const consumer=`
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {rootCertificates} from 'node:tls';
-import {describeMysqlPreparedStatement,getMysqlSpatialReferenceSystem,listMysqlSpatialReferenceSystems,readMysqlDiagnostics,streamMysqlText} from '@nublox/driver';
+import {describeMysqlPreparedStatement,getMysqlSpatialReferenceSystem,listMysqlSpatialReferenceSystems,readMysqlDiagnostics,readMysqlSessionCounters,streamMysqlText} from '@nublox/driver';
 import {connectDatabase,createDatabasePool,DriverError,listMysqlSchemas,listMysqlTables,listMysqlColumns,listMysqlIndexes,listMysqlKeys,listMysqlConstraints,listMysqlDependencies,listMysqlViewDependencies,listMysqlViews,mysqlSavepoint,readMysqlSessionState,MysqlDecimal,MysqlJson,MysqlTime,MysqlDate,MysqlDateTime,MysqlLongData,insertMysqlRows,listMysqlRoutines,getMysqlRoutineDefinition,executeMysqlBatch,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlStorageEngines,listMysqlInnoDbTablespaces,listMysqlInnoDbTableStorage,listMysqlRoles,readMysqlAccountIdentity,readMysqlServerConfiguration,readMysqlEffectiveGrants,readMysqlPrivilegeGrants,listMysqlCharacterSets,listMysqlCollations,readMysqlCharacterDefaults} from '@nublox/driver';
 assert.equal(typeof connectDatabase,'function');
 assert.equal(typeof createDatabasePool,'function');
@@ -22,6 +22,7 @@ assert.equal(typeof listMysqlTables,'function');
 assert.equal(typeof listMysqlIndexes,'function');
 assert.equal(typeof listMysqlKeys,'function');
 assert.equal(typeof readMysqlSessionState,'function');
+assert.equal(typeof readMysqlSessionCounters,'function');
 await assert.rejects(connectDatabase({engine:'unknown'}),error=>error.code==='UNSUPPORTED_ENGINE');
 if(process.env.NUBLOX_LIVE_MYSQL_TLS==='1'){
   const target={
@@ -41,6 +42,7 @@ if(process.env.NUBLOX_LIVE_MYSQL_TLS==='1'){
       assert.equal(description.columns[0].name,'item');
       await session.queryText("SELECT CAST('diagnostic' AS SIGNED)");
       const diagnostics=await readMysqlDiagnostics(session);
+      assert.ok((await readMysqlSessionCounters(session)).bytesReceived>0n);
       assert.deepEqual(diagnostics.conditions,[{level:'Warning',code:1292}]);
       assert.equal(Number(diagnostics.totalConditions),1);
       assert.equal((await getMysqlSpatialReferenceSystem(session,4326)).name,'WGS 84');

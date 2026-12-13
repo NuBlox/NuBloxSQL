@@ -593,6 +593,12 @@
       "imported": "MysqlSession"
     },
     {
+      "name": "MysqlSessionCounters",
+      "kind": "type",
+      "from": "./vendors/mysql/session-state.js",
+      "imported": "MysqlSessionCounters"
+    },
+    {
       "name": "MysqlSessionState",
       "kind": "type",
       "from": "./vendors/mysql/session-state.js",
@@ -765,6 +771,12 @@
       "kind": "value",
       "from": "./vendors/mysql/catalogue.js",
       "imported": "readMysqlServerConfiguration"
+    },
+    {
+      "name": "readMysqlSessionCounters",
+      "kind": "value",
+      "from": "./vendors/mysql/session-state.js",
+      "imported": "readMysqlSessionCounters"
     },
     {
       "name": "readMysqlSessionState",

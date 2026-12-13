@@ -80,6 +80,15 @@ the server state after a complete SQL error. Visitor calls cannot re-enter
 the transaction. [MySQL OK packet](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_basic_ok_packet.html) ·
 [MySQL implicit commit rules](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html)
 
+## Native session counters
+
+`readMysqlSessionCounters` reads a fixed set of ten `SHOW SESSION STATUS`
+values for traffic, client statements, native prepared commands and internal
+temporary tables. It preserves full unsigned 64-bit precision, follows the
+same connection and queue as ordinary queries, and needs no administrative
+privileges. The status command can itself affect some counters.
+[MySQL server status variables](https://dev.mysql.com/doc/refman/8.4/en/server-status-variables.html)
+
 ## Native diagnostic codes
 
 `readMysqlDiagnostics` uses `SHOW COUNT(*) WARNINGS` and a bounded

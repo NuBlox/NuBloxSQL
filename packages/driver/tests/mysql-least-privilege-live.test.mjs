@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {describeMysqlPreparedStatement,readMysqlDiagnostics,streamMysqlText} from '../dist/index.js';
+import {describeMysqlPreparedStatement,readMysqlDiagnostics,readMysqlSessionCounters,streamMysqlText} from '../dist/index.js';
 import {connectDatabase,createDatabasePool,listMysqlSchemas,listMysqlTables,listMysqlColumns,getMysqlSpatialReferenceSystem,listMysqlSpatialReferenceSystems,listMysqlRoutines,getMysqlRoutineDefinition,listMysqlRoutineParameters,listMysqlTriggers,listMysqlEvents,listMysqlPartitions,getMysqlObjectDefinition,listMysqlInnoDbTablespaces,readMysqlAccountIdentity,readMysqlServerConfiguration,listMysqlRoles,readMysqlPrivilegeGrants} from '../dist/index.js';
 
 // This test must never use a production database or privileged account.
@@ -66,6 +66,7 @@ secured('least-privilege MySQL user authenticates and cannot execute writes or D
   assert.ok(grants.some(g=>g.scope==='schema'&&g.schema==='nublox_test'&&g.privilege==='SELECT'&&!g.grantable));
   assert.ok(grants.some(g=>g.scope==='procedure'&&g.object==='nbx_visible_routine'&&g.privilege==='EXECUTE'));
   assert.ok(!grants.some(g=>g.privilege==='PROCESS'||g.privilege==='UPDATE'));
+  assert.ok((await readMysqlSessionCounters(db)).bytesReceived>0n);
   await readValue(db);
   await rejectedWrites(db);
   assert.equal(db.closed,false,'expected privilege errors must not corrupt session');

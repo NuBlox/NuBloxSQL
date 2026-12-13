@@ -223,6 +223,18 @@ The count and page share one serialized operation. Finish reading before
 other SQL runs on the same connection. The typed page omits MySQL's message text.
 [MySQL SHOW WARNINGS](https://dev.mysql.com/doc/refman/8.4/en/show-warnings.html)
 
+### Native session counters
+
+`readMysqlSessionCounters(session, options?)` returns an immutable snapshot
+of ten native counters as exact `bigint` values. Take both samples on the
+same direct session or current pool lease to observe a workload's change.
+MySQL owns the counters and the observation itself can affect questions,
+traffic and temporary-table counts. Reconnection or a server reset can
+invalidate a prior sample. The query uses a fixed status allowlist.
+Prepared-statement counters count requests, including failed requests.
+The prepare count also includes server-side reprepares.
+[MySQL SHOW STATUS](https://dev.mysql.com/doc/refman/8.4/en/show-status.html)
+
 ### Native prepared statement description
 
 `describeMysqlPreparedStatement(session, sql, options?)` returns the
