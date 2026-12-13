@@ -305,3 +305,25 @@ test('native metadata catalog must be the exact documented byte string',()=>{
  }
  assert.equal(field(valid).name,'value');
 });
+
+test('wide Unicode column metadata preserves names independently of the value collation',()=>{
+ const names=['def','庫','別名','実体','\ufeff列😀','物理'];
+ const utf32=(value)=>Buffer.concat([...value].map(character=>{
+  const scalar=Buffer.alloc(4);
+  scalar.writeUInt32BE(character.codePointAt(0));
+  return scalar;
+ }));
+ const encodings=[value=>Buffer.from(value,'utf16le').swap16(),
+  value=>Buffer.from(value,'utf16le'),utf32];
+ const fixed=definition('x').subarray(-13);
+ for(const encode of encodings){
+  const prefix=names.map(encode);
+  const packet=parts=>Buffer.concat([...parts.map(sized),fixed]);
+  const got=field(packet(prefix));
+  assert.deepEqual([got.schema,got.table,got.originalTable,got.name,got.originalName],names.slice(1));
+  assert.equal(got.charset,63);
+  const partial=[...prefix];
+  partial[4]=partial[4].subarray(0,partial[4].length-1);
+  assert.throws(()=>field(packet(partial)),{code:'PROTOCOL_ERROR'});
+ }
+});

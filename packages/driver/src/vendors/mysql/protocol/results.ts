@@ -1,5 +1,6 @@
 import {Cursor} from './primitives.js';
 import {MAX_FRAME_PAYLOAD} from './framing.js';
+import {decodeMysqlText} from '../collations.js';
 import {MAX_COLUMNS,MAX_PACKET_BYTES} from '../../../core/resources.js';
 import {DriverError,fail} from '../../../core/errors.js';
 import type {MysqlColumn,QueryResult} from '../../../core/contracts.js';
@@ -35,30 +36,44 @@ export function binaryResultColumnCount(packet:Buffer):number{
   }
 }
 
-// The qualified metadata encoding is UTF-8 (or ASCII-compatible names
-// when a different result character set is used). Never infer identifier
-// encoding from the column value collation, and never replace invalid bytes.
-// Full session-aware metadata decoding requires negotiated state tracking.
+// character_set_results converts the catalog marker and the five names
+// together. The column's collation instead describes its row values.
 const metadataUtf8=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
-function metadataName(c:Cursor):string{
+const catalogUtf16=Buffer.from('006400650066','hex');
+const catalogUtf16Le=Buffer.from('640065006600','hex');
+const catalogUtf32=Buffer.from('000000640000006500000066','hex');
+type WideMetadataCollation=54|56|60;
+
+function metadataCollation(catalog:Buffer):WideMetadataCollation|null{
+  if(catalog.length===3&&catalog[0]===0x64&&catalog[1]===0x65&&catalog[2]===0x66)return null;
+  // UCS-2 has the same marker as big-endian UTF-16. Their BMP text
+  // representation is identical, and the server emits only BMP for UCS-2.
+  if(catalog.equals(catalogUtf16))return 54;
+  if(catalog.equals(catalogUtf16Le))return 56;
+  if(catalog.equals(catalogUtf32))return 60;
+  throw fail('PROTOCOL_ERROR','Invalid MySQL column metadata catalog');
+}
+
+function metadataName(c:Cursor,collation:WideMetadataCollation|null):string{
   const bytes=c.lbytes();
   if(bytes===null)throw fail('PROTOCOL_ERROR','NULL marker in MySQL column definition');
-  try{return metadataUtf8.decode(bytes);}
-  catch{throw fail('PROTOCOL_ERROR','Invalid UTF-8 in MySQL column metadata');}
+  try{return collation===null?metadataUtf8.decode(bytes):decodeMysqlText(bytes,collation);}
+  catch{
+    throw fail('PROTOCOL_ERROR',collation===null?'Invalid UTF-8 in MySQL column metadata'
+      :'Invalid wide Unicode in MySQL column metadata');
+  }
 }
 export function field(buf:Buffer):MysqlColumn{
   try{
     const c=new Cursor(buf);
     const catalog=c.lbytes();
     if(catalog===null)throw fail('PROTOCOL_ERROR','NULL marker in MySQL column definition');
-    // The native MySQL Classic ColumnDefinition41 catalog is currently def.
-    if(catalog.length!==3||catalog[0]!==0x64||catalog[1]!==0x65||catalog[2]!==0x66)
-      throw fail('PROTOCOL_ERROR','Invalid MySQL column metadata catalog');
-    const schema=metadataName(c);
-    const table=metadataName(c);
-    const originalTable=metadataName(c);
-    const name=metadataName(c);
-    const originalName=metadataName(c);
+    const collation=metadataCollation(catalog);
+    const schema=metadataName(c,collation);
+    const table=metadataName(c,collation);
+    const originalTable=metadataName(c,collation);
+    const name=metadataName(c,collation);
+    const originalName=metadataName(c,collation);
     const fixed=c.len();
     if(fixed!==12)throw fail('PROTOCOL_ERROR','Invalid MySQL 4.1 column metadata length');
     const charset=c.two(),length=c.four(),type=c.byte(),flags=c.two(),decimals=c.byte();
