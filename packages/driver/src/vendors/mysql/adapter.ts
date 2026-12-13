@@ -26,7 +26,7 @@ import {negotiatedMysqlCapabilities} from './capabilities.js';
 import {readMetadata,readMetadataWithStatus,readColumnDefinitions,readReplacementCursorMetadata} from './metadata.js';
 import {DriverError,fail} from '../../core/errors.js';
 import {MAX_RESULT_ROWS,MAX_RESULT_CELLS,MAX_RESULT_SETS,MAX_PARAMETERS,MAX_COLUMNS,MAX_PREPARED_STATEMENTS,operationOptions,OperationGuard,OperationQueueTimeoutError,type OperationOptions} from '../../core/resources.js';
-import type {BindValue,MysqlColumn,MysqlTarget,QueryResult,SessionInfo} from '../../core/contracts.js';
+import type {BindValue,MysqlColumn,MysqlTarget,MysqlTlsInfo,QueryResult,SessionInfo} from '../../core/contracts.js';
 import type {RelationalSession,RelationalTransaction,RelationalCursorRow,CursorOptions,RelationalRowStream,RowStreamOptions,TransactionIsolationLevel,TransactionOptions} from '../../models/relational.js';
 
 type ValidMysqlTarget=MysqlTarget&{timeoutMs:number};
@@ -52,6 +52,14 @@ const TRANSACTION_ISOLATION: ReadonlyMap<TransactionIsolationLevel, string> = ne
   ['repeatable-read', 'REPEATABLE READ'],
   ['serializable', 'SERIALIZABLE']
 ]);
+
+function verifiedTlsInfo(socket:Socket):MysqlTlsInfo|undefined{
+  if(!(socket instanceof tls.TLSSocket)||!socket.authorized)return undefined;
+  const protocol=socket.getProtocol();
+  const cipherSuite=socket.getCipher()?.standardName;
+  if(!protocol||protocol==='unknown'||!cipherSuite?.startsWith('TLS_'))return undefined;
+  return Object.freeze({protocol,cipherSuite});
+}
 
 export class MysqlSession implements RelationalSession {
   readonly info:Readonly<SessionInfo>;
@@ -85,9 +93,11 @@ export class MysqlSession implements RelationalSession {
     private readonly verifyPoolSchema=false
   ){
     this.statementCache=new MysqlStatementCache(target.statementCacheSize??0);
+    const negotiatedTls=target.security==='verified-tls'?verifiedTlsInfo(socket):undefined;
     this.info=Object.freeze({
       engine:'mysql',model:'relational',version:hello.version,
-      transport:target.security,authPlugin:hello.plugin,capabilities:negotiatedMysqlCapabilities(negotiatedFlags)
+      transport:target.security,authPlugin:hello.plugin,capabilities:negotiatedMysqlCapabilities(negotiatedFlags),
+      ...(negotiatedTls&&{tls:negotiatedTls})
     });
     // Remote closes can happen between operations when no read is pending.
     // Immediately revoke prepared handles and remove the stale pool session.

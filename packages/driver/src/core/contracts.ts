@@ -27,4 +27,20 @@ export interface QueryResult {
   /** True if this result set is the stored-procedure OUT parameter result. */
   outParameters?:boolean;
 }
-export interface SessionInfo {engine:'mysql';model:'relational';version:string;transport:MysqlSecurity;authPlugin:string;/** Immutable driver features and negotiated protocol identifiers, not grants or a support guarantee. */capabilities:readonly string[];}
+export interface MysqlTlsInfo {
+  /** The protocol negotiated by the physical TLS connection. */
+  readonly protocol:string;
+  /** The IETF name of the negotiated cipher suite. */
+  readonly cipherSuite:string;
+}
+export interface SessionInfo {
+  engine:'mysql';
+  model:'relational';
+  version:string;
+  transport:MysqlSecurity;
+  authPlugin:string;
+  /** Immutable driver features and negotiated protocol identifiers, not grants or a support guarantee. */
+  capabilities:readonly string[];
+  /** Authenticated TLS connection details when available from the runtime. */
+  readonly tls?:MysqlTlsInfo;
+}

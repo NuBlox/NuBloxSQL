@@ -671,6 +671,12 @@
       "imported": "MysqlTime"
     },
     {
+      "name": "MysqlTlsInfo",
+      "kind": "type",
+      "from": "./core/contracts.js",
+      "imported": "MysqlTlsInfo"
+    },
+    {
       "name": "MysqlTrigger",
       "kind": "type",
       "from": "./vendors/mysql/catalogue.js",

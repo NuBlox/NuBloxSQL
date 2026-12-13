@@ -80,6 +80,14 @@ the server state after a complete SQL error. Visitor calls cannot re-enter
 the transaction. [MySQL OK packet](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_basic_ok_packet.html) ·
 [MySQL implicit commit rules](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html)
 
+## Negotiated TLS session details
+
+`SessionInfo.tls` reports the protocol and IETF cipher suite observed on the
+authenticated physical MySQL connection. Direct sessions and pool leases
+expose the same immutable snapshot, with no extra SQL commands. The field is
+absent on isolated-local connections.
+[Node.js TLS socket](https://nodejs.org/docs/latest-v22.x/api/tls.html#tlssocketgetprotocol)
+
 ## Wide Unicode result metadata
 
 MySQL converts the Classic protocol catalog marker and column names to the

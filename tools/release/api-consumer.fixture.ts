@@ -6,7 +6,7 @@
 import {
   connectDatabase,createDatabasePool,DriverError,MysqlSession,
   type BindValue,type DatabaseTarget,type MysqlTarget,
-  type SessionInfo,type MysqlColumn,type QueryResult,
+  type SessionInfo,type MysqlTlsInfo,type MysqlColumn,type QueryResult,
   type RelationalSession,type RelationalTransaction,
   type RelationalPreparedStatement,type RelationalCursor,
   type RelationalCursorRow,type CursorOptions,
@@ -145,6 +145,13 @@ async function consumerUsage(session:RelationalSession,pool:DatabasePool,
   const poolInfo:Readonly<PoolStats>=pool.stats;
   const isClosed:boolean=pool.closed;
   const info:Readonly<SessionInfo>=session.info;
+  const cipher:MysqlTlsInfo|undefined=p.info.tls;
+  if(cipher){
+    const protocol:string=cipher.protocol;
+    void protocol;
+    // @ts-expect-error TLS information is immutable
+    cipher.cipherSuite='other';
+  }
   void [r,sets,row,tuple,inside,other,elapsed,inTransaction,value,poolInfo,
     isClosed,info,_engine,_model,_field,_cursorRow,_runtimeClass,_error,alsoTarget,
     rowStreamCount,poolStreamCount,unprepared,unpreparedSets,diagnostic,

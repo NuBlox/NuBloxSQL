@@ -15,6 +15,8 @@ live('pinned MySQL handshake, prepared statements, type fidelity, errors and rol
   const matchesVersion=value=>value===expected||
     (typeof value==='string'&&value.startsWith(expected+(exactPatch?'-':'.')));
   assert.ok(matchesVersion(db.info.version),'native greeting reports the selected MySQL version');
+  assert.equal(db.info.transport,'isolated-local');
+  assert.equal(Object.hasOwn(db.info,'tls'),false);
   const basic=await db.query('SELECT ? AS label, ? AS amount, ? AS nullable',['hello',42,null]);
   assert.equal(basic.rows[0].label,'hello');assert.equal(basic.rows[0].amount,42n);
   assert.equal(basic.rows[0].nullable,null);
