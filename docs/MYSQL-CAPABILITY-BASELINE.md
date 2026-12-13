@@ -80,6 +80,16 @@ the server state after a complete SQL error. Visitor calls cannot re-enter
 the transaction. [MySQL OK packet](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_basic_ok_packet.html) ·
 [MySQL implicit commit rules](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html)
 
+## Wide Unicode result metadata
+
+MySQL converts the Classic protocol catalog marker and column names to the
+session result character set. Text, prepared and streamed results preserve
+column names and origin under UCS-2, UTF-16 BE/LE and UTF-32 BE. The decoder
+uses the exact encoded `def` marker for names and the separate value
+collation for row decoding. Malformed name encodings fail closed.
+[MySQL connection character sets](https://dev.mysql.com/doc/refman/8.4/en/charset-connection.html) ·
+[Column Definition](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_com_query_response_text_resultset_column_definition.html)
+
 ## Native session counters
 
 `readMysqlSessionCounters` reads a fixed set of ten `SHOW SESSION STATUS`
