@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {performance} from 'node:perf_hooks';
 import {ConnectionPool} from '../dist/core/pooling.js';
 
 function fake(id,{probeFails=false}={}){
@@ -151,6 +152,88 @@ test('idle expiration retires a connection and reserves no slots',async()=>{
     const second=await pool.withConnection(async session=>(await session.query('id')).rows[0].id);
     assert.equal(second,2);
     assert.equal(pool.stats.created,2);
+  }finally{await pool.close();}
+});
+
+test('maximum connection lifetime retires an idle session before its idle timeout',async()=>{
+  for(const maxConnectionLifetimeMs of [0,99,101.5,86400001,Infinity,null,'100']){
+    assert.throws(()=>new ConnectionPool(async()=>fake(1),{maxConnections:1,maxConnectionLifetimeMs}),
+      {code:'INVALID_INPUT'});
+  }
+  const native=fake(1);
+  const pool=new ConnectionPool(async()=>native,{
+    maxConnections:1,idleTimeoutMs:60000,maxConnectionLifetimeMs:100
+  });
+  try{
+    await pool.withConnection(async()=>{});
+    assert.equal(pool.stats.idle,1);
+    await sleep(240);
+    assert.equal(native.closed,true);
+    assert.equal(pool.stats.expired,1);
+    assert.equal(pool.stats.size,0);
+  }finally{await pool.close();}
+});
+
+test('maximum connection lifetime preserves an active lease and counts its closing slot',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const entered=Promise.withResolvers();
+  const releaseWork=Promise.withResolvers();
+  const closeStarted=Promise.withResolvers();
+  const closeGate=Promise.withResolvers();
+  const native=fake(1);
+  native.close=async()=>{
+    closeStarted.resolve();
+    await closeGate.promise;
+    native.closed=true;
+  };
+  let dials=0;
+  const pool=new ConnectionPool(async()=>++dials===1?native:fake(dials),{
+    maxConnections:1,maxConnectionLifetimeMs:100
+  });
+  const active=pool.withConnection(async lease=>{
+    entered.resolve();
+    await releaseWork.promise;
+    assert.equal(lease.closed,false);
+    return (await lease.query('id')).rows[0].id;
+  });
+  void active.catch(entered.reject);
+  try{
+    await entered.promise;
+    now=100;
+    const queued=pool.withConnection(async lease=>(await lease.query('id')).rows[0].id);
+    releaseWork.resolve();
+    await closeStarted.promise;
+    assert.equal(pool.stats.pending,1);
+    assert.equal(pool.stats.size,1);
+    assert.equal(dials,1);
+    assert.equal(native.resets,0);
+    closeGate.resolve();
+    assert.deepEqual(await Promise.all([active,queued]),[1,2]);
+    assert.equal(pool.stats.expired,1);
+  }finally{
+    releaseWork.resolve();
+    closeGate.resolve();
+    try{await active;}finally{await pool.close();}
+  }
+});
+
+test('a native session that reaches its maximum lifetime during a probe is never leased',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const native=fake(1);
+  native.healthCheckForPool=async()=>{now=100;};
+  let dials=0;
+  const pool=new ConnectionPool(async()=>++dials===1?native:fake(dials),{
+    maxConnections:1,maxConnectionLifetimeMs:100
+  });
+  try{
+    const id=await pool.withConnection(async lease=>(await lease.query('id')).rows[0].id);
+    assert.equal(id,2);
+    assert.equal(native.closed,true);
+    assert.equal(pool.stats.created,2);
+    assert.equal(pool.stats.expired,1);
+    assert.equal(pool.stats.healthFailures,0);
   }finally{await pool.close();}
 });
 

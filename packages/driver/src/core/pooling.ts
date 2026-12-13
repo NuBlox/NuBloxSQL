@@ -3,6 +3,7 @@ import {mysqlDescribePrepared,type MysqlPreparedDescriptionSession} from '../ven
 import {mysqlReadDiagnostics,type MysqlDiagnosticsSession} from '../vendors/mysql/diagnostics.js';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {addAbortListener} from 'node:events';
+import {performance} from 'node:perf_hooks';
 import {fail} from './errors.js';
 import {validDeadline,type OperationOptions} from './resources.js';
 import type {RelationalSession,RelationalTransaction,RelationalPreparedStatement,RelationalCursor,CursorOptions,RelationalRowStream,RowStreamOptions,TransactionOptions} from '../models/relational.js';
@@ -19,6 +20,8 @@ export interface PoolOptions {
   readonly acquireTimeoutMs?:number;
   /** Close unused native sessions after 100–3600000 ms (default: 60000). */
   readonly idleTimeoutMs?:number;
+  /** Retire native sessions aged 100–86400000 ms between leases. Omit for no age limit. */
+  readonly maxConnectionLifetimeMs?:number;
   /** Native protocol health probe deadline, 100–120000 ms (default: 1500). */
   readonly healthCheckTimeoutMs?:number;
 }
@@ -52,6 +55,7 @@ export interface PoolStats {
   /** Monotonic diagnostic counters since pool creation. */
   readonly created:number;
   readonly discarded:number;
+  /** Native sessions retired because their idle timeout or maximum lifetime elapsed. */
   readonly expired:number;
   readonly healthChecks:number;
   readonly healthFailures:number;
@@ -91,7 +95,8 @@ type IdleEntry<S>={session:S;expiresAt:number;timer:NodeJS.Timeout};
 export class ConnectionPool<S extends PoolSession> implements DatabasePool {
   private readonly idle:IdleEntry<S>[]=[];
   private readonly leaseContext=new AsyncLocalStorage<{active:boolean}>();
-  private readonly sessions=new Set<S>();
+  /** Owned native sessions and their monotonic lifetime deadlines. */
+  private readonly sessions=new Map<S,number>();
   /** Discarded sessions still consume physical capacity until close completes. */
   private readonly disposing=new Set<Promise<void>>();
   private readonly pending:Waiter<S>[]=[];
@@ -106,6 +111,7 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
   private readonly maxPending:number;
   private readonly acquireMs:number;
   private readonly idleMs:number;
+  private readonly lifetimeMs:number;
   private readonly healthMs:number;
   private created=0;
   private discarded=0;
@@ -124,6 +130,10 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
       throw fail('INVALID_INPUT','Pool maxPendingAcquisitions must be an integer from 1 to 1024');
     const acquireMs=options.acquireTimeoutMs??15000;
     const idleMs=options.idleTimeoutMs??60000;
+    const {maxConnectionLifetimeMs}=options;
+    if(maxConnectionLifetimeMs!==undefined&&
+      (!Number.isSafeInteger(maxConnectionLifetimeMs)||maxConnectionLifetimeMs<100||maxConnectionLifetimeMs>86_400_000))
+      throw fail('INVALID_INPUT','Pool maxConnectionLifetimeMs must be an integer from 100 to 86400000');
     const healthMs=options.healthCheckTimeoutMs??1500;
     if(!validDeadline(acquireMs))
       throw fail('INVALID_INPUT','Invalid pool acquisition timeout');
@@ -135,6 +145,7 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
     this.maxPending=maxPendingAcquisitions;
     this.acquireMs=acquireMs;
     this.idleMs=idleMs;
+    this.lifetimeMs=maxConnectionLifetimeMs??Infinity;
     this.healthMs=healthMs;
   }
   get closed():boolean{return this.stopped;}
@@ -153,8 +164,9 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
     while(this.idle.length){
       const entry=this.idle.pop()!;
       clearTimeout(entry.timer);
-      if(entry.session.closed||entry.expiresAt<=Date.now()){
-        if(entry.expiresAt<=Date.now())this.expired++;
+      const expired=entry.expiresAt<=performance.now();
+      if(entry.session.closed||expired){
+        if(expired)this.expired++;
         // A failed cleanup cannot be delivered to a checkout caller, but the
         // capacity reservation is still removed by discardSession's finally.
         void this.discardSession(entry.session).catch(()=>{});
@@ -165,15 +177,17 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
     return undefined;
   }
   private park(session:S):void {
+    const now=performance.now();
+    const expiresAt=Math.min(now+this.idleMs,this.sessions.get(session)!);
     const entry:IdleEntry<S>={
-      session,expiresAt:Date.now()+this.idleMs,
+      session,expiresAt,
       timer:setTimeout(()=>{
         const index=this.idle.indexOf(entry);
         if(index<0)return;
         this.idle.splice(index,1);
         this.expired++;
         void this.discardSession(session).catch(()=>{});
-      },this.idleMs)
+      },Math.max(1,Math.ceil(expiresAt-now)))
     };
     entry.timer.unref();
     this.idle.push(entry);
@@ -216,7 +230,8 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
           return;
         }
         this.settleWaiter(waiter);
-        this.sessions.add(session);
+        const expiresAt=this.lifetimeMs===Infinity?Infinity:performance.now()+this.lifetimeMs;
+        this.sessions.set(session,expiresAt);
         this.created++;
         waiter.resolve(session);
       },error=>{
@@ -280,6 +295,12 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
     this.disposing.add(disposal);
     return disposal;
   }
+  private retireAgedSession(session:S):Promise<void>|undefined {
+    const expiresAt=this.sessions.get(session);
+    if(expiresAt===undefined||expiresAt===Infinity||expiresAt>performance.now())return;
+    this.expired++;
+    return this.discardSession(session);
+  }
   private async release(session:S,reusable:boolean):Promise<void>{
     if(!this.sessions.has(session))return;
     if(this.stopped){
@@ -290,6 +311,8 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
       await this.discardSession(session);
       return;
     }
+    const retiring=this.retireAgedSession(session);
+    if(retiring)return retiring;
     try{
       await session.resetForPool();
       if(this.stopped){
@@ -300,6 +323,8 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
         await this.discardSession(session);
         return;
       }
+      const retiring=this.retireAgedSession(session);
+      if(retiring)return retiring;
       this.park(session);
       this.dispatch();
     }catch{
@@ -338,17 +363,29 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
         if(signal?.aborted)throw fail('CANCELLED','Pool acquisition cancelled');
         if(this.stopped||candidate.closed)
           throw fail('CONNECTION_CLOSED','Pooled connection closed during health check');
-        session=candidate;
-        break;
       }catch(error){
         if(!signal?.aborted)this.healthFailures++;
         await this.discardSession(candidate);
         if(this.stopped)throw fail('CONNECTION_CLOSED','Pool is closed');
         if(signal?.aborted)throw fail('CANCELLED','Pool acquisition cancelled');
         if(attempt===1)throw fail('CONNECTION_FAILED','Database connection failed pool health checks');
+        continue;
       }
+      // A probe may finish after the lifetime deadline. Retire the native
+      // session before running application SQL and use the existing retry.
+      const retiring=this.retireAgedSession(candidate);
+      if(retiring){
+        await retiring;
+        continue;
+      }
+      session=candidate;
+      break;
     }
-    if(!session)throw fail('CONNECTION_FAILED','Database pool cannot provide a healthy connection');
+    if(!session){
+      if(this.stopped)throw fail('CONNECTION_CLOSED','Pool is closed');
+      if(signal?.aborted)throw fail('CANCELLED','Pool acquisition cancelled');
+      throw fail('CONNECTION_FAILED','Database pool cannot provide a healthy connection');
+    }
     const activeSession=session;
     let valid=true;
     const pending=new Set<Promise<unknown>>();
@@ -474,7 +511,7 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
     }
     for(const entry of this.idle)clearTimeout(entry.timer);
     this.idle.length=0;
-    const live=[...this.sessions];
+    const live=[...this.sessions.keys()];
     this.sessions.clear();
     this.discarded+=live.length;
     // Keep native capacity reserved until each physical close has settled,

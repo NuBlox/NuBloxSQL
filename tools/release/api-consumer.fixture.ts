@@ -51,7 +51,7 @@ const timeout:OperationOptions={signal:new AbortController().signal,timeoutMs:50
 const cursorOptions:CursorOptions={...timeout,fetchSize:16};
 const streamOptions:RowStreamOptions={...cursorOptions,highWaterMark:2};
 const options:PoolOptions={maxConnections:2,maxPendingAcquisitions:8,acquireTimeoutMs:1200,
-  idleTimeoutMs:10000,healthCheckTimeoutMs:2000};
+  idleTimeoutMs:10000,maxConnectionLifetimeMs:300000,healthCheckTimeoutMs:2000};
 const _engine:SessionInfo['engine']='mysql';
 const _model:SessionInfo['model']='relational';
 const _field:Pick<MysqlColumn,'name'|'table'|'unsigned'>={
