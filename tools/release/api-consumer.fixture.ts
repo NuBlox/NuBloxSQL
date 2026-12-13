@@ -340,7 +340,12 @@ async function transactionControlsUsage(session:RelationalSession,lease:PooledRe
 }
 void transactionControlsUsage;
 
-import {readMysqlSessionCounters,readMysqlSessionState,type MysqlSessionCounters,type MysqlSessionState} from '@nublox/driver';
+import {readMysqlSessionCounters,readMysqlSessionState,type MysqlSessionCounters,type MysqlSessionState,type PoolAcquisitionOptions} from '@nublox/driver';
+function cancellableCheckout(pool:DatabasePool,signal:AbortSignal){
+  const acquisition:PoolAcquisitionOptions={signal};
+  return pool.withConnection(lease=>lease.queryText('SELECT 1'),acquisition);
+}
+void cancellableCheckout;
 async function sessionStateUsage(session:RelationalSession,lease:PooledRelationalSession){
   const snapshot:MysqlSessionState=await readMysqlSessionState(session,timeout);
   await readMysqlSessionState(lease);

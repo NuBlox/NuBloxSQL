@@ -35,6 +35,10 @@ if(process.env.NUBLOX_LIVE_MYSQL_TLS==='1'){
   await assert.rejects(connectDatabase({...target,serverName:'unmatched.nublox.invalid'}),e=>e.code==='TLS_FAILED');
   const pool=createDatabasePool(target,{maxConnections:1});
   try{
+    await assert.rejects(pool.withConnection(async()=>assert.fail('cancelled installed checkout'),{
+      signal:AbortSignal.abort()
+    }),{code:'CANCELLED'});
+    assert.equal(pool.stats.created,0);
     const firstId=await pool.withConnection(async session=>{
       assert.equal(session.info.transport,'verified-tls');
       assert.match(session.info.tls.protocol,/^TLSv1\.[23]$/);

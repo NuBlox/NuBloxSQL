@@ -80,6 +80,13 @@ the server state after a complete SQL error. Visitor calls cannot re-enter
 the transaction. [MySQL OK packet](https://dev.mysql.com/doc/dev/mysql-server/8.4.13/page_protocol_basic_ok_packet.html) ·
 [MySQL implicit commit rules](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html)
 
+## Pool acquisition cancellation
+
+An optional `AbortSignal` cancels checkout while it waits in the queue, dials
+a connection, or checks the borrowed socket. Cancellation preserves other
+leases and pending order. A cancelled dial owns its physical slot until
+cleanup finishes. Once a lease starts, operation-level cancellation applies.
+
 ## Minimum TLS version
 
 The MySQL connection target accepts a minimum TLS version of TLS 1.2 or 1.3

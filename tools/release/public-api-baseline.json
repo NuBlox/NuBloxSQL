@@ -719,6 +719,12 @@
       "imported": "OperationOptions"
     },
     {
+      "name": "PoolAcquisitionOptions",
+      "kind": "type",
+      "from": "./core/pooling.js",
+      "imported": "PoolAcquisitionOptions"
+    },
+    {
       "name": "PooledRelationalSession",
       "kind": "type",
       "from": "./core/pooling.js",

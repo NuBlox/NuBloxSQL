@@ -321,6 +321,42 @@ live('verified-TLS pooled connections retain encryption and clear session state'
  }finally{await pool.close();}
 });
 
+live('pool acquisition cancellation leaves the active MySQL TLS lease usable',async()=>{
+ const {createDatabasePool}=await import('../dist/index.js');
+ const pool=createDatabasePool(trustedTarget(),{maxConnections:1});
+ const release=Promise.withResolvers();
+ const entered=Promise.withResolvers();
+ const activeSignal=new AbortController();
+ const waiterSignal=new AbortController();
+ const held=pool.withConnection(async lease=>{
+  const id=(await lease.queryText('SELECT CONNECTION_ID()')).rowValues[0][0];
+  entered.resolve(id);
+  await release.promise;
+  assert.deepEqual((await lease.queryText('SELECT CONNECTION_ID()')).rowValues,[[id]]);
+ },{signal:activeSignal.signal});
+ // If the fixture fails before entry, surface that failure without hanging.
+ void held.catch(entered.reject);
+ try{
+  const id=await entered.promise;
+  const cancelled=pool.withConnection(async()=>assert.fail('cancelled waiter received a lease'),
+    {signal:waiterSignal.signal});
+  const next=pool.withConnection(async lease=>(await lease.queryText('SELECT CONNECTION_ID()')).rowValues[0][0]);
+  assert.equal(pool.stats.pending,2);
+  waiterSignal.abort();
+  await assert.rejects(cancelled,{code:'CANCELLED'});
+  assert.equal(pool.stats.pending,1);
+  activeSignal.abort();
+  release.resolve();
+  assert.equal(await next,id);
+  assert.equal(pool.stats.acquireTimeouts,0);
+  assert.equal(pool.stats.created,1);
+ }finally{
+  release.resolve();
+  try{await held;}finally{await pool.close();}
+ }
+ assert.equal(pool.stats.size,0);
+});
+
 
 live('verified TLS reusable native statement survives repeated execution and closes safely',async()=>{
   const db=await connectDatabase(trustedTarget());

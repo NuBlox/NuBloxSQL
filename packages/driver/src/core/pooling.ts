@@ -2,6 +2,7 @@ import {mysqlTextStream,type MysqlTextStreamSession,type MysqlTextStreamVisitor}
 import {mysqlDescribePrepared,type MysqlPreparedDescriptionSession} from '../vendors/mysql/prepared.js';
 import {mysqlReadDiagnostics,type MysqlDiagnosticsSession} from '../vendors/mysql/diagnostics.js';
 import {AsyncLocalStorage} from 'node:async_hooks';
+import {addAbortListener} from 'node:events';
 import {fail} from './errors.js';
 import {validDeadline,type OperationOptions} from './resources.js';
 import type {RelationalSession,RelationalTransaction,RelationalPreparedStatement,RelationalCursor,CursorOptions,RelationalRowStream,RowStreamOptions,TransactionOptions} from '../models/relational.js';
@@ -52,20 +53,31 @@ export interface PoolStats {
   readonly healthFailures:number;
   readonly acquireTimeouts:number;
 }
+export interface PoolAcquisitionOptions {
+  /** Cancels checkout before the lease callback begins. */
+  readonly signal?:AbortSignal;
+}
 export interface DatabasePool {
   readonly closed:boolean;
   readonly stats:Readonly<PoolStats>;
-  withConnection<T>(work:(session:PooledRelationalSession)=>Promise<T>):Promise<T>;
+  withConnection<T>(work:(session:PooledRelationalSession)=>Promise<T>,options?:PoolAcquisitionOptions):Promise<T>;
   close():Promise<void>;
 }
 export interface PoolSession extends RelationalSession, Partial<MysqlTextStreamSession>,
   Partial<MysqlPreparedDescriptionSession>, Partial<MysqlDiagnosticsSession> {
   /** Vendor-owned non-destructive health check, e.g. MySQL COM_PING. */
-  healthCheckForPool(timeoutMs:number):Promise<void>;
+  healthCheckForPool(timeoutMs:number,signal?:AbortSignal):Promise<void>;
   /** Vendor-owned reset of transactions, variables and prepared statements. */
   resetForPool():Promise<void>;
 }
-type Waiter<S>={resolve:(session:S)=>void;reject:(reason:unknown)=>void;timer:NodeJS.Timeout;state:'queued'|'connecting'|'settled';controller?:AbortController};
+type Waiter<S>={
+  resolve:(session:S)=>void;
+  reject:(reason:unknown)=>void;
+  timer:NodeJS.Timeout;
+  state:'queued'|'connecting'|'settled';
+  controller?:AbortController;
+  abortListener?:ReturnType<typeof addAbortListener>;
+};
 type IdleEntry<S>={session:S;expiresAt:number;timer:NodeJS.Timeout};
 
 /**
@@ -162,8 +174,7 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
       const idle=this.takeIdle();
       if(idle){
         const waiter=this.pending.shift()!;
-        waiter.state='settled';
-        clearTimeout(waiter.timer);
+        this.settleWaiter(waiter);
         waiter.resolve(idle);
         continue;
       }
@@ -194,8 +205,7 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
           });
           return;
         }
-        waiter.state='settled';
-        clearTimeout(waiter.timer);
+        this.settleWaiter(waiter);
         this.sessions.add(session);
         this.created++;
         waiter.resolve(session);
@@ -204,39 +214,44 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
         this.connectingCount--;
         this.sizeCount--;
         if(waiter.state!=='settled'){
-          waiter.state='settled';
-          clearTimeout(waiter.timer);
+          this.settleWaiter(waiter);
           waiter.reject(error);
         }
         this.dispatch();
       });
     }
   }
-  private acquire():Promise<S>{
+  private settleWaiter(waiter:Waiter<S>):void{
+    waiter.state='settled';
+    clearTimeout(waiter.timer);
+    waiter.abortListener?.[Symbol.dispose]();
+    waiter.abortListener=undefined;
+  }
+  private cancelAcquire(waiter:Waiter<S>,code:'CANCELLED'|'TIMEOUT'):void{
+    if(waiter.state==='settled')return;
+    if(waiter.state==='queued'){
+      const index=this.pending.indexOf(waiter);
+      if(index<0)return;
+      this.pending.splice(index,1);
+    }
+    this.settleWaiter(waiter);
+    if(code==='TIMEOUT')this.acquireTimeouts++;
+    waiter.reject(fail(code,code==='TIMEOUT'?'Pool acquisition timed out':'Pool acquisition cancelled'));
+    // A dial keeps its slot until it settles and any late socket closes.
+    waiter.controller?.abort();
+    this.dispatch();
+  }
+  private acquire(signal:AbortSignal|undefined):Promise<S>{
     if(this.stopped)return Promise.reject(fail('CONNECTION_CLOSED','Pool is closed'));
+    if(signal?.aborted)return Promise.reject(fail('CANCELLED','Pool acquisition cancelled'));
     if(this.pending.length>=1024)
       return Promise.reject(fail('RESOURCE_LIMIT','Too many pending pool acquisitions'));
     return new Promise<S>((resolve,reject)=>{
       const waiter:Waiter<S>={
         resolve,reject,state:'queued',
-        timer:setTimeout(()=>{
-          if(waiter.state==='settled')return;
-          if(waiter.state==='queued'){
-            const index=this.pending.indexOf(waiter);
-            if(index<0)return;
-            this.pending.splice(index,1);
-          }
-          // Connecting dials cannot be safely forgotten: their reserved slot
-          // is released after completion and disposal of any late socket.
-          waiter.state='settled';
-          this.acquireTimeouts++;
-          reject(fail('TIMEOUT','Pool acquisition timed out'));
-          // The dial retains its slot until it settles, but a cooperative
-          // connector can now destroy its socket immediately on cancellation.
-          waiter.controller?.abort();
-          this.dispatch();
-        },this.acquireMs)
+        timer:setTimeout(()=>this.cancelAcquire(waiter,'TIMEOUT'),this.acquireMs)
       };
+      if(signal)waiter.abortListener=addAbortListener(signal,()=>this.cancelAcquire(waiter,'CANCELLED'));
       this.pending.push(waiter);
       this.dispatch();
     });
@@ -289,26 +304,37 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
     }
   }
 
-  async withConnection<T>(work:(session:PooledRelationalSession)=>Promise<T>):Promise<T>{
+  async withConnection<T>(
+    work:(session:PooledRelationalSession)=>Promise<T>,options:PoolAcquisitionOptions={}
+  ):Promise<T>{
     if(this.leaseContext.getStore()?.active)
       throw fail('INVALID_INPUT','Nested connection checkout from this pool callback is not supported');
     if(typeof work!=='function')throw fail('INVALID_INPUT','Pool callback must be a function');
+    if(!options||typeof options!=='object'||Array.isArray(options))
+      throw fail('INVALID_INPUT','Invalid pool acquisition options');
+    const {signal}=options;
+    if(signal!==undefined&&!(signal instanceof AbortSignal))
+      throw fail('INVALID_INPUT','Invalid pool acquisition signal');
     let session:S|undefined;
     // A health check is never an application query. Retry only checkout once;
     // never retry application SQL or an ambiguous transaction automatically.
     for(let attempt=0;attempt<2;attempt++){
-      const candidate=await this.acquire();
+      const candidate=await this.acquire(signal);
       try{
+        if(signal?.aborted)throw fail('CANCELLED','Pool acquisition cancelled');
         this.healthChecks++;
-        await candidate.healthCheckForPool(this.healthMs);
+        // A private dependent signal cannot have listeners installed by callers.
+        await candidate.healthCheckForPool(this.healthMs,signal&&AbortSignal.any([signal]));
+        if(signal?.aborted)throw fail('CANCELLED','Pool acquisition cancelled');
         if(this.stopped||candidate.closed)
           throw fail('CONNECTION_CLOSED','Pooled connection closed during health check');
         session=candidate;
         break;
       }catch(error){
-        this.healthFailures++;
+        if(!signal?.aborted)this.healthFailures++;
         await this.discardSession(candidate);
         if(this.stopped)throw fail('CONNECTION_CLOSED','Pool is closed');
+        if(signal?.aborted)throw fail('CANCELLED','Pool acquisition cancelled');
         if(attempt===1)throw fail('CONNECTION_FAILED','Database connection failed pool health checks');
       }
     }
@@ -424,16 +450,14 @@ export class ConnectionPool<S extends PoolSession> implements DatabasePool {
     if(this.closePromise)return this.closePromise;
     this.stopped=true;
     for(const waiter of this.pending.splice(0)){
-      waiter.state='settled';
-      clearTimeout(waiter.timer);
+      this.settleWaiter(waiter);
       waiter.reject(fail('CONNECTION_CLOSED','Pool is closed'));
     }
     // Callers must not hang on a slow dial after shutdown. Physical dial
     // cleanup remains owned by its completion handler.
     for(const waiter of this.dialing){
       if(waiter.state!=='settled'){
-        waiter.state='settled';
-        clearTimeout(waiter.timer);
+        this.settleWaiter(waiter);
         waiter.reject(fail('CONNECTION_CLOSED','Pool is closed'));
         waiter.controller?.abort();
       }
