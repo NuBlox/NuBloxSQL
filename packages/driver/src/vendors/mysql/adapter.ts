@@ -1685,14 +1685,14 @@ export class MysqlSession implements RelationalSession {
 
   /** Native COM_PING checks protocol synchronization on the exact borrowed socket.
    * No application statement is replayed if the probe fails. */
-  async healthCheckForPool(timeoutMs:number):Promise<void>{
+  async healthCheckForPool(timeoutMs:number,signal?:AbortSignal):Promise<void>{
     await this.serial(async()=>{
       this.stream.reset();
       await this.send(Buffer.from([0x0e])); // COM_PING
       this.confirmPoolTransactionClosed(this.commandOk(await this.get()),'health check');
       if(this.verifyPoolSchema&&this.poolSchema===undefined)
         this.poolSchema=await this.readPoolSchema();
-    },{timeoutMs});
+    },{timeoutMs,signal});
   }
 
   /** Native MySQL COM_RESET_CONNECTION: discard transaction, variables and

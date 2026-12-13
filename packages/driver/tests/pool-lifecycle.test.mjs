@@ -19,6 +19,91 @@ function fake(id,{probeFails=false}={}){
 }
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
+test('pool acquisition cancellation removes only its waiter and preserves FIFO',async()=>{
+  let dials=0;
+  const pool=new ConnectionPool(async()=>fake(++dials),{maxConnections:1});
+  const gate=Promise.withResolvers();
+  const entered=Promise.withResolvers();
+  const controller=new AbortController();
+  controller.signal.addEventListener('abort',event=>event.stopImmediatePropagation());
+  try{
+    await assert.rejects(pool.withConnection(async()=>assert.fail('pre-aborted lease'),{
+      signal:AbortSignal.abort()
+    }),{code:'CANCELLED'});
+    assert.equal(dials,0);
+    const held=pool.withConnection(async()=>{entered.resolve();await gate.promise;});
+    try{
+      await entered.promise;
+      const cancelled=pool.withConnection(async()=>assert.fail('aborted lease'),{signal:controller.signal});
+      const next=pool.withConnection(async lease=>(await lease.query('id')).rows[0].id);
+      assert.equal(pool.stats.pending,2);
+      controller.abort();
+      await assert.rejects(cancelled,{code:'CANCELLED'});
+      assert.equal(pool.stats.pending,1);
+      assert.equal(pool.stats.acquireTimeouts,0);
+      gate.resolve();
+      assert.equal(await next,1);
+    }finally{
+      gate.resolve();
+      await held;
+    }
+  }finally{await pool.close();}
+});
+
+test('cancelled pool dial holds physical capacity until its late socket is closed',async()=>{
+  const dial=Promise.withResolvers();
+  const started=Promise.withResolvers();
+  const first=fake(1);
+  let dials=0;
+  const pool=new ConnectionPool(signal=>{
+    if(++dials===1){started.resolve(signal);return dial.promise;}
+    return Promise.resolve(fake(dials));
+  },{maxConnections:1});
+  const controller=new AbortController();
+  try{
+    const request=pool.withConnection(async()=>assert.fail('aborted dial lease'),{signal:controller.signal});
+    const dialSignal=await started.promise;
+    controller.abort();
+    await assert.rejects(request,{code:'CANCELLED'});
+    const next=pool.withConnection(async lease=>(await lease.query('id')).rows[0].id);
+    assert.equal(dialSignal.aborted,true);
+    assert.equal(pool.stats.size,1);
+    assert.equal(pool.stats.pending,1);
+    assert.equal(dials,1);
+    dial.resolve(first);
+    assert.equal(await next,2);
+    assert.equal(first.closed,true);
+  }finally{
+    dial.resolve(first);
+    await pool.close();
+  }
+});
+
+test('cancelling a pool health probe retires the candidate without a retry',async()=>{
+  const probing=Promise.withResolvers();
+  const first=fake(1);
+  first.healthCheckForPool=(_timeout,signal)=>new Promise((_resolve,reject)=>{
+    signal.addEventListener('abort',()=>reject(Error('probe cancelled')),{once:true});
+    probing.resolve();
+  });
+  let dials=0;
+  const pool=new ConnectionPool(async()=>++dials===1?first:fake(dials),{maxConnections:1});
+  const controller=new AbortController();
+  try{
+    const request=pool.withConnection(async()=>assert.fail('aborted probe lease'),{signal:controller.signal});
+    await probing.promise;
+    controller.abort();
+    await assert.rejects(request,{code:'CANCELLED'});
+    assert.equal(first.closed,true);
+    assert.equal(dials,1);
+    assert.equal(pool.stats.healthFailures,0);
+    assert.equal(pool.stats.size,0);
+  }finally{
+    controller.abort();
+    await pool.close();
+  }
+});
+
 test('idle expiration retires a connection and reserves no slots',async()=>{
   let count=0;
   const sessions=[];
