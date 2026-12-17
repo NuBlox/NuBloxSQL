@@ -444,6 +444,42 @@ live('CP1250, CP1251, CP1256 and Greek preserve MySQL repertoires over verified 
   }finally{await db.close();}
 });
 
+live('Unicode collation catalogue preserves native result text over verified TLS',async()=>{
+  const db=await connectDatabase(trustedTarget());
+  try{
+    const catalogue=await db.queryText(
+      "SELECT ID, COLLATION_NAME, CHARACTER_SET_NAME FROM INFORMATION_SCHEMA.COLLATIONS "+
+      "WHERE CHARACTER_SET_NAME IN ('ucs2','utf16','utf16le','utf32','utf8mb3','utf8mb4') "+
+      "AND ID<=323 ORDER BY ID"
+    );
+    const bmp='\uFEFFA\0é中\uD7FF\uE000\uFFFD';
+    const supplementary='\u{10000}🚀\u{10FFFF}';
+    await db.queryText('SET SESSION character_set_results=NULL');
+    for(const [charset,count] of [
+      ['ucs2',27],['utf16',26],['utf16le',2],['utf32',26],['utf8mb3',28],['utf8mb4',89]
+    ]){
+      const collations=catalogue.rowValues.filter(([, ,name])=>name===charset);
+      if(expectedVersion==='8.4.13'){
+        assert.equal(collations.length,count,charset);
+      }else{
+        assert.ok(collations.length>0,charset);
+      }
+      const expected=charset==='ucs2'||charset==='utf8mb3'?bmp:bmp+supplementary;
+      const input="CONVERT(_utf8mb4 X'"+Buffer.from(expected).toString('hex')+"' USING "+charset+')';
+      for(const [id,name] of collations){
+        assert.match(name,/^[a-z0-9_]+$/);
+        const sql='SELECT '+input+' COLLATE '+name+' AS value';
+        for(const query of [()=>db.queryText(sql),()=>db.query(sql)]){
+          const result=await query();
+          assert.equal(result.columns[0].charset,Number(id),name);
+          assert.deepEqual(result.rowValues,[[expected]],name);
+        }
+      }
+    }
+    assert.equal(db.closed,false);
+  }finally{await db.close();}
+});
+
 live('verified TLS reusable native statement survives repeated execution and closes safely',async()=>{
   const db=await connectDatabase(trustedTarget());
   try{
