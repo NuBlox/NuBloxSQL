@@ -386,6 +386,24 @@ live('pool maximum lifetime replaces an aged MySQL TLS connection after the leas
  assert.equal(pool.stats.size,0);
 });
 
+async function assertNativeRepertoire(db,charset,collations,unassigned=[]){
+  const bytes=Buffer.from(Array.from({length:256},(_,byte)=>byte)
+    .filter(byte=>!unassigned.includes(byte)));
+  const literal="_"+charset+" X'"+bytes.toString('hex')+"'";
+  await db.queryText("SET SESSION character_set_results='utf8mb4'");
+  const reference=(await db.queryText('SELECT CONVERT('+literal+' USING utf8mb4) AS value')).rows[0].value;
+  assert.equal([...reference].length,bytes.length);
+  await db.queryText('SET SESSION character_set_results=NULL');
+  for(const [id,name] of collations){
+    const sql='SELECT '+literal+' COLLATE '+name+' AS value';
+    for(const query of [()=>db.queryText(sql),()=>db.query(sql)]){
+      const result=await query();
+      assert.equal(result.columns[0].charset,Number(id));
+      assert.deepEqual(result.rowValues,[[reference]],name);
+    }
+  }
+}
+
 live('Baltic collations preserve MySQL latin7 and cp1257 repertoires over verified TLS',async()=>{
  const db=await connectDatabase(trustedTarget());
  try{
@@ -397,26 +415,33 @@ live('Baltic collations preserve MySQL latin7 and cp1257 repertoires over verifi
    [20,'latin7_estonian_cs'],[29,'cp1257_lithuanian_ci'],[41,'latin7_general_ci'],
    [42,'latin7_general_cs'],[58,'cp1257_bin'],[59,'cp1257_general_ci'],[79,'latin7_bin']
   ]);
-  const allBytes=Array.from({length:256},(_,byte)=>byte);
-  const unassigned=new Set([0x81,0x83,0x88,0x8a,0x8c,0x90,0x98,0x9a,0x9c,0x9f,0xa1,0xa5]);
-  for(const [charset,bytes] of [
-   ['latin7',allBytes],['cp1257',allBytes.filter(byte=>!unassigned.has(byte))]
-  ]){
-   const literal="_"+charset+" X'"+Buffer.from(bytes).toString('hex')+"'";
-   await db.queryText("SET SESSION character_set_results='utf8mb4'");
-   const reference=(await db.queryText('SELECT CONVERT('+literal+' USING utf8mb4) AS value')).rows[0].value;
-   assert.equal([...reference].length,bytes.length);
-   await db.queryText('SET SESSION character_set_results=NULL');
-   for(const [id,name] of catalogue.rowValues.filter(([,name])=>name.startsWith(charset+'_'))){
-    const sql='SELECT '+literal+' COLLATE '+name+' AS value';
-    for(const result of [await db.queryText(sql),await db.query(sql)]){
-     assert.equal(result.columns[0].charset,Number(id));
-     assert.deepEqual(result.rowValues,[[reference]]);
-    }
-   }
-  }
+  const rows=catalogue.rowValues;
+  await assertNativeRepertoire(db,'latin7',rows.filter(([,name])=>name.startsWith('latin7_')));
+  await assertNativeRepertoire(db,'cp1257',rows.filter(([,name])=>name.startsWith('cp1257_')),
+    [0x81,0x83,0x88,0x8a,0x8c,0x90,0x98,0x9a,0x9c,0x9f,0xa1,0xa5]);
   assert.equal(db.closed,false);
  }finally{await db.close();}
+});
+
+live('CP1250, CP1251, CP1256 and Greek preserve MySQL repertoires over verified TLS',async()=>{
+  const db=await connectDatabase(trustedTarget());
+  try{
+    const catalogue=await db.queryText(
+      "SELECT ID, COLLATION_NAME, CHARACTER_SET_NAME FROM INFORMATION_SCHEMA.COLLATIONS "+
+      "WHERE CHARACTER_SET_NAME IN ('cp1250','cp1251','cp1256','greek') ORDER BY ID"
+    );
+    for(const [charset,ids,unassigned] of [
+      ['cp1250',[26,34,44,66,99],[0x81,0x83,0x88,0x90,0x98]],
+      ['cp1251',[14,23,50,51,52],[0x98]],
+      ['cp1256',[57,67],[0x8a,0x8f,0x98,0x9a,0x9f,0xaa,0xc0,0xff]],
+      ['greek',[25,70],[0xa4,0xa5,0xaa,0xae,0xd2,0xff]]
+    ]){
+      const collations=catalogue.rowValues.filter(([, ,name])=>name===charset);
+      assert.deepEqual(collations.map(([id])=>Number(id)),ids,charset);
+      await assertNativeRepertoire(db,charset,collations,unassigned);
+    }
+    assert.equal(db.closed,false);
+  }finally{await db.close();}
 });
 
 live('verified TLS reusable native statement survives repeated execution and closes safely',async()=>{

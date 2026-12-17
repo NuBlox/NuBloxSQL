@@ -46,6 +46,31 @@ test('CJK and legacy European collations decode identically in both MySQL protoc
   }
 });
 
+test('MySQL CP1250 Croatian and Polish collations decode in both row protocols',()=>{
+  const bytes=Buffer.from([0x41,0xc8,0xa3,0x5a]);
+  for(const id of [44,99]){
+    assert.equal(binaryValues(binaryRow(bytes),[column(id)])[0],'AČŁZ');
+    assert.equal(textValues(textRow(bytes),[column(id)])[0],'AČŁZ');
+  }
+});
+
+test('MySQL legacy single-byte collations reject unassigned bytes in both row protocols',()=>{
+  for(const [ids,unassigned] of [
+    [[26,34,44,66,99],[0x81,0x83,0x88,0x90,0x98]],
+    [[14,23,50,51,52],[0x98]],
+    [[57,67],[0x8a,0x8f,0x98,0x9a,0x9f,0xaa,0xc0,0xff]],
+    [[25,70],[0xa4,0xa5,0xaa,0xae,0xd2,0xff]]
+  ]){
+    for(const id of ids){
+      for(const byte of unassigned){
+        const bytes=Buffer.from([0x41,byte,0x5a]);
+        assert.throws(()=>binaryValues(binaryRow(bytes),[column(id)]),/Unassigned byte/);
+        assert.throws(()=>textValues(textRow(bytes),[column(id)]),{code:'PROTOCOL_ERROR'});
+      }
+    }
+  }
+});
+
 test('Baltic collation IDs preserve their byte repertoire in both row protocols',()=>{
   for(const [ids,bytes,expected] of [
     [[20,41,42,79],Buffer.from([0x81,0xa1,0xa5,0xc0,0xff]),'\u0081”„Ą’'],
@@ -111,7 +136,7 @@ test('invalid/truncated multibyte sequences and unpaired Unicode scalars fail',(
       error=>error.code==='PROTOCOL_ERROR');
     assert.throws(()=>binaryValues(binaryRow(bytes),[column(id)]));
   }
-  for(const id of [0,7,44,191,216,223,251,254,310,65535])
+  for(const id of [0,7,191,216,223,251,254,310,65535])
     assert.throws(()=>decodeMysqlText(Buffer.from('a'),id),
       /Unsupported MySQL result character-set/);
 });
