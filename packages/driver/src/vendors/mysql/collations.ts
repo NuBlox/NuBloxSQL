@@ -59,7 +59,7 @@ const additionalRows:readonly (readonly [number,CharsetName])[]=[
     [28,'gbk'],[87,'gbk'],
     [248,'gb18030'],[249,'gb18030'],[250,'gb18030'],
     [2,'latin2'],[9,'latin2'],[21,'latin2'],[27,'latin2'],[77,'latin2'],
-    [26,'cp1250'],[34,'cp1250'],[66,'cp1250'],
+    [26,'cp1250'],[34,'cp1250'],[44,'cp1250'],[66,'cp1250'],[99,'cp1250'],
     [14,'cp1251'],[23,'cp1251'],[50,'cp1251'],[51,'cp1251'],[52,'cp1251'],
     [25,'greek'],[70,'greek'],
     [30,'latin5'],[78,'latin5'],
@@ -95,10 +95,22 @@ const legacyDecoders:Readonly<Record<string,TextDecoder>>={
   cp1257:new TextDecoder('windows-1257',{fatal:true})
 };
 
-// Runtime Windows-1257 decoders may accept unassigned bytes as C1 controls.
-const unassignedCp1257Bytes=new Set([
-  0x81,0x83,0x88,0x8a,0x8c,0x90,0x98,0x9a,0x9c,0x9f,0xa1,0xa5
-]);
+// Fatal runtime decoding can still accept C1 controls or characters from a
+// newer encoding revision that MySQL leaves unassigned.
+const unassignedSingleBytes={
+  cp1250:new Set([0x81,0x83,0x88,0x90,0x98]),
+  cp1251:new Set([0x98]),
+  cp1256:new Set([0x8a,0x8f,0x98,0x9a,0x9f,0xaa,0xc0,0xff]),
+  cp1257:new Set([0x81,0x83,0x88,0x8a,0x8c,0x90,0x98,0x9a,0x9c,0x9f,0xa1,0xa5]),
+  greek:new Set([0xa4,0xa5,0xaa,0xae,0xd2,0xff])
+};
+
+function decodeSingleByte(bytes:Buffer,name:keyof typeof unassignedSingleBytes):string{
+  const unassigned=unassignedSingleBytes[name];
+  for(const byte of bytes)if(unassigned.has(byte))
+    throw Error('Unassigned byte in MySQL '+name+' column');
+  return legacyDecoders[name].decode(bytes);
+}
 
 const sjisOverrides=new Map<number,string>([
   [0x815f,'\\'],[0x8160,'〜'],[0x8161,'‖'],[0x817c,'−'],
@@ -355,11 +367,9 @@ export function decodeMysqlText(bytes:Buffer,collation:number):string{
     }
     case 'greek':
       // MySQL's Greek repertoire uses modifier letters for these bytes.
-      return legacyDecoders.greek.decode(bytes).replace(/[‘’]/g,ch=>ch==='‘'?'ʽ':'ʼ');
-    case 'cp1257':
-      for(const byte of bytes)if(unassignedCp1257Bytes.has(byte))
-        throw Error('Unassigned byte in MySQL cp1257 column');
-      return legacyDecoders.cp1257.decode(bytes);
+      return decodeSingleByte(bytes,name).replace(/[‘’]/g,ch=>ch==='‘'?'ʽ':'ʼ');
+    case 'cp1250':case 'cp1251':case 'cp1256':case 'cp1257':
+      return decodeSingleByte(bytes,name);
     case 'hebrew':
       return legacyDecoders.hebrew.decode(bytes).replace(/¯/g,'‾');
     default:return legacyDecoders[name].decode(bytes);
