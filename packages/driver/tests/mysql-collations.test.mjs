@@ -103,6 +103,24 @@ test('UCS-2, UTF-16 BE/LE, and UTF-32 BE preserve supplementary codepoints',()=>
   assert.equal(decodeMysqlText(Buffer.alloc(0),54),'');
 });
 
+test('MySQL Unicode language collations keep encoding-specific validation in both protocols',()=>{
+  for(const [ids,valid,expected,malformed] of [
+    [[76,223],'e4b8ad','中','f09f9a80'],
+    [[128,151,159],'4e2d','中','d800dc00'],
+    [[101,124],'feffd83dde80','\uFEFF🚀','d83d0041'],
+    [[160,183],'0000feff0010ffff','\uFEFF\u{10FFFF}','00110000']
+  ]){
+    for(const id of ids){
+      const bytes=Buffer.from(valid,'hex');
+      assert.deepEqual(binaryValues(binaryRow(bytes),[column(id)]),[expected]);
+      assert.deepEqual(textValues(textRow(bytes),[column(id)]),[expected]);
+      const invalid=Buffer.from(malformed,'hex');
+      assert.throws(()=>binaryValues(binaryRow(invalid),[column(id)]));
+      assert.throws(()=>textValues(textRow(invalid),[column(id)]),{code:'PROTOCOL_ERROR'});
+    }
+  }
+});
+
 test('ASCII is strict and latin1 decodes MySQL Windows-1252 repertoire',()=>{
   for(const id of [11,65]){
     assert.equal(decodeMysqlText(Buffer.from([0,65,127]),id),'\0A\x7f');
@@ -136,7 +154,7 @@ test('invalid/truncated multibyte sequences and unpaired Unicode scalars fail',(
       error=>error.code==='PROTOCOL_ERROR');
     assert.throws(()=>binaryValues(binaryRow(bytes),[column(id)]));
   }
-  for(const id of [0,7,191,216,223,251,254,310,65535])
+  for(const id of [0,7,100,125,126,127,152,158,184,191,216,251,254,324,65535])
     assert.throws(()=>decodeMysqlText(Buffer.from('a'),id),
       /Unsupported MySQL result character-set/);
 });
@@ -197,7 +215,7 @@ test('UTF8MB4 collation registry rejects unassigned IDs in the documented 0900 r
  const gaps=new Set([272,276,295,299,301,302]);
  const value='é🚀';
  const raw=Buffer.from(value);
- for(let id=255;id<=309;id++){
+ for(let id=255;id<=323;id++){
   if(gaps.has(id)){
    assert.throws(()=>decodeMysqlText(raw,id),/Unsupported MySQL result character-set/);
    assert.throws(()=>binaryValues(binaryRow(raw),[column(id)]));
