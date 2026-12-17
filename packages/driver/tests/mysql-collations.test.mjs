@@ -46,6 +46,23 @@ test('CJK and legacy European collations decode identically in both MySQL protoc
   }
 });
 
+test('Baltic collation IDs preserve their byte repertoire in both row protocols',()=>{
+  for(const [ids,bytes,expected] of [
+    [[20,41,42,79],Buffer.from([0x81,0xa1,0xa5,0xc0,0xff]),'\u0081”„Ą’'],
+    [[29,58,59],Buffer.from([0x80,0xc0,0xff]),'€Ą˙']
+  ]){
+    for(const id of ids){
+      assert.equal(binaryValues(binaryRow(bytes),[column(id)])[0],expected);
+      assert.equal(textValues(textRow(bytes),[column(id)])[0],expected);
+    }
+  }
+  for(const byte of [0x81,0x83,0x88,0x8a,0x8c,0x90,0x98,0x9a,0x9c,0x9f,0xa1,0xa5]){
+    const bytes=Buffer.from([0x41,byte,0x5a]);
+    assert.throws(()=>binaryValues(binaryRow(bytes),[column(59)]),/Unassigned byte/);
+    assert.throws(()=>textValues(textRow(bytes),[column(59)]),{code:'PROTOCOL_ERROR'});
+  }
+});
+
 test('UCS-2, UTF-16 BE/LE, and UTF-32 BE preserve supplementary codepoints',()=>{
   const pairs=[
     [35,Buffer.from([0x4e,0x2d]),'中'],

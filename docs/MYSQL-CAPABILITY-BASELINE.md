@@ -403,6 +403,13 @@ callback completion. An expired native session retains its physical pool slot
 until close completes. The next borrower receives a fresh native session.
 [MySQL connection interfaces](https://dev.mysql.com/doc/refman/8.4/en/connection-interfaces.html)
 
+### Baltic MySQL result collations
+
+Literal text and native prepared results decode all four MySQL latin7 and
+three cp1257 collations. The decoder preserves the Baltic character
+repertoires and rejects unassigned cp1257 bytes. Result column collation IDs
+and Unicode conversions are checked against native MySQL. [MySQL Baltic character sets](https://dev.mysql.com/doc/refman/8.4/en/charset-baltic-sets.html)
+
 ### Native MySQL TIME binding
 
 Pass `new MysqlTime('-26:03:04.123456')` in prepared bindings to send a signed
