@@ -471,6 +471,7 @@ const part=(name,position,column='id',expression=null)=>
 test('index discovery binds names, paginates key parts and validates results',async()=>{
  const {session,calls}=fake([part('idx',1n),part('idx',2n,null,'(id + 1)')]);
  const page=await listMysqlIndexes(session,'app','items',{limit:1});
+ assert.doesNotMatch(calls[0][0],/\bCARDINALITY\b/);
  assert.deepEqual(calls[0][1],['app','items',2,0]);
  assert.equal(page.nextOffset,1);
  assert.deepEqual(page.components[0],{schema:'app',table:'items',name:'idx',position:1,column:'id',expression:null,unique:true,type:'BTREE',direction:'ASC',prefixLength:null,visible:true});
@@ -482,16 +483,35 @@ test('index discovery binds names, paginates key parts and validates results',as
  await assert.rejects(listMysqlIndexes(session,'app','',{limit:1}),e=>e.code==='INVALID_INPUT');
  assert.equal(calls.length,1);
 });
-live('native index key parts match server metadata across pages',async()=>{
- const db=await connectDatabase(target);
+test('index discovery optionally preserves native cardinality estimates and validates their range',async()=>{
+ const maximum=0x7fff_ffff_ffff_ffffn;
+ const {calls,session}=fake([[...part('idx',1n),null],[...part('idx',2n),maximum],[...part('idx',3n),0]]);
+ const page=await listMysqlIndexes(session,'app','items',{includeCardinality:true,limit:4,offset:7});
+ assert.equal(calls.length,1);
+ assert.match(calls[0][0],/SUB_PART, CARDINALITY FROM INFORMATION_SCHEMA\.STATISTICS/);
+ assert.deepEqual(calls[0][1],['app','items',5,7]);
+ assert.deepEqual(page.components.map(component=>component.cardinalityEstimate),[null,maximum,0n]);
+ assert.ok(Object.isFrozen(page.components[0]));
+ for(const value of [undefined,-1n,maximum+1n,Number.MAX_SAFE_INTEGER+1,1.25,'1']){
+  await assert.rejects(listMysqlIndexes(fake([[...part('idx',1n),value]]).session,'app','items',
+   {includeCardinality:true}),e=>e.code==='PROTOCOL_ERROR');
+ }
+ await assert.rejects(listMysqlIndexes(session,'app','items',{includeCardinality:'true'}),e=>e.code==='INVALID_INPUT');
+ assert.equal(calls.length,1);
+});
+liveCatalogueProfile('native index key parts and their prefix cardinality match server metadata across pages',async()=>{
+ const db=await connectDatabase(catalogueTarget());
  let created=false;
  try{
   await db.queryText('CREATE DATABASE nbx_catalogue_indexes');
   created=true;
   await db.queryText('CREATE TABLE nbx_catalogue_indexes.items (id INT PRIMARY KEY, label VARCHAR(40), n INT, INDEX composite_idx (label(8), n DESC) INVISIBLE, INDEX functional_idx ((ABS(n))))');
+  await db.queryText("INSERT INTO nbx_catalogue_indexes.items VALUES (1,'a',1),(2,'a',2),(3,'b',1),(4,'b',2)");
+  await db.queryText('ANALYZE TABLE nbx_catalogue_indexes.items');
+  await db.queryText('SET SESSION information_schema_stats_expiry=0');
   const all=[];let offset=0;
   do{
-   const page=await listMysqlIndexes(db,'nbx_catalogue_indexes','items',{limit:1,offset});
+   const page=await listMysqlIndexes(db,'nbx_catalogue_indexes','items',{limit:1,offset,includeCardinality:true});
    all.push(...page.components);offset=page.nextOffset;
    assert.ok(all.length<=4);
   }while(offset!==null);
@@ -503,7 +523,11 @@ live('native index key parts match server metadata across pages',async()=>{
   assert.equal(functional.column,null);
   assert.match(functional.expression,/abs/i);
   const shown=(await db.queryText('SHOW INDEX FROM nbx_catalogue_indexes.items')).rowValues;
-  assert.deepEqual(all.map(x=>[x.name,x.position,x.column]).sort(),shown.map(x=>[x[2],Number(x[3]),x[4]]).sort());
+  assert.deepEqual(all.map(x=>[x.name,x.position,x.column,x.cardinalityEstimate]).sort(),
+   shown.map(x=>[x[2],Number(x[3]),x[4],x[6]===null?null:BigInt(x[6])]).sort());
+  assert.equal(typeof composite[0].cardinalityEstimate,'bigint');
+  assert.equal(typeof composite[1].cardinalityEstimate,'bigint');
+  assert.equal(Number((await db.queryText('SELECT @@session.information_schema_stats_expiry')).rowValues[0][0]),0);
  }finally{
   try{if(created)await db.queryText('DROP DATABASE nbx_catalogue_indexes');}
   finally{await db.close();}

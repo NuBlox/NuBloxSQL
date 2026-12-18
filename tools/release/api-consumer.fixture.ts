@@ -275,7 +275,9 @@ import {listMysqlIndexes,type MysqlIndexComponent,type MysqlIndexPage} from '@nu
 async function indexCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
   const page:MysqlIndexPage=await listMysqlIndexes(session,'app','items',{limit:32,...timeout});
   const entries:readonly MysqlIndexComponent[]=page.components;
-  await listMysqlIndexes(lease,'app','items',{offset:page.nextOffset??0});
+  const estimates=await listMysqlIndexes(lease,'app','items',{includeCardinality:true,offset:page.nextOffset??0});
+  const estimate:bigint|null|undefined=estimates.components[0]?.cardinalityEstimate;
+  void estimate;
   // @ts-expect-error immutable index metadata
   entries[0].position=2;
 }

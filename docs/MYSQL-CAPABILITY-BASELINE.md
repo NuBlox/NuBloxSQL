@@ -202,7 +202,16 @@ The first #515 qualification exposed an invalid test assumption: the restricted 
 
 ### WP20 / C25 index discovery candidate
 
-Add bounded native prepared STATISTICS reads using exact bound schema/table names. Each immutable row represents one index key part; composite indexes may span pages. Preserve functional expressions, uniqueness, visibility, prefix length and direction. No cardinality estimates, snapshot guarantee or permission inference. Official reference: https://dev.mysql.com/doc/refman/8.4/en/information-schema-statistics-table.html. Regression, live SHOW INDEX comparison and packaged consumer contract added; qualification pending.
+`listMysqlIndexes(session, schema, table, options?)` reads a bounded page of
+immutable index key parts using exact bound schema and table names. It preserves
+functional expressions, uniqueness, visibility, prefix length and direction.
+Composite indexes can span pages, and concurrent DDL can change page boundaries.
+Pass `includeCardinality: true` to add `cardinalityEstimate` to each key part.
+This is MySQL's estimated number of distinct keys for the index prefix ending
+at that position, as a `bigint` or native `null`. The query uses the caller's
+existing `information_schema_stats_expiry` setting. The default query and object
+shape omit cardinality.
+[MySQL INFORMATION_SCHEMA.STATISTICS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-statistics-table.html)
 
 ### WP20 / C25 primary and foreign key discovery
 
