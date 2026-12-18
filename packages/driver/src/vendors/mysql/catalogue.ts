@@ -22,6 +22,10 @@ interface MysqlTablePageOptions extends MysqlCommentPageOptions {
   /** Include the storage-engine statistics reported by MySQL. */
   readonly includeStorageStats?:boolean;
 }
+interface MysqlIndexPageOptions extends MysqlSchemaPageOptions {
+  /** Include MySQL's estimated distinct key counts. */
+  readonly includeCardinality?:boolean;
+}
 export interface MysqlSchemaPage {
   readonly schemas:readonly MysqlSchema[];
   /** Null when the current page has no further visible row. */
@@ -374,6 +378,8 @@ export interface MysqlIndexComponent {
   readonly direction:'ASC'|'DESC'|null;
   readonly prefixLength:number|null;
   readonly visible:boolean;
+  /** Estimated distinct values for the index prefix ending at this key part. */
+  readonly cardinalityEstimate?:bigint|null;
 }
 export interface MysqlIndexPage {
   readonly components:readonly MysqlIndexComponent[];
@@ -384,23 +390,28 @@ const INDEX_FIELDS=[
     .map(catalogueUtf8Field),
   'SEQ_IN_INDEX','NON_UNIQUE','SUB_PART'
 ].join(', ');
-const INDEX_SQL='SELECT '+INDEX_FIELDS+
-  ' FROM INFORMATION_SCHEMA.STATISTICS WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
+const INDEX_SCOPE=' FROM INFORMATION_SCHEMA.STATISTICS WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
   'AND CAST(TABLE_NAME AS BINARY)=CAST(? AS BINARY) ORDER BY CAST(INDEX_NAME AS BINARY), SEQ_IN_INDEX LIMIT ? OFFSET ?';
 
 /** Exact catalogue names, privilege-scoped, no snapshot or temporary-table claim. */
 export async function listMysqlIndexes(
   session:RelationalSession|PooledRelationalSession,
-  schema:string,table:string,options:MysqlSchemaPageOptions={}
+  schema:string,table:string,options:MysqlIndexPageOptions={}
 ):Promise<MysqlIndexPage>{
-  const {rows, limit, offset} = await readMysqlTableCatalogue(session, schema, table, options, INDEX_SQL);
+  if(!options||typeof options!=='object'||Array.isArray(options))
+    throw fail('INVALID_INPUT','Invalid MySQL index page options');
+  const {includeCardinality=false}=options;
+  if(typeof includeCardinality!=='boolean')
+    throw fail('INVALID_INPUT','MySQL includeCardinality must be boolean');
+  const sql='SELECT '+INDEX_FIELDS+(includeCardinality?', CARDINALITY':'')+INDEX_SCOPE;
+  const {rows, limit, offset} = await readMysqlTableCatalogue(session, schema, table, options, sql);
   const components:MysqlIndexComponent[]=[];
   const seen=new Set<string>();
   for(const row of rows){
-    if(!Array.isArray(row)||row.length!==11)
+    if(!Array.isArray(row)||row.length!==(includeCardinality?12:11))
       throw fail('PROTOCOL_ERROR','Invalid MySQL index catalogue row');
     const [owner,object,name,column,expression,kind,direction,visible]=row.slice(0,8).map(decodeCatalogueUtf8);
-    const [sequence,nonUnique,prefix]=row.slice(8);
+    const [sequence,nonUnique,prefix,rawCardinality]=row.slice(8);
     const position=positiveCatalogueInteger(sequence);
     const prefixLength=prefix===null?null:positiveCatalogueInteger(prefix);
     if(owner!==schema||object!==table||!catalogueText(name)||position===null||
@@ -412,10 +423,18 @@ export async function listMysqlIndexes(
     const key=JSON.stringify([name,position]);
     if(seen.has(key))throw fail('PROTOCOL_ERROR','Duplicate MySQL index component');
     seen.add(key);
+    let cardinalityEstimate:MysqlIndexComponent['cardinalityEstimate'];
+    if(includeCardinality){
+      cardinalityEstimate=rawCardinality===null?null:unsignedCatalogueBigint(rawCardinality);
+      if(cardinalityEstimate===undefined||
+         (cardinalityEstimate!==null&&cardinalityEstimate>0x7fff_ffff_ffff_ffffn))
+        throw fail('PROTOCOL_ERROR','Invalid MySQL index cardinality');
+    }
     components.push(Object.freeze({schema,table,name,position,column:column as string|null,
       expression:expression as string|null,unique:nonUnique===0||nonUnique===0n,
       type:kind,direction:direction==='A'?'ASC':direction==='D'?'DESC':null,
-      prefixLength,visible:visible==='YES'}));
+      prefixLength,visible:visible==='YES',
+      ...(cardinalityEstimate===undefined?{}:{cardinalityEstimate})}));
   }
   return Object.freeze({components:Object.freeze(components.slice(0,limit)),
     nextOffset:catalogueNextOffset(components.length,limit,offset)});
