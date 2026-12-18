@@ -368,6 +368,25 @@ test('MySQL UJIS preserves kana, both character planes and native Unicode mappin
   }
 });
 
+test('MySQL EUCJPMS keeps Windows punctuation, extension rows and private-use mappings',()=>{
+  const raw=Buffer.from('001a1c7f8ea1a1c1ada18fa2c38ff3f38ff3fe8ff4a18ff4fef5a1fefe8ff5a18ffefe62','hex');
+  const expected='\0\x1a\x1c\x7f｡～①￤ⅰⅡⅢ黑\ue000\ue3ab\ue3ac\ue757b';
+  for(const id of [97,98]){
+    assert.equal(decodeMysqlText(raw,id),expected);
+    assert.deepEqual(textValues(textRow(raw),[column(id)]),[expected]);
+    assert.deepEqual(binaryValues(binaryRow(raw),[column(id)]),[expected]);
+    for(const hex of ['80','a1','adfc8ff3f2','a2af','8ea0','8ee0','8f','8ff3',
+      '8ff3a1','8ff4a0','8ff4ff','8ff4a18e']){
+      const malformed=Buffer.from(hex,'hex');
+      assert.throws(()=>decodeMysqlText(malformed,id),undefined,hex);
+      assert.throws(()=>textValues(textRow(malformed),[column(id)]),{code:'PROTOCOL_ERROR'});
+      assert.throws(()=>binaryValues(binaryRow(malformed),[column(id)]));
+    }
+  }
+  for(const id of [12,91])for(const hex of ['ada1','8ff3f3','8ff4a1'])
+    assert.throws(()=>decodeMysqlText(Buffer.from(hex,'hex'),id));
+});
+
 test('planned utf8mb4 text decoding preserves boundaries and fatal validation',()=>{
   const cols=[column(45),column(255),column(45)];
   assert.equal(hasOnlyUtf8mb4TextColumns(cols),true);

@@ -501,18 +501,15 @@ live('Remaining single-byte collation repertoires match MySQL over verified TLS'
   }finally{await db.close();}
 });
 
-live('UJIS collations preserve both MySQL character planes over verified TLS',async()=>{
+async function assertNativeEucJapanese(charset,expectedCollations,hex,expected){
   const db=await connectDatabase(trustedTarget());
   try{
-    const catalogue=await db.queryText(
+    const catalogue=await db.query(
       "SELECT ID,COLLATION_NAME FROM INFORMATION_SCHEMA.COLLATIONS "+
-      "WHERE CHARACTER_SET_NAME='ujis' ORDER BY ID"
+      "WHERE CHARACTER_SET_NAME=? ORDER BY ID",[charset]
     );
-    assert.deepEqual(catalogue.rowValues.map(([id,name])=>[Number(id),name]),[
-      [12,'ujis_japanese_ci'],[91,'ujis_bin']
-    ]);
-    const literal="_ujis X'618EA1C6FCCBDCA1C0A1C1A1C2A1DDA1F1A1F2A2CC8FA2AF8FA2B7F5A1FEFE8FF5A18FFEFE62'";
-    const expected='a｡日本\\〜‖−¢£¬˘~\ue000\ue3ab\ue3ac\ue757b';
+    assert.deepEqual(catalogue.rowValues.map(([id,name])=>[Number(id),name]),expectedCollations);
+    const literal="_"+charset+" X'"+hex+"'";
     await db.queryText("SET SESSION character_set_results='utf8mb4'");
     const native=await db.queryText('SELECT CONVERT('+literal+' USING utf8mb4) AS value');
     assert.deepEqual(native.rowValues,[[expected]]);
@@ -532,7 +529,17 @@ live('UJIS collations preserve both MySQL character planes over verified TLS',as
       assert.equal(summary.rows,1);
     }
   }finally{await db.close();}
-});
+}
+
+live('UJIS collations preserve both MySQL character planes over verified TLS',()=>
+  assertNativeEucJapanese('ujis',[[12,'ujis_japanese_ci'],[91,'ujis_bin']],
+    '618EA1C6FCCBDCA1C0A1C1A1C2A1DDA1F1A1F2A2CC8FA2AF8FA2B7F5A1FEFE8FF5A18FFEFE62',
+    'a｡日本\\〜‖−¢£¬˘~\ue000\ue3ab\ue3ac\ue757b'));
+
+live('EUCJPMS collations preserve Windows Japanese extensions over verified TLS',()=>
+  assertNativeEucJapanese('eucjpms',[[97,'eucjpms_japanese_ci'],[98,'eucjpms_bin']],
+    '618EA1C6FCCBDCA1C0A1C1A1C2A1DDA1F1A1F2A2CCADA1ADFC8FA2AF8FA2B78FA2C38FF3F38FF3FE8FF4A18FF4FEF5A1FEFE8FF5A18FFEFE62',
+    'a｡日本＼～∥－￠￡￢①∪˘～￤ⅰⅡⅢ黑\ue000\ue3ab\ue3ac\ue757b'));
 
 live('Unicode collation catalogue preserves native result text over verified TLS',async()=>{
   const db=await connectDatabase(trustedTarget());

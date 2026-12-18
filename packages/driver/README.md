@@ -318,8 +318,10 @@ driver retires the connection and reports `TRANSACTION_OUTCOME_UNKNOWN`.
 
 Both MySQL UJIS collations (`ujis_japanese_ci` and `ujis_bin`) decode
 native EUC-JP results, including half-width kana, supplementary JIS X 0212
-characters and MySQL's private-use mappings. Invalid sequences and
-unassigned entries are rejected. [MySQL Asian character sets](https://dev.mysql.com/doc/refman/8.4/en/charset-asian-sets.html)
+characters and MySQL's private-use mappings. The EUCJPMS collations
+(`eucjpms_japanese_ci` and `eucjpms_bin`) preserve the distinct Windows
+Japanese punctuation and extension characters. Both encodings reject
+invalid sequences and unassigned entries. [MySQL Asian character sets](https://dev.mysql.com/doc/refman/8.4/en/charset-asian-sets.html)
 
 Live MySQL 8.4.11 tests cover exact decimals, signed and unsigned extremes, TEXT/BLOB, JSON, BIT, Unicode text, leap-day dates, negative TIME(6), DATETIME(6) and TIMESTAMP(6), plus text/binary/decimal results over verified TLS.
 
