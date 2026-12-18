@@ -48,7 +48,7 @@ const utf8mb4Ids=new Set([
 type CharsetName=
   'big5'|'sjis'|'cp932'|'euckr'|'gb2312'|'gbk'|'gb18030'|
   'latin2'|'cp1250'|'cp1251'|'greek'|'latin5'|'hebrew'|'cp1256'|'latin7'|'cp1257'|
-  'cp866'|'koi8r'|'koi8u'|'ucs2'|'utf16'|'utf16le'|'utf32';
+  'cp866'|'koi8r'|'koi8u'|'cp850'|'cp852'|'tis620'|'ucs2'|'utf16'|'utf16le'|'utf32';
 
 // Non-UTF-8 Unicode collations observed in MySQL INFORMATION_SCHEMA.
 // Language-specific ordering leaves the byte encoding and scalar rules intact.
@@ -75,6 +75,7 @@ const additionalRows:readonly (readonly [number,CharsetName])[]=[
     [26,'cp1250'],[34,'cp1250'],[44,'cp1250'],[66,'cp1250'],[99,'cp1250'],
     [14,'cp1251'],[23,'cp1251'],[50,'cp1251'],[51,'cp1251'],[52,'cp1251'],
     [36,'cp866'],[68,'cp866'],[7,'koi8r'],[74,'koi8r'],[22,'koi8u'],[75,'koi8u'],
+    [4,'cp850'],[80,'cp850'],[40,'cp852'],[81,'cp852'],[18,'tis620'],[89,'tis620'],
     [25,'greek'],[70,'greek'],
     [30,'latin5'],[78,'latin5'],
     [16,'hebrew'],[71,'hebrew'],
@@ -143,6 +144,42 @@ function decodeCyrillic(bytes:Buffer,name:keyof typeof cyrillicOverrides):string
     start=i+1;
   }
   return start===0?decoder.decode(bytes):result+decoder.decode(bytes.subarray(start));
+}
+
+// ASCII is shared by these three encodings. The DOS high bytes are
+// indexed from 0x80 and match the native MySQL Unicode conversions.
+const singleByteHighChars={
+  cp850:
+    'ÇüéâäàåçêëèïîìÄÅ'+
+    'ÉæÆôöòûùÿÖÜø£Ø×ƒ'+
+    'áíóúñÑªº¿®¬½¼¡«»'+
+    '░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐'+
+    '└┴┬├─┼ãÃ╚╔╩╦╠═╬¤'+
+    'ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀'+
+    'ÓßÔÒõÕµþÞÚÛÙýÝ¯´'+
+    '\xad±‗¾¶§÷¸°¨·¹³²■\u00a0',
+  cp852:
+    'ÇüéâäůćçłëŐőîŹÄĆ'+
+    'ÉĹĺôöĽľŚśÖÜŤťŁ×č'+
+    'áíóúĄąŽžĘę¬źČş«»'+
+    '░▒▓│┤ÁÂĚŞ╣║╗╝Żż┐'+
+    '└┴┬├─┼Ăă╚╔╩╦╠═╬¤'+
+    'đĐĎËďŇÍÎě┘┌█▄ŢŮ▀'+
+    'ÓßÔŃńňŠšŔÚŕŰýÝţ´'+
+    '\xad˝˛ˇ˘§÷¸°¨˙űŘř■\u00a0',
+  // MySQL retains C1 controls and maps the nine holes to U+FFFD.
+  tis620:Array.from({length:128},(_,offset)=>{
+    const byte=0x80+offset;
+    if(byte<0xa0)return String.fromCharCode(byte);
+    if((byte>=0xa1&&byte<=0xda)||(byte>=0xdf&&byte<=0xfb))
+      return String.fromCharCode(byte+0x0d60);
+    return '\uFFFD';
+  }).join('')
+};
+
+function decodeSingleByteTable(bytes:Buffer,charset:keyof typeof singleByteHighChars):string{
+  const high=singleByteHighChars[charset];
+  return bytes.toString('latin1').replace(/[\x80-\xff]/g,ch=>high[ch.charCodeAt(0)-0x80]);
 }
 
 const sjisOverrides=new Map<number,string>([
@@ -406,6 +443,7 @@ export function decodeMysqlText(bytes:Buffer,collation:number):string{
     case 'hebrew':
       return legacyDecoders.hebrew.decode(bytes).replace(/¯/g,'‾');
     case 'cp866':case 'koi8u':return decodeCyrillic(bytes,name);
+    case 'cp850':case 'cp852':case 'tis620':return decodeSingleByteTable(bytes,name);
     default:return legacyDecoders[name].decode(bytes);
   }
 }
