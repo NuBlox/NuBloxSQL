@@ -45,8 +45,10 @@ const utf8mb4Ids=new Set([
   310,311,312,313,314,315,316,317,318,319,320,321,322,323
 ]);
 
+type EucJapaneseCharset='ujis'|'eucjpms';
+
 type CharsetName=
-  'big5'|'sjis'|'cp932'|'ujis'|'euckr'|'gb2312'|'gbk'|'gb18030'|
+  'big5'|'sjis'|'cp932'|EucJapaneseCharset|'euckr'|'gb2312'|'gbk'|'gb18030'|
   'latin2'|'cp1250'|'cp1251'|'greek'|'latin5'|'hebrew'|'cp1256'|'latin7'|'cp1257'|
   'cp866'|'koi8r'|'koi8u'|'cp850'|'cp852'|'tis620'|
   'armscii8'|'dec8'|'geostd8'|'hp8'|'keybcs2'|'macce'|'macroman'|'swe7'|'ucs2'|'utf16'|'utf16le'|'utf32';
@@ -69,6 +71,7 @@ const additionalRows:readonly (readonly [number,CharsetName])[]=[
     [13,'sjis'],[88,'sjis'],
     [95,'cp932'],[96,'cp932'],
     [12,'ujis'],[91,'ujis'],
+    [97,'eucjpms'],[98,'eucjpms'],
     [19,'euckr'],[85,'euckr'],
     [24,'gb2312'],[86,'gb2312'],
     [28,'gbk'],[87,'gbk'],
@@ -443,18 +446,58 @@ function decodeLegacyPairs(bytes:Buffer,name:LegacyPairCharset):string{
   return from===0?decoder.decode(bytes):output+decoder.decode(bytes.subarray(from));
 }
 
-const ujisDecoder=new TextDecoder('euc-jp',{fatal:true});
+const eucJapaneseDecoder=new TextDecoder('euc-jp',{fatal:true});
 const ujisOverrides:ReadonlyMap<number,number>=new Map([
   [0xa1c0,0x005c],[0xa1c1,0x301c],[0xa1c2,0x2016],[0xa1dd,0x2212],
   [0xa1f1,0x00a2],[0xa1f2,0x00a3],[0xa2cc,0x00ac],[0x8fa2b7,0x007e]
 ]);
 
-function isUjisPlaneByte(byte:number):boolean{
+// MySQL places these IBM extensions at 8F F3 F3–FE and 8F F4 A1–FE.
+const eucjpmsIbmRowF3=[
+  0x2170,0x2171,0x2172,0x2173,0x2174,0x2175,0x2176,0x2177,
+  0x2178,0x2179,0x2160,0x2161
+] as const;
+const eucjpmsIbmRowF4=[
+  0x2162,0x2163,0x2164,0x2165,0x2166,0x2167,0x2168,0x2169,
+  0xff07,0xff02,0x3231,0x2116,0x2121,0x70bb,0x4efc,0x50f4,
+  0x51ec,0x5307,0x5324,0xfa0e,0x548a,0x5759,0xfa0f,0xfa10,
+  0x589e,0x5bec,0x5cf5,0x5d53,0xfa11,0x5fb7,0x6085,0x6120,
+  0x654e,0x663b,0x6665,0xfa12,0xf929,0x6801,0xfa13,0xfa14,
+  0x6a6b,0x6ae2,0x6df8,0x6df2,0x7028,0xfa15,0xfa16,0x7501,
+  0x7682,0x769e,0xfa17,0x7930,0xfa18,0xfa19,0xfa1a,0xfa1b,
+  0x7ae7,0xfa1c,0xfa1d,0x7da0,0x7dd6,0xfa1e,0x8362,0xfa1f,
+  0x85b0,0xfa20,0xfa21,0x8807,0xfa22,0x8b7f,0x8cf4,0x8d76,
+  0xfa23,0xfa24,0xfa25,0x90de,0xfa26,0x9115,0xfa27,0xfa28,
+  0x9592,0xf9dc,0xfa29,0x973b,0x974d,0x9751,0xfa2a,0xfa2b,
+  0xfa2c,0x999e,0x9ad9,0x9b72,0xfa2d,0x9ed1
+] as const;
+
+function isEucJapanesePlaneByte(byte:number):boolean{
   return byte>=0xa1&&byte<=0xfe;
 }
 
-/** Decode EUC-JP with MySQL's UJIS repertoire and private-use rows. */
-function decodeUjis(bytes:Buffer):string{
+function eucJapaneseOverride(
+  charset:EucJapaneseCharset,supplementary:boolean,row:number,cell:number
+):number|undefined{
+  // Both MySQL variants map two ten-row private-use blocks from U+E000.
+  if(row>=0xf5)return (supplementary?0xe3ac:0xe000)+(row-0xf5)*94+cell-0xa1;
+  if(charset==='ujis'){
+    if(row===(supplementary?0xf3:0xad))throw Error('Unassigned MySQL UJIS row');
+    return ujisOverrides.get((supplementary?0x8f0000:0)|(row<<8)|cell);
+  }
+  // The runtime decoder already implements the Windows punctuation and NEC row.
+  if(!supplementary)return undefined;
+  if(row===0xf3){
+    if(cell<0xf3)throw Error('Unassigned MySQL EUCJPMS byte sequence');
+    return eucjpmsIbmRowF3[cell-0xf3];
+  }
+  if(row===0xf4)return eucjpmsIbmRowF4[cell-0xa1];
+  if(row===0xa2&&cell===0xc3)return 0xffe4;
+  return undefined;
+}
+
+/** Decode EUC-JP with the declared MySQL repertoire. */
+function decodeEucJapanese(bytes:Buffer,charset:EucJapaneseCharset):string{
   let from=0,output='';
   for(let i=0;i<bytes.length;){
     const start=i;
@@ -463,30 +506,24 @@ function decodeUjis(bytes:Buffer):string{
 
     const lead=bytes[i++];
     if(first===0x8e){
-      if(!(lead>=0xa1&&lead<=0xdf))throw Error('Invalid MySQL UJIS half-width kana');
+      if(!(lead>=0xa1&&lead<=0xdf))
+        throw Error('Invalid MySQL '+charset.toUpperCase()+' half-width kana');
       continue;
     }
 
     const supplementary=first===0x8f;
     const row=supplementary?lead:first;
     const cell=supplementary?bytes[i++]:lead;
-    if(!isUjisPlaneByte(row)||!isUjisPlaneByte(cell))
-      throw Error('Invalid MySQL UJIS byte sequence');
-    // The runtime also accepts extensions in these rows. MySQL leaves them unassigned.
-    if(row===(supplementary?0xf3:0xad))
-      throw Error('Unassigned MySQL UJIS row');
-
-    // MySQL maps both ten-row user-defined blocks consecutively from U+E000.
-    const scalar=row>=0xf5
-      ? (supplementary?0xe3ac:0xe000)+(row-0xf5)*94+cell-0xa1
-      : ujisOverrides.get((supplementary?0x8f0000:0)|(row<<8)|cell);
+    if(!isEucJapanesePlaneByte(row)||!isEucJapanesePlaneByte(cell))
+      throw Error('Invalid MySQL '+charset.toUpperCase()+' byte sequence');
+    const scalar=eucJapaneseOverride(charset,supplementary,row,cell);
     if(scalar!==undefined){
-      if(start>from)output+=ujisDecoder.decode(bytes.subarray(from,start));
+      if(start>from)output+=eucJapaneseDecoder.decode(bytes.subarray(from,start));
       output+=String.fromCharCode(scalar);
       from=i;
     }
   }
-  return from===0?ujisDecoder.decode(bytes):output+ujisDecoder.decode(bytes.subarray(from));
+  return from===0?eucJapaneseDecoder.decode(bytes):output+eucJapaneseDecoder.decode(bytes.subarray(from));
 }
 
 /** The mysql server transmits UCS-2 and UTF-16 in big-endian byte order. */
@@ -561,7 +598,7 @@ export function decodeMysqlText(bytes:Buffer,collation:number):string{
     case 'utf16':return decodeUtf16(bytes,false,false);
     case 'utf16le':return decodeUtf16(bytes,true,false);
     case 'utf32':return decodeUtf32(bytes);
-    case 'ujis':return decodeUjis(bytes);
+    case 'ujis':case 'eucjpms':return decodeEucJapanese(bytes,name);
     case 'sjis':case 'cp932':case 'gb2312':case 'gbk':case 'gb18030':case 'euckr':case 'big5':return decodeLegacyPairs(bytes,name);
     case 'latin5':{
       // The WHATWG label aliases Windows-1254. MySQL uses ISO-8859-9,
