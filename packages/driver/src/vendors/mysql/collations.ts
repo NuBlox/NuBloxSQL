@@ -48,7 +48,7 @@ const utf8mb4Ids=new Set([
 type CharsetName=
   'big5'|'sjis'|'cp932'|'euckr'|'gb2312'|'gbk'|'gb18030'|
   'latin2'|'cp1250'|'cp1251'|'greek'|'latin5'|'hebrew'|'cp1256'|'latin7'|'cp1257'|
-  'ucs2'|'utf16'|'utf16le'|'utf32';
+  'cp866'|'koi8r'|'koi8u'|'ucs2'|'utf16'|'utf16le'|'utf32';
 
 // Non-UTF-8 Unicode collations observed in MySQL INFORMATION_SCHEMA.
 // Language-specific ordering leaves the byte encoding and scalar rules intact.
@@ -74,6 +74,7 @@ const additionalRows:readonly (readonly [number,CharsetName])[]=[
     [2,'latin2'],[9,'latin2'],[21,'latin2'],[27,'latin2'],[77,'latin2'],
     [26,'cp1250'],[34,'cp1250'],[44,'cp1250'],[66,'cp1250'],[99,'cp1250'],
     [14,'cp1251'],[23,'cp1251'],[50,'cp1251'],[51,'cp1251'],[52,'cp1251'],
+    [36,'cp866'],[68,'cp866'],[7,'koi8r'],[74,'koi8r'],[22,'koi8u'],[75,'koi8u'],
     [25,'greek'],[70,'greek'],
     [30,'latin5'],[78,'latin5'],
     [16,'hebrew'],[71,'hebrew'],
@@ -98,6 +99,9 @@ const legacyDecoders:Readonly<Record<string,TextDecoder>>={
   latin2:new TextDecoder('iso-8859-2',{fatal:true}),
   cp1250:new TextDecoder('windows-1250',{fatal:true}),
   cp1251:new TextDecoder('windows-1251',{fatal:true}),
+  cp866:new TextDecoder('ibm866',{fatal:true}),
+  koi8r:new TextDecoder('koi8-r',{fatal:true}),
+  koi8u:new TextDecoder('koi8-u',{fatal:true}),
   greek:new TextDecoder('iso-8859-7',{fatal:true}),
   hebrew:new TextDecoder('iso-8859-8',{fatal:true}),
   cp1256:new TextDecoder('windows-1256',{fatal:true}),
@@ -120,6 +124,25 @@ function decodeSingleByte(bytes:Buffer,name:keyof typeof unassignedSingleBytes):
   for(const byte of bytes)if(unassigned.has(byte))
     throw Error('Unassigned byte in MySQL '+name+' column');
   return legacyDecoders[name].decode(bytes);
+}
+
+// MySQL and the runtime's Cyrillic code pages assign these bytes differently.
+const cyrillicOverrides={
+  cp866:new Map([[0x1a,'\x1a'],[0x1c,'\x1c'],[0x7f,'\x7f'],[0xfc,'ⁿ'],[0xfd,'²']]),
+  koi8u:new Map([[0x95,'•'],[0xae,'╝'],[0xbe,'╬']])
+};
+
+function decodeCyrillic(bytes:Buffer,name:keyof typeof cyrillicOverrides):string{
+  const decoder=legacyDecoders[name];
+  const overrides=cyrillicOverrides[name];
+  let start=0,result='';
+  for(let i=0;i<bytes.length;i++){
+    const replacement=overrides.get(bytes[i]);
+    if(replacement===undefined)continue;
+    result+=decoder.decode(bytes.subarray(start,i))+replacement;
+    start=i+1;
+  }
+  return start===0?decoder.decode(bytes):result+decoder.decode(bytes.subarray(start));
 }
 
 const sjisOverrides=new Map<number,string>([
@@ -382,6 +405,7 @@ export function decodeMysqlText(bytes:Buffer,collation:number):string{
       return decodeSingleByte(bytes,name);
     case 'hebrew':
       return legacyDecoders.hebrew.decode(bytes).replace(/¯/g,'‾');
+    case 'cp866':case 'koi8u':return decodeCyrillic(bytes,name);
     default:return legacyDecoders[name].decode(bytes);
   }
 }

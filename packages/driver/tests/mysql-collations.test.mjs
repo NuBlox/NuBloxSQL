@@ -71,6 +71,20 @@ test('MySQL legacy single-byte collations reject unassigned bytes in both row pr
   }
 });
 
+test('MySQL Cyrillic collations preserve OEM controls and glyphs in both row protocols',()=>{
+  for(const [ids,hex,expected] of [
+    [[36,68],'411a1c7ffcfd425a','A\x1a\x1c\x7fⁿ²BZ'],
+    [[7,74],'41f2d5d3d3cbc9ca5a','AРусскийZ'],
+    [[22,75],'4195a4aeb4be5a','A•є╝Є╬Z']
+  ]){
+    const bytes=Buffer.from(hex,'hex');
+    for(const id of ids){
+      assert.deepEqual(binaryValues(binaryRow(bytes),[column(id)]),[expected]);
+      assert.deepEqual(textValues(textRow(bytes),[column(id)]),[expected]);
+    }
+  }
+});
+
 test('Baltic collation IDs preserve their byte repertoire in both row protocols',()=>{
   for(const [ids,bytes,expected] of [
     [[20,41,42,79],Buffer.from([0x81,0xa1,0xa5,0xc0,0xff]),'\u0081”„Ą’'],
@@ -154,7 +168,7 @@ test('invalid/truncated multibyte sequences and unpaired Unicode scalars fail',(
       error=>error.code==='PROTOCOL_ERROR');
     assert.throws(()=>binaryValues(binaryRow(bytes),[column(id)]));
   }
-  for(const id of [0,7,100,125,126,127,152,158,184,191,216,251,254,324,65535])
+  for(const id of [0,100,125,126,127,152,158,184,191,216,251,254,324,65535])
     assert.throws(()=>decodeMysqlText(Buffer.from('a'),id),
       /Unsupported MySQL result character-set/);
 });
