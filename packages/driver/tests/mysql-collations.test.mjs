@@ -351,6 +351,23 @@ test('vendor extensions distinguish legacy Big5, EUC-KR and GB18030 from runtime
     assert.throws(()=>decodeMysqlText(Buffer.from(hex,'hex'),248));
 });
 
+test('MySQL UJIS preserves kana, both character planes and native Unicode mappings',()=>{
+  const raw=Buffer.from('001a1c7f8ea1c6fccbdca1c0a1c1a1c2a1dda1f1a1f2a2cc8fa2af8fa2b7f5a1fefe8ff5a18ffefe62','hex');
+  const expected='\0\x1a\x1c\x7f｡日本\\〜‖−¢£¬˘~\ue000\ue3ab\ue3ac\ue757b';
+  for(const id of [12,91]){
+    assert.equal(decodeMysqlText(raw,id),expected);
+    assert.deepEqual(textValues(textRow(raw),[column(id)]),[expected]);
+    assert.deepEqual(binaryValues(binaryRow(raw),[column(id)]),[expected]);
+    for(const hex of ['80','ff','a1','a140','8e','8ea0','8ee0','8f','8fa2',
+      '8fa240','8f8ea1','a2af','ada1','8ff3a1','f5a1ada18ff5a1']){
+      const malformed=Buffer.from(hex,'hex');
+      assert.throws(()=>decodeMysqlText(malformed,id),undefined,hex);
+      assert.throws(()=>textValues(textRow(malformed),[column(id)]),{code:'PROTOCOL_ERROR'});
+      assert.throws(()=>binaryValues(binaryRow(malformed),[column(id)]));
+    }
+  }
+});
+
 test('planned utf8mb4 text decoding preserves boundaries and fatal validation',()=>{
   const cols=[column(45),column(255),column(45)];
   assert.equal(hasOnlyUtf8mb4TextColumns(cols),true);

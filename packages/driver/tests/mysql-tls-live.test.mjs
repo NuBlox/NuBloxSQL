@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {connectDatabase} from '../dist/index.js';
+import {connectDatabase,streamMysqlText} from '../dist/index.js';
 import {F,T} from '../dist/vendors/mysql/protocol/primitives.js';
 import {assertNumericDomains} from './fixtures/numeric-domains.mjs';
 import {assertUnicodeAndBinaryBoundaries} from './fixtures/unicode-binary-boundaries.mjs';
@@ -498,6 +498,39 @@ live('Remaining single-byte collation repertoires match MySQL over verified TLS'
       await assertNativeRepertoire(db,charset,collations,unassigned);
     }
     assert.equal(db.closed,false);
+  }finally{await db.close();}
+});
+
+live('UJIS collations preserve both MySQL character planes over verified TLS',async()=>{
+  const db=await connectDatabase(trustedTarget());
+  try{
+    const catalogue=await db.queryText(
+      "SELECT ID,COLLATION_NAME FROM INFORMATION_SCHEMA.COLLATIONS "+
+      "WHERE CHARACTER_SET_NAME='ujis' ORDER BY ID"
+    );
+    assert.deepEqual(catalogue.rowValues.map(([id,name])=>[Number(id),name]),[
+      [12,'ujis_japanese_ci'],[91,'ujis_bin']
+    ]);
+    const literal="_ujis X'618EA1C6FCCBDCA1C0A1C1A1C2A1DDA1F1A1F2A2CC8FA2AF8FA2B7F5A1FEFE8FF5A18FFEFE62'";
+    const expected='a｡日本\\〜‖−¢£¬˘~\ue000\ue3ab\ue3ac\ue757b';
+    await db.queryText("SET SESSION character_set_results='utf8mb4'");
+    const native=await db.queryText('SELECT CONVERT('+literal+' USING utf8mb4) AS value');
+    assert.deepEqual(native.rowValues,[[expected]]);
+    await db.queryText('SET SESSION character_set_results=NULL');
+    for(const [id,name] of catalogue.rowValues){
+      const sql='SELECT '+literal+' COLLATE '+name+' AS value';
+      for(const result of [await db.queryText(sql),await db.query(sql)]){
+        assert.equal(result.columns[0].charset,Number(id));
+        assert.deepEqual(result.rowValues,native.rowValues);
+      }
+      const rows=[];
+      const summary=await streamMysqlText(db,sql,event=>{
+        if(event.kind==='metadata')assert.equal(event.columns[0].charset,Number(id));
+        if(event.kind==='row')rows.push(event.values);
+      });
+      assert.deepEqual(rows,native.rowValues);
+      assert.equal(summary.rows,1);
+    }
   }finally{await db.close();}
 });
 
