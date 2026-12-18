@@ -476,6 +476,31 @@ live('DOS and Thai collations preserve MySQL repertoires over verified TLS',asyn
   }finally{await db.close();}
 });
 
+live('Remaining single-byte collation repertoires match MySQL over verified TLS',async()=>{
+  const db=await connectDatabase(trustedTarget());
+  try{
+    const catalogue=await db.queryText(
+      "SELECT ID, COLLATION_NAME, CHARACTER_SET_NAME FROM INFORMATION_SCHEMA.COLLATIONS "+
+      "WHERE CHARACTER_SET_NAME IN ('armscii8','dec8','geostd8','hp8','keybcs2','macce','macroman','swe7') ORDER BY ID"
+    );
+    for(const [charset,ids,unassigned] of [
+      ['armscii8',[32, 64],[]],
+      ['dec8',[3, 69],[0xa4,0xa6,0xac,0xad,0xae,0xaf,0xb4,0xb8,0xbe,0xd0,0xde,0xf0,0xfe,0xff]],
+      ['geostd8',[92, 93],[0x81,0x83,0x88,0x8a,0x8c,0x8d,0x8e,0x8f,0x90,0x98,0x99,0x9a,0x9c,0x9d,0x9e,0x9f,0xe6,0xe7,0xe8,0xe9,0xea,0xeb,0xec,0xed,0xee,0xef,0xf0,0xf1,0xf2,0xf3,0xf4,0xf5,0xf6,0xf7,0xf8,0xf9,0xfa,0xfb,0xfc,0xfe,0xff]],
+      ['hp8',[6, 72],[0xff]],
+      ['keybcs2',[37, 73],[]],
+      ['macce',[38, 43],[]],
+      ['macroman',[39, 53],[]],
+      ['swe7',[10,82],Array.from({length:129},(_,byte)=>0x7f+byte)]
+    ]){
+      const collations=catalogue.rowValues.filter(([, ,name])=>name===charset);
+      assert.deepEqual(collations.map(([id])=>Number(id)),ids,charset);
+      await assertNativeRepertoire(db,charset,collations,unassigned);
+    }
+    assert.equal(db.closed,false);
+  }finally{await db.close();}
+});
+
 live('Unicode collation catalogue preserves native result text over verified TLS',async()=>{
   const db=await connectDatabase(trustedTarget());
   try{

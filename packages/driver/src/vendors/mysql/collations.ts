@@ -48,7 +48,8 @@ const utf8mb4Ids=new Set([
 type CharsetName=
   'big5'|'sjis'|'cp932'|'euckr'|'gb2312'|'gbk'|'gb18030'|
   'latin2'|'cp1250'|'cp1251'|'greek'|'latin5'|'hebrew'|'cp1256'|'latin7'|'cp1257'|
-  'cp866'|'koi8r'|'koi8u'|'cp850'|'cp852'|'tis620'|'ucs2'|'utf16'|'utf16le'|'utf32';
+  'cp866'|'koi8r'|'koi8u'|'cp850'|'cp852'|'tis620'|
+  'armscii8'|'dec8'|'geostd8'|'hp8'|'keybcs2'|'macce'|'macroman'|'swe7'|'ucs2'|'utf16'|'utf16le'|'utf32';
 
 // Non-UTF-8 Unicode collations observed in MySQL INFORMATION_SCHEMA.
 // Language-specific ordering leaves the byte encoding and scalar rules intact.
@@ -82,6 +83,14 @@ const additionalRows:readonly (readonly [number,CharsetName])[]=[
     [57,'cp1256'],[67,'cp1256'],
     [20,'latin7'],[41,'latin7'],[42,'latin7'],[79,'latin7'],
     [29,'cp1257'],[58,'cp1257'],[59,'cp1257'],
+    [32,'armscii8'],[64,'armscii8'],
+    [3,'dec8'],[69,'dec8'],
+    [92,'geostd8'],[93,'geostd8'],
+    [6,'hp8'],[72,'hp8'],
+    [37,'keybcs2'],[73,'keybcs2'],
+    [38,'macce'],[43,'macce'],
+    [39,'macroman'],[53,'macroman'],
+    [10,'swe7'],[82,'swe7'],
     ...nonUtf8UnicodeIds.flatMap(([charset,ids])=>ids.map(id=>[id,charset] as const))
   ];
 export const ADDITIONAL_MYSQL_COLLATIONS:
@@ -146,8 +155,9 @@ function decodeCyrillic(bytes:Buffer,name:keyof typeof cyrillicOverrides):string
   return start===0?decoder.decode(bytes):result+decoder.decode(bytes.subarray(start));
 }
 
-// ASCII is shared by these three encodings. The DOS high bytes are
-// indexed from 0x80 and match the native MySQL Unicode conversions.
+// These encodings share ASCII below 0x80. High bytes are indexed from
+// 0x80 using MySQL Unicode conversions. A question mark marks an
+// unassigned high byte in the native conversion.
 const singleByteHighChars={
   cp850:
     'ÇüéâäàåçêëèïîìÄÅ'+
@@ -167,6 +177,69 @@ const singleByteHighChars={
     'đĐĎËďŇÍÎě┘┌█▄ŢŮ▀'+
     'ÓßÔŃńňŠšŔÚŕŰýÝţ´'+
     '\xad˝˛ˇ˘§÷¸°¨˙űŘř■\u00a0',
+  armscii8:
+    '\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f'+
+    '\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f'+
+    '\u00a0❁§։)(»«—.՝,-՟…՜'+
+    '՛՞ԱաԲբԳգԴդԵեԶզԷէ'+
+    'ԸըԹթԺժԻիԼլԽխԾծԿկ'+
+    'ՀհՁձՂղՃճՄմՅյՆնՇշ'+
+    'ՈոՉչՊպՋջՌռՍսՎվՏտ'+
+    "ՐրՑցՒւՓփՔքՕօՖֆ’'",
+  dec8:
+    '\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f'+
+    '\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f'+
+    '\u00a0¡¢£?¥?§¤©ª«????'+
+    '°±²³?µ¶·?¹º»¼½?¿'+
+    'ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏ'+
+    '?ÑÒÓÔÕÖŒØÙÚÛÜŸ?ß'+
+    'àáâãäåæçèéêëìíîï'+
+    '?ñòóôõöœøùúûüÿ??',
+  geostd8:
+    '€?‚?„…†‡?‰?‹????'+
+    '?‘’“”•–—???›????'+
+    '\u00a0¡¢£¤¥¦§¨©ª«¬\xad®¯'+
+    '°±²³´µ¶·¸¹º»¼½¾¿'+
+    'აბგდევზჱთიკლმნჲო'+
+    'პჟრსტჳუფქღყშჩცძწ'+
+    'ჭხჴჯჰჵ??????????'+
+    '?????????????№??',
+  hp8:
+    '\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f'+
+    '\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f'+
+    '\u00a0ÀÂÈÊËÎÏ´ˋˆ¨˜ÙÛ₤'+
+    '¯Ýý°ÇçÑñ¡¿¤£¥§ƒ¢'+
+    'âêôûáéóúàèòùäëöü'+
+    'ÅîØÆåíøæÄìÖÜÉïßÔ'+
+    'ÁÃãÐðÍÌÓÒÕõŠšÚŸÿ'+
+    'Þþ·µ¶¾—¼½ªº«■»±?',
+  keybcs2:
+    'ČüéďäĎŤčěĚĹÍľĺÄÁ'+
+    'ÉžŽôöÓůÚýÖÜŠĽÝŘť'+
+    'áíóúňŇŮÔšřŕŔ¼¡«»'+
+    '░▒▓│┤╡╢╖╕╣║╗╝╜╛┐'+
+    '└┴┬├─┼╞╟╚╔╩╦╠═╬╧'+
+    '╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀'+
+    'αßΓπΣσµτΦΘΩδ∞φε∩'+
+    '≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0',
+  macce:
+    'ÄĀāÉĄÖÜáąČäčĆćéŹ'+
+    'źĎíďĒēĖóėôöõúĚěü'+
+    '†°Ę£§•¶ß®©™ę¨≠ģĮ'+
+    'įĪ≤≥īĶ∂∑łĻļĽľĹĺŅ'+
+    'ņŃ¬√ńŇ∆«»…\u00a0ňŐÕőŌ'+
+    '–—“”‘’÷◊ōŔŕŘ‹›řŖ'+
+    'ŗŠ‚„šŚśÁŤťÍŽžŪÓÔ'+
+    'ūŮÚůŰűŲųÝýķŻŁżĢˇ',
+  macroman:
+    'ÄÅÇÉÑÖÜáàâäãåçéè'+
+    'êëíìîïñóòôöõúùûü'+
+    '†°¢£§•¶ß®©™´¨≠ÆØ'+
+    '∞±≤≥¥µ∂∑∏π∫ªºΩæø'+
+    '¿¡¬√ƒ≈∆«»…\u00a0ÀÃÕŒœ'+
+    '–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ'+
+    '‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ'+
+    '\uf8ffÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ',
   // MySQL retains C1 controls and maps the nine holes to U+FFFD.
   tis620:Array.from({length:128},(_,offset)=>{
     const byte=0x80+offset;
@@ -179,7 +252,21 @@ const singleByteHighChars={
 
 function decodeSingleByteTable(bytes:Buffer,charset:keyof typeof singleByteHighChars):string{
   const high=singleByteHighChars[charset];
-  return bytes.toString('latin1').replace(/[\x80-\xff]/g,ch=>high[ch.charCodeAt(0)-0x80]);
+  return bytes.toString('latin1').replace(/[\x80-\xff]/g,ch=>{
+    const value=high[ch.charCodeAt(0)-0x80];
+    if(value==='?')throw Error('Unassigned byte in MySQL '+charset+' column');
+    return value;
+  });
+}
+
+function decodeSwe7(bytes:Buffer):string{
+  // Swedish ISO 646 replaces ten ASCII positions and leaves 0x7f unassigned.
+  const positions='@[\\]^`{|}~';
+  const letters='ÉÄÖÅÜéäöåü';
+  return ascii(bytes).replace(/[@\x5b-\x5e\x60\x7b-\x7f]/g,ch=>{
+    if(ch==='\x7f')throw Error('Unassigned byte in MySQL swe7 column');
+    return letters[positions.indexOf(ch)];
+  });
 }
 
 const sjisOverrides=new Map<number,string>([
@@ -443,7 +530,11 @@ export function decodeMysqlText(bytes:Buffer,collation:number):string{
     case 'hebrew':
       return legacyDecoders.hebrew.decode(bytes).replace(/¯/g,'‾');
     case 'cp866':case 'koi8u':return decodeCyrillic(bytes,name);
-    case 'cp850':case 'cp852':case 'tis620':return decodeSingleByteTable(bytes,name);
+    case 'cp850':case 'cp852':case 'tis620':
+    case 'armscii8':case 'dec8':case 'geostd8':case 'hp8':
+    case 'keybcs2':case 'macce':case 'macroman':
+      return decodeSingleByteTable(bytes,name);
+    case 'swe7':return decodeSwe7(bytes);
     default:return legacyDecoders[name].decode(bytes);
   }
 }
