@@ -460,6 +460,22 @@ live('Cyrillic collations preserve the MySQL CP866 and KOI8 repertoires over ver
   }finally{await db.close();}
 });
 
+live('DOS and Thai collations preserve MySQL repertoires over verified TLS',async()=>{
+  const db=await connectDatabase(trustedTarget());
+  try{
+    const catalogue=await db.queryText(
+      "SELECT ID, COLLATION_NAME, CHARACTER_SET_NAME FROM INFORMATION_SCHEMA.COLLATIONS "+
+      "WHERE CHARACTER_SET_NAME IN ('cp850','cp852','tis620') ORDER BY ID"
+    );
+    for(const [charset,ids] of [['cp850',[4,80]],['cp852',[40,81]],['tis620',[18,89]]]){
+      const collations=catalogue.rowValues.filter(([, ,name])=>name===charset);
+      assert.deepEqual(collations.map(([id])=>Number(id)),ids,charset);
+      await assertNativeRepertoire(db,charset,collations);
+    }
+    assert.equal(db.closed,false);
+  }finally{await db.close();}
+});
+
 live('Unicode collation catalogue preserves native result text over verified TLS',async()=>{
   const db=await connectDatabase(trustedTarget());
   try{

@@ -85,6 +85,20 @@ test('MySQL Cyrillic collations preserve OEM controls and glyphs in both row pro
   }
 });
 
+test('MySQL DOS and Thai collations preserve distinct glyphs in both row protocols',()=>{
+  for(const [ids,hex,expected] of [
+    [[4,80],'41809fdae0ff5a','AÇƒ┌Ó\u00a0Z'],
+    [[40,81],'41809fdae0ff5a','AÇč┌Ó\u00a0Z'],
+    [[18,89],'41809fa0a1dadbdee0fbfcff5a','A\x80\x9f�กฺ��เ๛��Z']
+  ]){
+    const bytes=Buffer.from(hex,'hex');
+    for(const id of ids){
+      assert.deepEqual(binaryValues(binaryRow(bytes),[column(id)]),[expected]);
+      assert.deepEqual(textValues(textRow(bytes),[column(id)]),[expected]);
+    }
+  }
+});
+
 test('Baltic collation IDs preserve their byte repertoire in both row protocols',()=>{
   for(const [ids,bytes,expected] of [
     [[20,41,42,79],Buffer.from([0x81,0xa1,0xa5,0xc0,0xff]),'\u0081”„Ą’'],
