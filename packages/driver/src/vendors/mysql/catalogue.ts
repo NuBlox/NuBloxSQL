@@ -14,6 +14,10 @@ export interface MysqlSchemaPageOptions extends OperationOptions {
   /** Zero-based offset, 0–1,000,000, default 0. */
   readonly offset?:number;
 }
+interface MysqlCommentPageOptions extends MysqlSchemaPageOptions {
+  /** Include the server's catalogue comment on each entry. */
+  readonly includeComments?:boolean;
+}
 export interface MysqlSchemaPage {
   readonly schemas:readonly MysqlSchema[];
   /** Null when the current page has no further visible row. */
@@ -75,28 +79,36 @@ export interface MysqlTable {
   readonly engine:string|null;
   readonly collation:string|null;
   readonly rowFormat?:string|null;
+  /** MySQL's TABLE_COMMENT when requested, including native NULL, view or engine text. */
+  readonly comment?:string|null;
 }
 export interface MysqlTablePage {
   readonly tables:readonly MysqlTable[];
   readonly nextOffset:number|null;
 }
-const TABLE_SQL='SELECT '+['TABLE_SCHEMA','TABLE_NAME','TABLE_TYPE','ENGINE','TABLE_COLLATION','ROW_FORMAT']
-  .map(catalogueUtf8Field).join(', ')+
+const TABLE_FIELDS=['TABLE_SCHEMA','TABLE_NAME','TABLE_TYPE','ENGINE','TABLE_COLLATION','ROW_FORMAT']
+  .map(catalogueUtf8Field).join(', ');
+const TABLE_SCOPE=
   ' FROM INFORMATION_SCHEMA.TABLES WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
   'ORDER BY CAST(TABLE_NAME AS BINARY) LIMIT ? OFFSET ?';
+const TABLE_SQL='SELECT '+TABLE_FIELDS+TABLE_SCOPE;
+const TABLE_COMMENT_SQL='SELECT '+TABLE_FIELDS+', '+catalogueUtf8Field('TABLE_COMMENT')+TABLE_SCOPE;
 
 /** Use the exact schema name returned by listMysqlSchemas. No identifier
  * interpolation, implicit USE, permission inference or temporary-table listing. */
 export async function listMysqlTables(
   session:RelationalSession|PooledRelationalSession,
   schema:string,
-  options:MysqlSchemaPageOptions={}
+  options:MysqlCommentPageOptions={}
 ):Promise<MysqlTablePage>{
   if(typeof schema!=='string'||schema.length===0||schema.length>128||
      [...schema].length>64||schema.includes('\0'))
     throw fail('INVALID_INPUT','Invalid MySQL catalogue schema name');
   if(!options||typeof options!=='object'||Array.isArray(options))
     throw fail('INVALID_INPUT','Invalid MySQL table page options');
+  const {includeComments=false}=options;
+  if(typeof includeComments!=='boolean')
+    throw fail('INVALID_INPUT','MySQL includeComments must be boolean');
   const limit=options.limit===undefined?64:options.limit;
   const offset=options.offset===undefined?0:options.offset;
   if(!Number.isSafeInteger(limit)||limit<1||limit>256||
@@ -104,7 +116,7 @@ export async function listMysqlTables(
     throw fail('INVALID_INPUT','MySQL table page bounds exceeded');
   if(session?.info?.engine!=='mysql')
     throw fail('UNSUPPORTED_ENGINE','MySQL table discovery requires a MySQL session');
-  const result=await session.query(TABLE_SQL,[schema,limit+1,offset],
+  const result=await session.query(includeComments?TABLE_COMMENT_SQL:TABLE_SQL,[schema,limit+1,offset],
     {signal:options.signal,timeoutMs:options.timeoutMs});
   const rows=result.rowValues;
   if(!Array.isArray(rows)||rows.length>limit+1)
@@ -114,14 +126,15 @@ export async function listMysqlTables(
   const nonempty=(v:unknown):v is string=>typeof v==='string'&&v.length>0;
   const nullable=(v:unknown):v is string|null=>v===null||nonempty(v);
   for(const row of rows){
-    if(!Array.isArray(row)||row.length!==6)
+    if(!Array.isArray(row)||row.length!==(includeComments?7:6))
       throw fail('PROTOCOL_ERROR','Invalid MySQL table catalogue row');
-    const [owner,name,type,engine,collation,rowFormat]=row.map(decodeCatalogueUtf8);
+    const [owner,name,type,engine,collation,rowFormat,comment]=row.map(decodeCatalogueUtf8);
     if(owner!==schema||!nonempty(name)||!nonempty(type)||!nullable(engine)||!nullable(collation)||!nullable(rowFormat))
       throw fail('PROTOCOL_ERROR','Invalid MySQL table catalogue row');
     if(names.has(name))throw fail('PROTOCOL_ERROR','Duplicate MySQL table catalogue name');
     names.add(name);
-    tables.push(Object.freeze({schema:owner,name,type,engine,collation,rowFormat}));
+    tables.push(Object.freeze({schema:owner,name,type,engine,collation,rowFormat,
+      ...(comment===undefined?{}:{comment})}));
   }
   const hasMore=tables.length>limit;
   if(hasMore&&offset+limit>1_000_000)
@@ -157,6 +170,8 @@ export interface MysqlDeclaredColumn {
     readonly storage:'VIRTUAL'|'STORED';
     readonly expression:string;
   }|null;
+  /** MySQL's COLUMN_COMMENT when requested, including an empty comment. */
+  readonly comment?:string;
 }
 export interface MysqlColumnPage {
   readonly columns:readonly MysqlDeclaredColumn[];
@@ -168,14 +183,16 @@ const COLUMN_FIELDS=[
     'COLUMN_DEFAULT'].map(catalogueUtf8Field),
   'ORDINAL_POSITION','SRS_ID'
 ].join(', ');
-const COLUMN_SQL='SELECT '+COLUMN_FIELDS+
+const COLUMN_SCOPE=
   ' FROM INFORMATION_SCHEMA.COLUMNS WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
   'AND CAST(TABLE_NAME AS BINARY)=CAST(? AS BINARY) ORDER BY ORDINAL_POSITION LIMIT ? OFFSET ?';
+const COLUMN_SQL='SELECT '+COLUMN_FIELDS+COLUMN_SCOPE;
+const COLUMN_COMMENT_SQL='SELECT '+COLUMN_FIELDS+', '+catalogueUtf8Field('COLUMN_COMMENT')+COLUMN_SCOPE;
 
 /** Exact catalogue names, privilege-scoped, no snapshot or temporary-table claim. */
 export async function listMysqlColumns(
   session:RelationalSession|PooledRelationalSession,
-  schema:string,table:string,options:MysqlSchemaPageOptions={}
+  schema:string,table:string,options:MysqlCommentPageOptions={}
 ):Promise<MysqlColumnPage>{
   for(const name of [schema,table]){
     if(typeof name!=='string'||name.length===0||name.length>128||
@@ -184,6 +201,9 @@ export async function listMysqlColumns(
   }
   if(!options||typeof options!=='object'||Array.isArray(options))
     throw fail('INVALID_INPUT','Invalid MySQL column page options');
+  const {includeComments=false}=options;
+  if(typeof includeComments!=='boolean')
+    throw fail('INVALID_INPUT','MySQL includeComments must be boolean');
   const limit=options.limit===undefined?64:options.limit;
   const offset=options.offset===undefined?0:options.offset;
   if(!Number.isSafeInteger(limit)||limit<1||limit>256||
@@ -191,7 +211,7 @@ export async function listMysqlColumns(
     throw fail('INVALID_INPUT','MySQL column page bounds exceeded');
   if(session?.info?.engine!=='mysql')
     throw fail('UNSUPPORTED_ENGINE','MySQL column discovery requires a MySQL session');
-  const result=await session.query(COLUMN_SQL,[schema,table,limit+1,offset],
+  const result=await session.query(includeComments?COLUMN_COMMENT_SQL:COLUMN_SQL,[schema,table,limit+1,offset],
     {signal:options.signal,timeoutMs:options.timeoutMs});
   const rows=result.rowValues;
   if(!Array.isArray(rows)||rows.length>limit+1)
@@ -202,12 +222,13 @@ export async function listMysqlColumns(
   const nonempty=(v:unknown):v is string=>typeof v==='string'&&v.length>0;
   const nullableText=(v:unknown):v is string|null=>v===null||nonempty(v);
   for(const row of rows){
-    if(!Array.isArray(row)||row.length!==13)
+    if(!Array.isArray(row)||row.length!==(includeComments?14:13))
       throw fail('PROTOCOL_ERROR','Invalid MySQL column catalogue row');
     const [owner,object,name,dataType,columnType,nullable,characterSet,collation,extra,expression,defaultText]=
       row.slice(0,11).map(decodeCatalogueUtf8);
     const ordinal=positiveCatalogueInteger(row[11]);
     const srs=row[12]===null?null:unsignedCatalogueId(row[12]);
+    const comment=includeComments?decodeCatalogueUtf8(row[13]):undefined;
     if(owner!==schema||object!==table||!nonempty(name)||ordinal===null||
        ordinal<=previous||!nonempty(dataType)||!nonempty(columnType)||
        (nullable!=='YES'&&nullable!=='NO')||!nullableText(characterSet)||
@@ -215,6 +236,7 @@ export async function listMysqlColumns(
       throw fail('PROTOCOL_ERROR','Invalid MySQL column catalogue row');
     if(srs===undefined)
       throw fail('PROTOCOL_ERROR','Invalid MySQL column spatial reference system ID');
+    if(comment===null)throw fail('PROTOCOL_ERROR','Invalid MySQL column comment');
     const virtual=/(?:^| )VIRTUAL GENERATED(?: |$)/.test(extra);
     const stored=/(?:^| )STORED GENERATED(?: |$)/.test(extra);
     if((virtual&&stored)||((virtual||stored)!==(expression.length>0)))
@@ -232,7 +254,8 @@ export async function listMysqlColumns(
       dataType,columnType,nullable:nullable==='YES',characterSet,collation,defaultValue,
       autoIncrement:/(?:^| )auto_increment(?: |$)/.test(extra),
       ...(srs===null?{}:{spatialReferenceSystemId:srs}),
-      visible:!/(?:^| )INVISIBLE(?: |$)/.test(extra),generation}));
+      visible:!/(?:^| )INVISIBLE(?: |$)/.test(extra),generation,
+      ...(comment===undefined?{}:{comment})}));
   }
   const hasMore=columns.length>limit;
   if(hasMore&&offset+limit>1_000_000)

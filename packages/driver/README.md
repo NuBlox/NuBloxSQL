@@ -906,6 +906,17 @@ for (const schema of page.schemas) console.log(schema.name);
 
 `listMysqlTables(session, schema, {limit:64, offset:0})` returns immutable pages of server-visible persistent tables and views from INFORMATION_SCHEMA.TABLES. Use the exact schema name returned by schema discovery (binary comparison, not a case-insensitive guess). Each object retains schema, name, server-reported type, nullable storage engine and nullable collation. No SQL interpolation or default schema change. The same page bounds and operation options apply as for schema discovery. Empty results do not distinguish a nonexistent schema from one hidden by privileges. Temporary tables, row-count estimates, DDL definitions and consistent multi-page snapshots are outside this contract. Current result-decoding constraints apply.
 
+### Native MySQL catalogue comments
+
+Pass `{includeComments:true}` to `listMysqlTables` or `listMysqlColumns`
+to include each entry's `comment`. Table comments carry MySQL's
+`TABLE_COMMENT`, which can be null or contain view or engine text. Column
+comments carry `COLUMN_COMMENT` and use an empty string when MySQL reports
+no comment. Both APIs preserve the catalogue's text independently of the
+session result character set. MySQL 8.4.13 can render supplementary
+characters as question marks in these catalogue fields.
+[MySQL TABLES](https://dev.mysql.com/doc/refman/8.4/en/information-schema-tables-table.html) · [MySQL COLUMNS](https://dev.mysql.com/doc/refman/8.4/en/information-schema-columns-table.html)
+
 ### Native MySQL column spatial reference systems
 
 `listMysqlColumns(session, schema, table, options?)` reports
