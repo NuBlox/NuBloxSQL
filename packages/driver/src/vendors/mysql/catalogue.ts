@@ -18,6 +18,10 @@ interface MysqlCommentPageOptions extends MysqlSchemaPageOptions {
   /** Include the server's catalogue comment on each entry. */
   readonly includeComments?:boolean;
 }
+interface MysqlTablePageOptions extends MysqlCommentPageOptions {
+  /** Include the storage-engine statistics reported by MySQL. */
+  readonly includeStorageStats?:boolean;
+}
 export interface MysqlSchemaPage {
   readonly schemas:readonly MysqlSchema[];
   /** Null when the current page has no further visible row. */
@@ -81,6 +85,13 @@ export interface MysqlTable {
   readonly rowFormat?:string|null;
   /** MySQL's TABLE_COMMENT when requested, including native NULL, view or engine text. */
   readonly comment?:string|null;
+  /** Native, potentially cached storage-engine statistics when requested. */
+  readonly storageStats?:{
+    readonly rowCountEstimate:bigint|null;
+    readonly dataLengthBytes:bigint|null;
+    readonly indexLengthBytes:bigint|null;
+    readonly dataFreeBytes:bigint|null;
+  };
 }
 export interface MysqlTablePage {
   readonly tables:readonly MysqlTable[];
@@ -91,24 +102,26 @@ const TABLE_FIELDS=['TABLE_SCHEMA','TABLE_NAME','TABLE_TYPE','ENGINE','TABLE_COL
 const TABLE_SCOPE=
   ' FROM INFORMATION_SCHEMA.TABLES WHERE CAST(TABLE_SCHEMA AS BINARY)=CAST(? AS BINARY) '+
   'ORDER BY CAST(TABLE_NAME AS BINARY) LIMIT ? OFFSET ?';
-const TABLE_SQL='SELECT '+TABLE_FIELDS+TABLE_SCOPE;
-const TABLE_COMMENT_SQL='SELECT '+TABLE_FIELDS+', '+catalogueUtf8Field('TABLE_COMMENT')+TABLE_SCOPE;
+const TABLE_COMMENT_FIELD=', '+catalogueUtf8Field('TABLE_COMMENT');
+const TABLE_STORAGE_FIELDS=', TABLE_ROWS, DATA_LENGTH, INDEX_LENGTH, DATA_FREE';
 
 /** Use the exact schema name returned by listMysqlSchemas. No identifier
  * interpolation, implicit USE, permission inference or temporary-table listing. */
 export async function listMysqlTables(
   session:RelationalSession|PooledRelationalSession,
   schema:string,
-  options:MysqlCommentPageOptions={}
+  options:MysqlTablePageOptions={}
 ):Promise<MysqlTablePage>{
   if(typeof schema!=='string'||schema.length===0||schema.length>128||
      [...schema].length>64||schema.includes('\0'))
     throw fail('INVALID_INPUT','Invalid MySQL catalogue schema name');
   if(!options||typeof options!=='object'||Array.isArray(options))
     throw fail('INVALID_INPUT','Invalid MySQL table page options');
-  const {includeComments=false}=options;
+  const {includeComments=false,includeStorageStats=false}=options;
   if(typeof includeComments!=='boolean')
     throw fail('INVALID_INPUT','MySQL includeComments must be boolean');
+  if(typeof includeStorageStats!=='boolean')
+    throw fail('INVALID_INPUT','MySQL includeStorageStats must be boolean');
   const limit=options.limit===undefined?64:options.limit;
   const offset=options.offset===undefined?0:options.offset;
   if(!Number.isSafeInteger(limit)||limit<1||limit>256||
@@ -116,7 +129,9 @@ export async function listMysqlTables(
     throw fail('INVALID_INPUT','MySQL table page bounds exceeded');
   if(session?.info?.engine!=='mysql')
     throw fail('UNSUPPORTED_ENGINE','MySQL table discovery requires a MySQL session');
-  const result=await session.query(includeComments?TABLE_COMMENT_SQL:TABLE_SQL,[schema,limit+1,offset],
+  const sql='SELECT '+TABLE_FIELDS+(includeComments?TABLE_COMMENT_FIELD:'')+
+    (includeStorageStats?TABLE_STORAGE_FIELDS:'')+TABLE_SCOPE;
+  const result=await session.query(sql,[schema,limit+1,offset],
     {signal:options.signal,timeoutMs:options.timeoutMs});
   const rows=result.rowValues;
   if(!Array.isArray(rows)||rows.length>limit+1)
@@ -125,16 +140,28 @@ export async function listMysqlTables(
   const names=new Set<string>();
   const nonempty=(v:unknown):v is string=>typeof v==='string'&&v.length>0;
   const nullable=(v:unknown):v is string|null=>v===null||nonempty(v);
+  const textFieldCount=includeComments?7:6;
+  const fieldCount=textFieldCount+(includeStorageStats?4:0);
   for(const row of rows){
-    if(!Array.isArray(row)||row.length!==(includeComments?7:6))
+    if(!Array.isArray(row)||row.length!==fieldCount)
       throw fail('PROTOCOL_ERROR','Invalid MySQL table catalogue row');
-    const [owner,name,type,engine,collation,rowFormat,comment]=row.map(decodeCatalogueUtf8);
+    const textFields=includeStorageStats?row.slice(0,textFieldCount):row;
+    const [owner,name,type,engine,collation,rowFormat,comment]=textFields.map(decodeCatalogueUtf8);
     if(owner!==schema||!nonempty(name)||!nonempty(type)||!nullable(engine)||!nullable(collation)||!nullable(rowFormat))
       throw fail('PROTOCOL_ERROR','Invalid MySQL table catalogue row');
     if(names.has(name))throw fail('PROTOCOL_ERROR','Duplicate MySQL table catalogue name');
     names.add(name);
+    let storageStats:MysqlTable['storageStats'];
+    if(includeStorageStats){
+      const [rowCountEstimate,dataLengthBytes,indexLengthBytes,dataFreeBytes]=
+        row.slice(textFieldCount).map(value=>value===null?null:unsignedCatalogueBigint(value));
+      if(rowCountEstimate===undefined||dataLengthBytes===undefined||
+         indexLengthBytes===undefined||dataFreeBytes===undefined)
+        throw fail('PROTOCOL_ERROR','Invalid MySQL table storage statistics');
+      storageStats=Object.freeze({rowCountEstimate,dataLengthBytes,indexLengthBytes,dataFreeBytes});
+    }
     tables.push(Object.freeze({schema:owner,name,type,engine,collation,rowFormat,
-      ...(comment===undefined?{}:{comment})}));
+      ...(comment===undefined?{}:{comment}),...(storageStats===undefined?{}:{storageStats})}));
   }
   const hasMore=tables.length>limit;
   if(hasMore&&offset+limit>1_000_000)
@@ -1196,10 +1223,16 @@ const INNODB_TABLESPACES_SQL = 'SELECT SPACE, ' +
   ', PAGE_SIZE, ZIP_PAGE_SIZE, FILE_SIZE, ALLOCATED_SIZE' +
   ' FROM INFORMATION_SCHEMA.INNODB_TABLESPACES ORDER BY SPACE LIMIT ? OFFSET ?';
 
-function tablespaceUnsigned(value: unknown): bigint {
+function unsignedCatalogueBigint(value: unknown): bigint | undefined {
   if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return BigInt(value);
   if (typeof value === 'bigint' && value >= 0n && value <= 0xffff_ffff_ffff_ffffn) return value;
-  throw fail('PROTOCOL_ERROR','Invalid MySQL tablespace numeric metadata');
+  return undefined;
+}
+
+function tablespaceUnsigned(value: unknown): bigint {
+  const number = unsignedCatalogueBigint(value);
+  if (number === undefined) throw fail('PROTOCOL_ERROR','Invalid MySQL tablespace numeric metadata');
+  return number;
 }
 
 function tablespaceUint32(value: unknown): number {

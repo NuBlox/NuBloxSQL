@@ -541,6 +541,43 @@ live('EUCJPMS collations preserve Windows Japanese extensions over verified TLS'
     '618EA1C6FCCBDCA1C0A1C1A1C2A1DDA1F1A1F2A2CCADA1ADFC8FA2AF8FA2B78FA2C38FF3F38FF3FE8FF4A18FF4FEF5A1FEFE8FF5A18FFEFE62',
     'a｡日本＼～∥－￠￡￢①∪˘～￤ⅰⅡⅢ黑\ue000\ue3ab\ue3ac\ue757b'));
 
+live('native table storage statistics match MySQL over verified TLS',async()=>{
+  const db=await connectDatabase(trustedTarget());
+  const schema='nbx_catalogue_storage';
+  let created=false;
+  try{
+    await db.queryText('CREATE DATABASE nbx_catalogue_storage CHARACTER SET utf8mb4');
+    created=true;
+    await db.queryText(`CREATE TABLE nbx_catalogue_storage.items (
+      id INT PRIMARY KEY, label VARCHAR(40), INDEX(label)
+    ) ENGINE=InnoDB COMMENT='Inventory'`);
+    await db.queryText("INSERT INTO nbx_catalogue_storage.items VALUES (1,'one'),(2,'two'),(3,'three')");
+    await db.queryText('CREATE VIEW nbx_catalogue_storage.v AS SELECT label FROM nbx_catalogue_storage.items');
+    await db.queryText('SET SESSION information_schema_stats_expiry=97');
+    const native=await db.queryText(
+      "SELECT TABLE_NAME,TABLE_ROWS,DATA_LENGTH,INDEX_LENGTH,DATA_FREE "+
+      "FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA='nbx_catalogue_storage' "+
+      "ORDER BY CAST(TABLE_NAME AS BINARY)"
+    );
+    const first=await listMysqlTables(db,schema,{includeStorageStats:true,includeComments:true,limit:1});
+    assert.equal(first.nextOffset,1);
+    assert.equal(first.tables[0].comment,'Inventory');
+    const last=await listMysqlTables(db,schema,{includeStorageStats:true,limit:1,offset:first.nextOffset});
+    assert.equal(last.nextOffset,null);
+    const observed=[...first.tables,...last.tables].map(entry=>{
+      const {rowCountEstimate,dataLengthBytes,indexLengthBytes,dataFreeBytes}=entry.storageStats;
+      return [entry.name,rowCountEstimate,dataLengthBytes,indexLengthBytes,dataFreeBytes];
+    });
+    assert.deepEqual(observed,native.rowValues);
+    assert.ok(first.tables[0].storageStats.dataLengthBytes>0n);
+    if(expectedVersion==='8.4.13')assert.deepEqual(observed[1],['v',null,null,null,null]);
+    assert.deepEqual((await db.queryText('SELECT @@session.information_schema_stats_expiry')).rowValues,[[97n]]);
+  }finally{
+    try{if(created)await db.queryText('DROP DATABASE nbx_catalogue_storage');}
+    finally{await db.close();}
+  }
+});
+
 live('catalogue comments preserve Unicode with ASCII results over verified TLS',async()=>{
   const db=await connectDatabase(trustedTarget());
   const schema='nbx_catalogue_comments';

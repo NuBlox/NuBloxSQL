@@ -906,6 +906,17 @@ for (const schema of page.schemas) console.log(schema.name);
 
 `listMysqlTables(session, schema, {limit:64, offset:0})` returns immutable pages of server-visible persistent tables and views from INFORMATION_SCHEMA.TABLES. Use the exact schema name returned by schema discovery (binary comparison, not a case-insensitive guess). Each object retains schema, name, server-reported type, nullable storage engine and nullable collation. No SQL interpolation or default schema change. The same page bounds and operation options apply as for schema discovery. Empty results do not distinguish a nonexistent schema from one hidden by privileges. Temporary tables, row-count estimates, DDL definitions and consistent multi-page snapshots are outside this contract. Current result-decoding constraints apply.
 
+### Native MySQL table storage statistics
+
+Pass `{includeStorageStats:true}` to `listMysqlTables` to include
+`storageStats` on each entry. It exposes `rowCountEstimate`,
+`dataLengthBytes`, `indexLengthBytes` and `dataFreeBytes` as
+`bigint` or `null`. MySQL may cache these values, and their meaning
+depends on the engine. InnoDB row counts are estimates. Its reported
+free space can refer to a shared tablespace. The driver uses the
+session's existing `information_schema_stats_expiry` setting.
+[MySQL TABLES](https://dev.mysql.com/doc/refman/8.4/en/information-schema-tables-table.html)
+
 ### Native MySQL catalogue comments
 
 Pass `{includeComments:true}` to `listMysqlTables` or `listMysqlColumns`

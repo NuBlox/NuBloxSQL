@@ -204,10 +204,14 @@ void catalogueUsage;
 
 import {listMysqlTables,type MysqlTable,type MysqlTablePage} from '@nublox/driver';
 async function tableCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
-  const page:MysqlTablePage=await listMysqlTables(session,'app',{limit:32,includeComments:true,...timeout});
+  const page:MysqlTablePage=await listMysqlTables(session,'app',{
+    limit:32,includeComments:true,includeStorageStats:true,...timeout
+  });
   const entries:readonly MysqlTable[]=page.tables;
   const comment:string|null|undefined=entries[0].comment;
+  const rowCount:bigint|null|undefined=entries[0].storageStats?.rowCountEstimate;
   void comment;
+  void rowCount;
   await listMysqlTables(lease,'app',{offset:page.nextOffset??0});
   // @ts-expect-error exact schema name is required
   await listMysqlTables(session);

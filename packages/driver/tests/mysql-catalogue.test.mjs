@@ -116,6 +116,40 @@ test('table discovery rejects invalid bounds, unexpected schema and malformed re
  assert.equal((await listMysqlTables(fake([table('a','FUTURE KIND',null,null)]).session,'app')).tables[0].type,'FUTURE KIND');
  await assert.rejects(listMysqlTables(fake([table('a'),table('b')]).session,'app',{limit:1,offset:1000000}),e=>e.code==='RESOURCE_LIMIT');
 });
+test('table storage statistics preserve unsigned integers, nulls and pagination',async()=>{
+ const {session,calls}=fake([
+  [...table('a'),Buffer.from('Inventory'),3n,0xffff_ffff_ffff_ffffn,4096,0n],
+  [...table('b','VIEW',null,null),Buffer.from('VIEW'),null,null,null,null],
+  [...table('c'),Buffer.alloc(0),0n,0n,0n,0n]
+ ]);
+ const page=await listMysqlTables(session,'app',{includeComments:true,includeStorageStats:true,limit:2,offset:3});
+ assert.deepEqual(calls[0][1],['app',3,3]);
+ assert.match(calls[0][0],/TABLE_COMMENT USING utf8mb4\) AS BINARY\), TABLE_ROWS, DATA_LENGTH, INDEX_LENGTH, DATA_FREE FROM/);
+ assert.equal(page.nextOffset,5);
+ assert.deepEqual(page.tables.map(entry=>[entry.comment,entry.storageStats]),[
+  ['Inventory',{rowCountEstimate:3n,dataLengthBytes:0xffff_ffff_ffff_ffffn,indexLengthBytes:4096n,dataFreeBytes:0n}],
+  ['VIEW',{rowCountEstimate:null,dataLengthBytes:null,indexLengthBytes:null,dataFreeBytes:null}]
+ ]);
+ assert.ok(Object.isFrozen(page.tables[0].storageStats));
+ const storageOnly=fake([[...table('a'),0n,0n,0n,0n]]);
+ assert.equal(Object.hasOwn((await listMysqlTables(storageOnly.session,'app',
+  {includeStorageStats:true})).tables[0],'comment'),false);
+ assert.doesNotMatch(storageOnly.calls[0][0],/TABLE_COMMENT/);
+ const plain=fake([table('a')]);
+ assert.equal(Object.hasOwn((await listMysqlTables(plain.session,'app')).tables[0],'storageStats'),false);
+ assert.doesNotMatch(plain.calls[0][0],/TABLE_ROWS|DATA_LENGTH|INDEX_LENGTH|DATA_FREE/);
+});
+
+test('table storage statistics reject invalid options and malformed counters',async()=>{
+ const {session,calls}=fake([]);
+ await assert.rejects(listMysqlTables(session,'app',{includeStorageStats:1}),{code:'INVALID_INPUT'});
+ assert.equal(calls.length,0);
+ const base=table('a');
+ for(const row of [base,[...base,0n,0n,0n],...[undefined,-1n,2n**64n,2**53,1.25,'1']
+   .map(value=>[...base,null,value,0n,0n])])
+  await assert.rejects(listMysqlTables(fake([row]).session,'app',{includeStorageStats:true}),{code:'PROTOCOL_ERROR'});
+});
+
 live('native table pages preserve table and view identity, engine and collation',async()=>{
  const db=await connectDatabase(target);
  const pool=createDatabasePool(target,{maxConnections:1});
