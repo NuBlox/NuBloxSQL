@@ -204,8 +204,10 @@ void catalogueUsage;
 
 import {listMysqlTables,type MysqlTable,type MysqlTablePage} from '@nublox/driver';
 async function tableCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
-  const page:MysqlTablePage=await listMysqlTables(session,'app',{limit:32,...timeout});
+  const page:MysqlTablePage=await listMysqlTables(session,'app',{limit:32,includeComments:true,...timeout});
   const entries:readonly MysqlTable[]=page.tables;
+  const comment:string|null|undefined=entries[0].comment;
+  void comment;
   await listMysqlTables(lease,'app',{offset:page.nextOffset??0});
   // @ts-expect-error exact schema name is required
   await listMysqlTables(session);
@@ -218,8 +220,10 @@ import {getMysqlSpatialReferenceSystem,listMysqlColumns,listMysqlSpatialReferenc
   type MysqlDeclaredColumn,type MysqlColumnPage,type MysqlSpatialReferenceSystem,
   type MysqlSpatialReferenceSystemPage} from '@nublox/driver';
 async function columnCatalogueUsage(session:RelationalSession,lease:PooledRelationalSession){
-  const page:MysqlColumnPage=await listMysqlColumns(session,'app','items',{limit:32,...timeout});
+  const page:MysqlColumnPage=await listMysqlColumns(session,'app','items',{limit:32,includeComments:true,...timeout});
   const entries:readonly MysqlDeclaredColumn[]=page.columns;
+  const comment:string|undefined=entries[0].comment;
+  void comment;
   const visibility:boolean|undefined=entries[0].visible;
   const storage:'VIRTUAL'|'STORED'|undefined=entries[0].generation?.storage;
   const spatialReferenceSystemId:number|undefined=entries[0].spatialReferenceSystemId;

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {connectDatabase,streamMysqlText} from '../dist/index.js';
+import {connectDatabase,listMysqlColumns,listMysqlTables,streamMysqlText} from '../dist/index.js';
 import {F,T} from '../dist/vendors/mysql/protocol/primitives.js';
 import {assertNumericDomains} from './fixtures/numeric-domains.mjs';
 import {assertUnicodeAndBinaryBoundaries} from './fixtures/unicode-binary-boundaries.mjs';
@@ -540,6 +540,38 @@ live('EUCJPMS collations preserve Windows Japanese extensions over verified TLS'
   assertNativeEucJapanese('eucjpms',[[97,'eucjpms_japanese_ci'],[98,'eucjpms_bin']],
     '618EA1C6FCCBDCA1C0A1C1A1C2A1DDA1F1A1F2A2CCADA1ADFC8FA2AF8FA2B78FA2C38FF3F38FF3FE8FF4A18FF4FEF5A1FEFE8FF5A18FFEFE62',
     'a｡日本＼～∥－￠￡￢①∪˘～￤ⅰⅡⅢ黑\ue000\ue3ab\ue3ac\ue757b'));
+
+live('catalogue comments preserve Unicode with ASCII results over verified TLS',async()=>{
+  const db=await connectDatabase(trustedTarget());
+  const schema='nbx_catalogue_comments';
+  let created=false;
+  try{
+    await db.queryText('CREATE DATABASE nbx_catalogue_comments CHARACTER SET utf8mb4');
+    created=true;
+    await db.queryText(`CREATE TABLE nbx_catalogue_comments.items (
+      id INT PRIMARY KEY,
+      label VARCHAR(40) COMMENT '  Résumé 東京  '
+    ) COMMENT='  Épicerie 東京  '`);
+    await db.queryText('CREATE VIEW nbx_catalogue_comments.v AS SELECT label FROM nbx_catalogue_comments.items');
+    await db.queryText("SET SESSION character_set_results='ascii'");
+    const tables=await listMysqlTables(db,schema,{includeComments:true,limit:1});
+    assert.equal(tables.nextOffset,1);
+    assert.deepEqual(tables.tables.map(entry=>[entry.name,entry.comment]),[['items','  Épicerie 東京  ']]);
+    const last=await listMysqlTables(db,schema,{includeComments:true,limit:1,offset:tables.nextOffset});
+    assert.equal(last.nextOffset,null);
+    assert.deepEqual(last.tables.map(entry=>[entry.name,entry.comment]),[['v','VIEW']]);
+    const columns=await listMysqlColumns(db,schema,'items',{includeComments:true});
+    assert.deepEqual(columns.columns.map(entry=>[entry.name,entry.comment]),[
+      ['id',''],['label','  Résumé 東京  ']
+    ]);
+    const view=await listMysqlColumns(db,schema,'v',{includeComments:true});
+    assert.deepEqual(view.columns.map(entry=>[entry.name,entry.comment]),[['label','  Résumé 東京  ']]);
+    assert.deepEqual((await db.queryText('SELECT @@session.character_set_results')).rowValues,[['ascii']]);
+  }finally{
+    try{if(created)await db.queryText('DROP DATABASE nbx_catalogue_comments');}
+    finally{await db.close();}
+  }
+});
 
 live('Unicode collation catalogue preserves native result text over verified TLS',async()=>{
   const db=await connectDatabase(trustedTarget());

@@ -157,6 +157,42 @@ live('native table pages preserve table and view identity, engine and collation'
 const col=(name,ordinal,extra='',expression='',srs=null,defaultText=null)=>
  [...catalogueWireRow(['app','items',name,srs===null?'int':'point',
   srs===null?'int unsigned':'point','NO',null,null,extra,expression,defaultText,ordinal]),srs];
+test('table and column comment projections are opt-in and preserve native text',async()=>{
+ const tables=fake([
+  [...table('a'),Buffer.from('  Épicerie 東京  ')],
+  [...table('v','VIEW',null,null),Buffer.from('VIEW')],
+  [...table('x'),null]
+ ]);
+ const columns=fake([
+  [...col('id',1),Buffer.alloc(0)],
+  [...col('label',2),Buffer.from('  Résumé 東京  ')]
+ ]);
+ const tablePage=await listMysqlTables(tables.session,'app',{includeComments:true});
+ const columnPage=await listMysqlColumns(columns.session,'app','items',{includeComments:true});
+ assert.deepEqual(tablePage.tables.map(entry=>entry.comment),['  Épicerie 東京  ','VIEW',null]);
+ assert.deepEqual(columnPage.columns.map(entry=>entry.comment),['','  Résumé 東京  ']);
+ assert.match(tables.calls[0][0],/CAST\(CONVERT\(TABLE_COMMENT USING utf8mb4\) AS BINARY\)/);
+ assert.match(columns.calls[0][0],/CAST\(CONVERT\(COLUMN_COMMENT USING utf8mb4\) AS BINARY\)/);
+ const plainTables=fake([table('a')]);
+ const plainColumns=fake([col('id',1)]);
+ assert.equal(Object.hasOwn((await listMysqlTables(plainTables.session,'app')).tables[0],'comment'),false);
+ assert.equal(Object.hasOwn((await listMysqlColumns(plainColumns.session,'app','items',
+  {includeComments:false})).columns[0],'comment'),false);
+ assert.doesNotMatch(plainTables.calls[0][0],/TABLE_COMMENT/);
+ assert.doesNotMatch(plainColumns.calls[0][0],/COLUMN_COMMENT/);
+});
+
+test('catalogue comment requests validate the option and native reply',async()=>{
+ const {session,calls}=fake([]);
+ await assert.rejects(listMysqlTables(session,'app',{includeComments:'true'}),{code:'INVALID_INPUT'});
+ await assert.rejects(listMysqlColumns(session,'app','items',{includeComments:null}),{code:'INVALID_INPUT'});
+ assert.equal(calls.length,0);
+ for(const row of [table('a'),[...table('a'),'text'],[...table('a'),Buffer.from([0xff])]])
+  await assert.rejects(listMysqlTables(fake([row]).session,'app',{includeComments:true}),{code:'PROTOCOL_ERROR'});
+ for(const row of [col('id',1),[...col('id',1),null],[...col('id',1),Buffer.from([0xff])]])
+  await assert.rejects(listMysqlColumns(fake([row]).session,'app','items',{includeComments:true}),{code:'PROTOCOL_ERROR'});
+});
+
 test('column discovery binds exact names, preserves type and ordinal gaps',async()=>{
  const {session,calls}=fake([col('a',1n),col('c',3n),col('d',4n)]);
  const page=await listMysqlColumns(session,'app','items',{limit:2,offset:1});
