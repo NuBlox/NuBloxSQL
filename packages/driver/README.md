@@ -316,6 +316,11 @@ driver retires the connection and reports `TRANSACTION_OUTCOME_UNKNOWN`.
 - Selected multibyte aliases use Node's fatal WHATWG `TextDecoder`; encodings with vendor-specific differences require further cross-version testing and may not map every historical character identically. MySQL 8.4 integration verifies each selected collation ID against the live server's `INFORMATION_SCHEMA.COLLATIONS`, and exercises international text through both native query modes. Binary collation 63 continues to return raw `Buffer` bytes.
 - Invalid native type codes, unexpected NULL markers, malformed binary rows and invalid temporal lengths are rejected rather than silently converted. This may terminate the affected session to avoid protocol desynchronisation.
 
+Both MySQL UJIS collations (`ujis_japanese_ci` and `ujis_bin`) decode
+native EUC-JP results, including half-width kana, supplementary JIS X 0212
+characters and MySQL's private-use mappings. Invalid sequences and
+unassigned entries are rejected. [MySQL Asian character sets](https://dev.mysql.com/doc/refman/8.4/en/charset-asian-sets.html)
+
 Live MySQL 8.4.11 tests cover exact decimals, signed and unsigned extremes, TEXT/BLOB, JSON, BIT, Unicode text, leap-day dates, negative TIME(6), DATETIME(6) and TIMESTAMP(6), plus text/binary/decimal results over verified TLS.
 
 Supported experimental authentication plugins: `caching_sha2_password` (default MySQL 8.4) and `mysql_native_password` where the server enables it. Unencrypted RSA password exchange, compression, semicolon-delimited multi-statements, cloud IAM, cancellation **without closing the connection**, automated reconnect and non-SQL operations **are not supported**.
