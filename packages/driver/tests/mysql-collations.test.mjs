@@ -99,6 +99,30 @@ test('MySQL DOS and Thai collations preserve distinct glyphs in both row protoco
   }
 });
 
+test('Remaining MySQL single-byte collations preserve native glyphs and encoding limits',()=>{
+  for(const [ids,hex,expected] of [
+    [[32, 64],'a4a5a9abacff',")(.,-'"],
+    [[3, 69],'a3c6e6','£Ææ'],
+    [[92, 93],'c0c180','აბ€'],
+    [[6, 72],'a1c0fa','Àâº'],
+    [[37, 73],'8081a8','Čüš'],
+    [[38, 43],'80a0ed','Ä†Ū'],
+    [[39, 53],'80a0ed','Ä†Ì'],
+    [[10, 82],'405b5c5d5e607b7c7d7e','ÉÄÖÅÜéäöåü']
+  ]){
+    const bytes=Buffer.from(hex,'hex');
+    for(const id of ids){
+      assert.deepEqual(binaryValues(binaryRow(bytes),[column(id)]),[expected]);
+      assert.deepEqual(textValues(textRow(bytes),[column(id)]),[expected]);
+    }
+  }
+  for(const [id,byte] of [[3,0xa4],[92,0x81],[6,0xff],[10,0x7f],[82,0x80]]){
+    const bytes=Buffer.from([0x41,byte]);
+    assert.throws(()=>binaryValues(binaryRow(bytes),[column(id)]));
+    assert.throws(()=>textValues(textRow(bytes),[column(id)]),{code:'PROTOCOL_ERROR'});
+  }
+});
+
 test('Baltic collation IDs preserve their byte repertoire in both row protocols',()=>{
   for(const [ids,bytes,expected] of [
     [[20,41,42,79],Buffer.from([0x81,0xa1,0xa5,0xc0,0xff]),'\u0081”„Ą’'],
